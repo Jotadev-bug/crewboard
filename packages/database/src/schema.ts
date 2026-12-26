@@ -1,0 +1,696 @@
+import {
+  type AdapterCapabilities,
+  AdapterUnavailableReasonSchema,
+  CommandKindSchema,
+  COMMAND_STATES,
+  HostOsSchema,
+  InventoryOmissionSchema,
+  RUN_STATES,
+  RUNTIME_STATES,
+  TASK_STATES,
+} from '@crewboard/protocol';
+import { sql } from 'drizzle-orm';
+import {
+  type AnyPgColumn,
+  bigint,
+  boolean,
+  check,
+  foreignKey,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  primaryKey,
+  smallint,
+  text,
+  timestamp,
+  unique,
+  uniqueIndex,
+  uuid,
+} from 'drizzle-orm/pg-core';
+import {
+  ACTIVE_RUN_STATES,
+  ACTOR_KINDS,
+  MEMBER_ROLES,
+  PENDING_COMMAND_STATES,
+  TASK_PRIORITIES,
+} from './states.js';
+
+// Model rules (PROJECT.md §6.3):
+// - Every business table has a NOT NULL org_id, and foreign keys between them include it.
+// - A foreign key already implied by another one is not repeated. For example, a task reaches its
+//   project and organization through its column.
+// - users is global, so references to it cannot include org_id. Only the assignee must be a
+//   current member; authors, requesters and host owners must outlive the membership.
+// - No ON DELETE action: deleting a row that still has history fails.
+// - Closed sets are text + CHECK instead of enum types, which cannot drop values.
+
+const id = () =>
+  uuid('id')
+    .primaryKey()
+    .default(sql`uuidv7()`);
+const orgId = () => uuid('org_id').notNull();
+const timestamptz = (name: string) => timestamp(name, { withTimezone: true });
+const createdAt = () => timestamptz('created_at').notNull().defaultNow();
+
+// Drizzle wants a non-empty tuple; Zod types the options of an enum as an array.
+const optionsOf = <T extends string>(schema: { options: T[] }) => schema.options as [T, ...T[]];
+
+const COMMAND_KINDS = optionsOf(CommandKindSchema);
+const HOST_SYSTEMS = optionsOf(HostOsSchema);
+const INVENTORY_OMISSIONS = optionsOf(InventoryOmissionSchema);
+const UNAVAILABLE_REASONS = optionsOf(AdapterUnavailableReasonSchema);
+
+// Only for constants of this repository: the values go into the DDL unescaped.
+const literals = (values: readonly string[]) =>
+  sql.raw(values.map((value) => `'${value}'`).join(', '));
+
+const oneOf = (column: AnyPgColumn, values: readonly string[]) =>
+  sql`${column} in (${literals(values)})`;
+
+const notBlank = (column: AnyPgColumn) => sql`btrim(${column}) <> ''`;
+
+const isObject = (column: AnyPgColumn) => sql`jsonb_typeof(${column}) = 'object'`;
+
+const actorMatchesKind = (kind: AnyPgColumn, actor: AnyPgColumn) =>
+  sql`(${kind} = 'system') = (${actor} is null)`;
+
+// --- Identity and membership ---
+
+/**
+ * Deliberately minimal until ADR-002 chooses the authentication provider. Credentials, sessions
+ * and verification belong to DEV-005.
+ */
+export const users = pgTable(
+  'users',
+  {
+    id: id(),
+    email: text('email').notNull(),
+    displayName: text('display_name').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('users_email_key').on(sql`lower(${t.email})`)],
+);
+
+export const organizations = pgTable(
+  'organizations',
+  {
+    id: id(),
+    name: text('name').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [check('organizations_name_check', notBlank(t.name))],
+);
+
+export const organizationMembers = pgTable(
+  'organization_members',
+  {
+    orgId: orgId(),
+    userId: uuid('user_id').notNull(),
+    role: text('role', { enum: MEMBER_ROLES }).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ name: 'organization_members_pkey', columns: [t.orgId, t.userId] }),
+    foreignKey({
+      name: 'organization_members_org_fkey',
+      columns: [t.orgId],
+      foreignColumns: [organizations.id],
+    }),
+    foreignKey({
+      name: 'organization_members_user_fkey',
+      columns: [t.userId],
+      foreignColumns: [users.id],
+    }),
+    index('organization_members_user_idx').on(t.userId),
+    check('organization_members_role_check', oneOf(t.role, MEMBER_ROLES)),
+  ],
+);
+
+export const invitations = pgTable(
+  'invitations',
+  {
+    id: id(),
+    orgId: orgId(),
+    email: text('email').notNull(),
+    role: text('role', { enum: MEMBER_ROLES }).notNull(),
+    tokenHash: text('token_hash').notNull(),
+    createdAt: createdAt(),
+    expiresAt: timestamptz('expires_at').notNull(),
+    acceptedAt: timestamptz('accepted_at'),
+  },
+  (t) => [
+    foreignKey({
+      name: 'invitations_org_fkey',
+      columns: [t.orgId],
+      foreignColumns: [organizations.id],
+    }),
+    // Global: the token is looked up before the organization is known.
+    unique('invitations_token_hash_key').on(t.tokenHash),
+    index('invitations_org_idx').on(t.orgId),
+    check('invitations_role_check', oneOf(t.role, MEMBER_ROLES)),
+  ],
+);
+
+// --- Board ---
+
+export const projects = pgTable(
+  'projects',
+  {
+    id: id(),
+    orgId: orgId(),
+    name: text('name').notNull(),
+    description: text('description').notNull().default(''),
+    createdAt: createdAt(),
+    archivedAt: timestamptz('archived_at'),
+  },
+  (t) => [
+    foreignKey({
+      name: 'projects_org_fkey',
+      columns: [t.orgId],
+      foreignColumns: [organizations.id],
+    }),
+    unique('projects_org_id_key').on(t.orgId, t.id),
+    check('projects_name_check', notBlank(t.name)),
+  ],
+);
+
+export const repositories = pgTable(
+  'repositories',
+  {
+    id: id(),
+    orgId: orgId(),
+    projectId: uuid('project_id').notNull(),
+    /** Provider and owner/repo, never a path on disk (§12.1). */
+    canonicalRemote: text('canonical_remote').notNull(),
+    defaultBranch: text('default_branch'),
+  },
+  (t) => [
+    foreignKey({
+      name: 'repositories_project_fkey',
+      columns: [t.orgId, t.projectId],
+      foreignColumns: [projects.orgId, projects.id],
+    }),
+    unique('repositories_org_id_key').on(t.orgId, t.id),
+    unique('repositories_remote_key').on(t.orgId, t.projectId, t.canonicalRemote),
+  ],
+);
+
+export const boardColumns = pgTable(
+  'board_columns',
+  {
+    id: id(),
+    orgId: orgId(),
+    projectId: uuid('project_id').notNull(),
+    name: text('name').notNull(),
+    /** The state (§10.1) of every task in this column. */
+    kind: text('kind', { enum: TASK_STATES }).notNull(),
+    position: integer('position').notNull(),
+  },
+  (t) => [
+    foreignKey({
+      name: 'board_columns_project_fkey',
+      columns: [t.orgId, t.projectId],
+      foreignColumns: [projects.orgId, projects.id],
+    }),
+    unique('board_columns_org_project_id_key').on(t.orgId, t.projectId, t.id),
+    check('board_columns_name_check', notBlank(t.name)),
+    check('board_columns_kind_check', oneOf(t.kind, TASK_STATES)),
+  ],
+);
+
+export const tasks = pgTable(
+  'tasks',
+  {
+    id: id(),
+    orgId: orgId(),
+    projectId: uuid('project_id').notNull(),
+    /** Also gives the task its state: there is no second copy that could disagree. */
+    columnId: uuid('column_id').notNull(),
+    title: text('title').notNull(),
+    description: text('description').notNull().default(''),
+    priority: text('priority', { enum: TASK_PRIORITIES }).notNull().default('medium'),
+    /** Spaced integers (§6.4). Not unique: ties are broken by id. */
+    position: integer('position').notNull(),
+    assigneeUserId: uuid('assignee_user_id'),
+    /** Compare-and-swap: update WHERE version = expected, SET version = version + 1. */
+    version: integer('version').notNull().default(1),
+    createdAt: createdAt(),
+    updatedAt: timestamptz('updated_at').notNull().defaultNow(),
+    archivedAt: timestamptz('archived_at'),
+  },
+  (t) => [
+    foreignKey({
+      name: 'tasks_column_fkey',
+      columns: [t.orgId, t.projectId, t.columnId],
+      foreignColumns: [boardColumns.orgId, boardColumns.projectId, boardColumns.id],
+    }),
+    // Removing a member fails until their tasks are reassigned, so each change gets its own
+    // version bump and event.
+    foreignKey({
+      name: 'tasks_assignee_fkey',
+      columns: [t.orgId, t.assigneeUserId],
+      foreignColumns: [organizationMembers.orgId, organizationMembers.userId],
+    }),
+    unique('tasks_org_id_key').on(t.orgId, t.id),
+    index('tasks_board_idx').on(t.orgId, t.projectId, t.columnId, t.position),
+    index('tasks_assignee_idx').on(t.orgId, t.assigneeUserId),
+    check('tasks_title_check', notBlank(t.title)),
+    check('tasks_priority_check', oneOf(t.priority, TASK_PRIORITIES)),
+    check('tasks_version_check', sql`${t.version} > 0`),
+  ],
+);
+
+export const taskComments = pgTable(
+  'task_comments',
+  {
+    id: id(),
+    orgId: orgId(),
+    taskId: uuid('task_id').notNull(),
+    authorUserId: uuid('author_user_id').notNull(),
+    body: text('body').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    foreignKey({
+      name: 'task_comments_task_fkey',
+      columns: [t.orgId, t.taskId],
+      foreignColumns: [tasks.orgId, tasks.id],
+    }),
+    foreignKey({
+      name: 'task_comments_author_fkey',
+      columns: [t.authorUserId],
+      foreignColumns: [users.id],
+    }),
+    index('task_comments_task_idx').on(t.orgId, t.taskId, t.createdAt),
+    check('task_comments_body_check', notBlank(t.body)),
+  ],
+);
+
+// --- Hosts and observed sessions ---
+
+/** Hosts are revoked, never deleted (§6.3). */
+export const hosts = pgTable(
+  'hosts',
+  {
+    id: id(),
+    orgId: orgId(),
+    ownerUserId: uuid('owner_user_id').notNull(),
+    label: text('label').notNull(),
+    os: text('os', { enum: HOST_SYSTEMS }).notNull(),
+    connectorVersion: text('connector_version').notNull(),
+    createdAt: createdAt(),
+    /** Null until the first heartbeat. Offline is derived from it, not stored. */
+    lastSeenAt: timestamptz('last_seen_at'),
+    revokedAt: timestamptz('revoked_at'),
+  },
+  (t) => [
+    foreignKey({
+      name: 'hosts_org_fkey',
+      columns: [t.orgId],
+      foreignColumns: [organizations.id],
+    }),
+    foreignKey({
+      name: 'hosts_owner_fkey',
+      columns: [t.ownerUserId],
+      foreignColumns: [users.id],
+    }),
+    unique('hosts_org_id_key').on(t.orgId, t.id),
+    index('hosts_owner_idx').on(t.ownerUserId),
+    index('hosts_last_seen_idx').on(t.orgId, t.lastSeenAt),
+    check('hosts_os_check', oneOf(t.os, HOST_SYSTEMS)),
+  ],
+);
+
+export const hostCredentials = pgTable(
+  'host_credentials',
+  {
+    id: id(),
+    orgId: orgId(),
+    hostId: uuid('host_id').notNull(),
+    tokenHash: text('token_hash').notNull(),
+    createdAt: createdAt(),
+    expiresAt: timestamptz('expires_at').notNull(),
+    revokedAt: timestamptz('revoked_at'),
+  },
+  (t) => [
+    foreignKey({
+      name: 'host_credentials_host_fkey',
+      columns: [t.orgId, t.hostId],
+      foreignColumns: [hosts.orgId, hosts.id],
+    }),
+    // Global: the token decides the organization and the host, not the other way round.
+    unique('host_credentials_token_hash_key').on(t.tokenHash),
+    index('host_credentials_host_idx').on(t.orgId, t.hostId),
+  ],
+);
+
+export const hostRepoBindings = pgTable(
+  'host_repo_bindings',
+  {
+    id: id(),
+    orgId: orgId(),
+    hostId: uuid('host_id').notNull(),
+    repositoryId: uuid('repository_id').notNull(),
+    /** Opaque reference that only the connector can resolve. Never an absolute path (§6.5). */
+    externalRepoRef: text('external_repo_ref').notNull(),
+    /** Null means not approved. */
+    approvedAt: timestamptz('approved_at'),
+  },
+  (t) => [
+    foreignKey({
+      name: 'host_repo_bindings_host_fkey',
+      columns: [t.orgId, t.hostId],
+      foreignColumns: [hosts.orgId, hosts.id],
+    }),
+    foreignKey({
+      name: 'host_repo_bindings_repository_fkey',
+      columns: [t.orgId, t.repositoryId],
+      foreignColumns: [repositories.orgId, repositories.id],
+    }),
+    unique('host_repo_bindings_repository_key').on(t.orgId, t.hostId, t.repositoryId),
+    index('host_repo_bindings_repository_idx').on(t.orgId, t.repositoryId),
+  ],
+);
+
+/**
+ * What each adapter of a host last reported: its availability (heartbeat) and the position of its
+ * last applied inventory. An unavailable adapter keeps its inventory: an error is not an empty list.
+ */
+export const hostAdapters = pgTable(
+  'host_adapters',
+  {
+    orgId: orgId(),
+    hostId: uuid('host_id').notNull(),
+    adapterType: text('adapter_type').notNull(),
+    /** True for the mock adapter. The UI must label it. */
+    simulated: boolean('simulated').notNull(),
+    available: boolean('available').notNull(),
+    unavailableReason: text('unavailable_reason', {
+      enum: UNAVAILABLE_REASONS,
+    }),
+    runtimeVersion: text('runtime_version'),
+    versionTested: boolean('version_tested'),
+    /** AdapterCapabilities, already reduced by the local policy. */
+    capabilities: jsonb('capabilities').$type<AdapterCapabilities>(),
+    /** The four inventory columns are null until the first inventory. */
+    inventoryEpoch: uuid('inventory_epoch'),
+    inventorySequence: bigint('inventory_sequence', { mode: 'number' }),
+    inventoryObservedAt: timestamptz('inventory_observed_at'),
+    /** Empty means complete. Otherwise nothing can be concluded about a missing session. */
+    inventoryOmissions: text('inventory_omissions', {
+      enum: INVENTORY_OMISSIONS,
+    }).array(),
+  },
+  (t) => [
+    primaryKey({ name: 'host_adapters_pkey', columns: [t.orgId, t.hostId, t.adapterType] }),
+    foreignKey({
+      name: 'host_adapters_host_fkey',
+      columns: [t.orgId, t.hostId],
+      foreignColumns: [hosts.orgId, hosts.id],
+    }),
+    check(
+      'host_adapters_unavailable_reason_check',
+      oneOf(t.unavailableReason, UNAVAILABLE_REASONS),
+    ),
+    // Same two shapes as AdapterAvailabilitySchema.
+    check(
+      'host_adapters_availability_check',
+      sql`case when ${t.available} then ${t.unavailableReason} is null and num_nulls(${t.runtimeVersion}, ${t.versionTested}, ${t.capabilities}) = 0 else ${t.unavailableReason} is not null and num_nonnulls(${t.versionTested}, ${t.capabilities}) = 0 end`,
+    ),
+    check('host_adapters_capabilities_check', isObject(t.capabilities)),
+    check(
+      'host_adapters_inventory_check',
+      sql`num_nulls(${t.inventoryEpoch}, ${t.inventorySequence}, ${t.inventoryObservedAt}, ${t.inventoryOmissions}) in (0, 4)`,
+    ),
+    check('host_adapters_inventory_sequence_check', sql`${t.inventorySequence} > 0`),
+    check(
+      'host_adapters_inventory_omissions_check',
+      sql`${t.inventoryOmissions} <@ array[${literals(INVENTORY_OMISSIONS)}]`,
+    ),
+  ],
+);
+
+export const agentSessions = pgTable(
+  'agent_sessions',
+  {
+    id: id(),
+    orgId: orgId(),
+    hostId: uuid('host_id').notNull(),
+    adapterType: text('adapter_type').notNull(),
+    /** Only unique within its host and adapter; opaque text, not always a UUID. */
+    externalSessionId: text('external_session_id').notNull(),
+    runtimeState: text('runtime_state', { enum: RUNTIME_STATES }).notNull(),
+    /** False when a complete inventory no longer includes it. It does not mean it ended. */
+    listed: boolean('listed').notNull().default(true),
+    observedAt: timestamptz('observed_at').notNull(),
+    /** Inventory sequence that last updated it, within the adapter's epoch at that time. */
+    lastSequence: bigint('last_sequence', { mode: 'number' }).notNull(),
+    /** Allowlisted fields only: no paths, environment, prompts or transcripts (§6.5). */
+    metadata: jsonb('metadata')
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+  },
+  (t) => [
+    // Through the adapter, so it is always known whether a session is simulated.
+    foreignKey({
+      name: 'agent_sessions_adapter_fkey',
+      columns: [t.orgId, t.hostId, t.adapterType],
+      foreignColumns: [hostAdapters.orgId, hostAdapters.hostId, hostAdapters.adapterType],
+    }),
+    unique('agent_sessions_external_key').on(t.orgId, t.hostId, t.adapterType, t.externalSessionId),
+    unique('agent_sessions_org_host_id_key').on(t.orgId, t.hostId, t.id),
+    check('agent_sessions_runtime_state_check', oneOf(t.runtimeState, RUNTIME_STATES)),
+    check('agent_sessions_last_sequence_check', sql`${t.lastSequence} > 0`),
+    check('agent_sessions_metadata_check', isObject(t.metadata)),
+  ],
+);
+
+// --- Runs and commands ---
+
+export const runs = pgTable(
+  'runs',
+  {
+    id: id(),
+    orgId: orgId(),
+    taskId: uuid('task_id').notNull(),
+    hostId: uuid('host_id').notNull(),
+    /** Null until the runtime reports the session. */
+    agentSessionId: uuid('agent_session_id'),
+    requestedBy: uuid('requested_by').notNull(),
+    attempt: integer('attempt').notNull(),
+    state: text('state', { enum: RUN_STATES }).notNull().default('QUEUED'),
+    branch: text('branch'),
+    createdAt: createdAt(),
+    updatedAt: timestamptz('updated_at').notNull().defaultNow(),
+    startedAt: timestamptz('started_at'),
+    finishedAt: timestamptz('finished_at'),
+  },
+  (t) => [
+    foreignKey({
+      name: 'runs_task_fkey',
+      columns: [t.orgId, t.taskId],
+      foreignColumns: [tasks.orgId, tasks.id],
+    }),
+    foreignKey({
+      name: 'runs_host_fkey',
+      columns: [t.orgId, t.hostId],
+      foreignColumns: [hosts.orgId, hosts.id],
+    }),
+    // Includes host_id: a run cannot point at a session of another host.
+    foreignKey({
+      name: 'runs_agent_session_fkey',
+      columns: [t.orgId, t.hostId, t.agentSessionId],
+      foreignColumns: [agentSessions.orgId, agentSessions.hostId, agentSessions.id],
+    }),
+    foreignKey({
+      name: 'runs_requested_by_fkey',
+      columns: [t.requestedBy],
+      foreignColumns: [users.id],
+    }),
+    unique('runs_org_task_id_key').on(t.orgId, t.taskId, t.id),
+    unique('runs_org_host_id_key').on(t.orgId, t.hostId, t.id),
+    unique('runs_attempt_key').on(t.orgId, t.taskId, t.attempt),
+    uniqueIndex('runs_one_active_per_task_key')
+      .on(t.taskId)
+      .where(oneOf(t.state, ACTIVE_RUN_STATES)),
+    index('runs_agent_session_idx').on(t.orgId, t.hostId, t.agentSessionId),
+    check('runs_state_check', oneOf(t.state, RUN_STATES)),
+    check('runs_attempt_check', sql`${t.attempt} > 0`),
+  ],
+);
+
+/** Lease rules: docs/protocol/README.md. The queue itself belongs to ADR-008 and DEV-014. */
+export const commands = pgTable(
+  'commands',
+  {
+    id: id(),
+    orgId: orgId(),
+    hostId: uuid('host_id').notNull(),
+    runId: uuid('run_id').notNull(),
+    kind: text('kind', { enum: COMMAND_KINDS }).notNull(),
+    payload: jsonb('payload').$type<Record<string, unknown>>().notNull(),
+    state: text('state', { enum: COMMAND_STATES }).notNull().default('queued'),
+    idempotencyKey: text('idempotency_key').notNull(),
+    /** Fencing token: new on every claim, cleared on the way back to queued, kept at the end. */
+    leaseId: uuid('lease_id'),
+    leaseUntil: timestamptz('lease_until'),
+    createdAt: createdAt(),
+    /** Prevents starting a stale order; does not stop one that already started. */
+    expiresAt: timestamptz('expires_at').notNull(),
+    result: jsonb('result').$type<Record<string, unknown>>(),
+  },
+  (t) => [
+    // Includes host_id: a command cannot go to a host other than the one of its run.
+    foreignKey({
+      name: 'commands_run_fkey',
+      columns: [t.orgId, t.hostId, t.runId],
+      foreignColumns: [runs.orgId, runs.hostId, runs.id],
+    }),
+    unique('commands_idempotency_key').on(t.orgId, t.hostId, t.idempotencyKey),
+    index('commands_run_idx').on(t.orgId, t.hostId, t.runId),
+    index('commands_pending_idx')
+      .on(t.orgId, t.hostId, t.createdAt)
+      .where(oneOf(t.state, PENDING_COMMAND_STATES)),
+    check('commands_kind_check', oneOf(t.kind, COMMAND_KINDS)),
+    check('commands_state_check', oneOf(t.state, COMMAND_STATES)),
+    check('commands_payload_check', isObject(t.payload)),
+    check('commands_idempotency_key_check', notBlank(t.idempotencyKey)),
+    check('commands_lease_pair_check', sql`(${t.leaseId} is null) = (${t.leaseUntil} is null)`),
+    check(
+      'commands_lease_state_check',
+      sql`case ${t.state} when 'queued' then ${t.leaseId} is null when 'expired' then true else ${t.leaseId} is not null end`,
+    ),
+  ],
+);
+
+export const reviewRefs = pgTable(
+  'review_refs',
+  {
+    id: id(),
+    orgId: orgId(),
+    taskId: uuid('task_id').notNull(),
+    runId: uuid('run_id'),
+    repositoryId: uuid('repository_id').notNull(),
+    provider: text('provider').notNull(),
+    externalNumber: integer('external_number').notNull(),
+    url: text('url').notNull(),
+    /** Values to be closed by DEV-017. */
+    reviewState: text('review_state').notNull(),
+  },
+  (t) => [
+    foreignKey({
+      name: 'review_refs_task_fkey',
+      columns: [t.orgId, t.taskId],
+      foreignColumns: [tasks.orgId, tasks.id],
+    }),
+    // Includes task_id: a review cannot point at a run of another task.
+    foreignKey({
+      name: 'review_refs_run_fkey',
+      columns: [t.orgId, t.taskId, t.runId],
+      foreignColumns: [runs.orgId, runs.taskId, runs.id],
+    }),
+    foreignKey({
+      name: 'review_refs_repository_fkey',
+      columns: [t.orgId, t.repositoryId],
+      foreignColumns: [repositories.orgId, repositories.id],
+    }),
+    unique('review_refs_external_key').on(
+      t.orgId,
+      t.taskId,
+      t.repositoryId,
+      t.provider,
+      t.externalNumber,
+    ),
+    index('review_refs_run_idx').on(t.orgId, t.taskId, t.runId),
+    index('review_refs_repository_idx').on(t.orgId, t.repositoryId),
+  ],
+);
+
+// --- Event log and audit (ADR-003) ---
+
+/**
+ * One row per organization, created with it. Its lock serializes the organization's events until
+ * commit, so take it last:
+ * UPDATE ... SET last_cursor = last_cursor + 1 WHERE org_id = $1 RETURNING last_cursor.
+ */
+export const orgEventCursors = pgTable(
+  'org_event_cursors',
+  {
+    orgId: uuid('org_id').primaryKey(),
+    lastCursor: bigint('last_cursor', { mode: 'bigint' })
+      .notNull()
+      .default(sql`0`),
+    /** Oldest cursor a client can resume from. The retention purge raises it. */
+    minCursor: bigint('min_cursor', { mode: 'bigint' })
+      .notNull()
+      .default(sql`0`),
+  },
+  (t) => [
+    foreignKey({
+      name: 'org_event_cursors_org_fkey',
+      columns: [t.orgId],
+      foreignColumns: [organizations.id],
+    }),
+    check(
+      'org_event_cursors_range_check',
+      sql`${t.minCursor} >= 0 and ${t.minCursor} <= ${t.lastCursor}`,
+    ),
+  ],
+);
+
+export const events = pgTable(
+  'events',
+  {
+    id: id(),
+    orgId: orgId(),
+    cursor: bigint('cursor', { mode: 'bigint' }).notNull(),
+    /** Version of the payload, so events stored before an upgrade can still be read. */
+    schemaVersion: smallint('schema_version').notNull(),
+    type: text('type').notNull(),
+    /** No foreign key: it may refer to any table. */
+    resourceId: uuid('resource_id').notNull(),
+    actorKind: text('actor_kind', { enum: ACTOR_KINDS }).notNull(),
+    actorId: uuid('actor_id'),
+    payload: jsonb('payload').$type<Record<string, unknown>>().notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    foreignKey({
+      name: 'events_org_fkey',
+      columns: [t.orgId],
+      foreignColumns: [organizations.id],
+    }),
+    unique('events_cursor_key').on(t.orgId, t.cursor),
+    check('events_cursor_check', sql`${t.cursor} > 0`),
+    check('events_actor_kind_check', oneOf(t.actorKind, ACTOR_KINDS)),
+    check('events_actor_check', actorMatchesKind(t.actorKind, t.actorId)),
+    check('events_payload_check', isObject(t.payload)),
+  ],
+);
+
+export const auditEntries = pgTable(
+  'audit_entries',
+  {
+    id: id(),
+    orgId: orgId(),
+    action: text('action').notNull(),
+    actorKind: text('actor_kind', { enum: ACTOR_KINDS }).notNull(),
+    actorId: uuid('actor_id'),
+    subjectId: uuid('subject_id'),
+    /** Values to be closed by DEV-019. */
+    outcome: text('outcome').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    foreignKey({
+      name: 'audit_entries_org_fkey',
+      columns: [t.orgId],
+      foreignColumns: [organizations.id],
+    }),
+    index('audit_entries_org_idx').on(t.orgId, t.createdAt),
+    check('audit_entries_actor_kind_check', oneOf(t.actorKind, ACTOR_KINDS)),
+    check('audit_entries_actor_check', actorMatchesKind(t.actorKind, t.actorId)),
+  ],
+);

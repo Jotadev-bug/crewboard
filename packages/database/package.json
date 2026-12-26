@@ -13,6 +13,16 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run --dir src",
+    "test:integration": "vitest run --config vitest.integration.config.ts",
+    "db:generate": "pnpm --filter @crewboard/database... build && pnpm --package=drizzle-kit@0.31.11 --package=drizzle-orm@0.45.4 dlx drizzle-kit generate"
+  },
+  "dependencies": {
+    "@crewboard/protocol": "workspace:*",
+    "drizzle-orm": "0.45.4",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@types/pg": "8.23.1"
   }
 }
