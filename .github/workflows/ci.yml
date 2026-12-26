@@ -43,8 +43,43 @@ jobs:
       - run: pnpm build
       # ADR-007. In the matrix because platform-specific binaries differ per OS.
       - run: pnpm licenses:check
-      # Pending, once they exist: migrations + integration tests against PostgreSQL,
-      # and E2E with the mock adapter (PROJECT.md 15.2).
+      # Pending, once it exists: E2E with the mock adapter (PROJECT.md 15.2).
+
+  database:
+    name: migrations and integration (PostgreSQL 18.7)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        # Same version as infra/compose.yaml.
+        image: postgres:18.7-alpine3.25
+        env:
+          POSTGRES_USER: crewboard
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: crewboard
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U crewboard -d crewboard"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://crewboard:ci-only@localhost:5432/crewboard
+      # Skipped tests fail the job.
+      REQUIRE_DATABASE_TESTS: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm db:migrate
+      - run: pnpm test:integration
 
   secrets:
     name: secret scan
