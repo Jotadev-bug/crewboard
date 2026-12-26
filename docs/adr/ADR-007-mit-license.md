@@ -21,7 +21,7 @@ Todo el código propio de Crewboard (plataforma, conector, protocolo y adaptador
 
 | Licencia | Regla |
 |---|---|
-| MIT, ISC, BSD, Apache-2.0, Unlicense, 0BSD | Permitidas |
+| MIT, ISC, BSD, Apache-2.0, Unlicense, 0BSD, BlueOak-1.0.0 | Permitidas |
 | MPL-2.0, LGPL, CC-BY-4.0 | Permitidas sin modificar; se revisan sus avisos al distribuir |
 | GPL, AGPL, SSPL, BUSL, sin licencia | No se incorporan sin un ADR nuevo |
 
@@ -45,7 +45,7 @@ Orca es MIT y se usa por su CLI, sin copiar código (ADR-001). Si algún día se
 
 Revisión inicial con `npm view` (2026-12-26): las dependencias directas previstas consultadas son MIT, Apache-2.0 o Unlicense. En las indirectas ya aparecen casos de la segunda fila: `sharp` (opcional en Next.js) trae binarios de libvips bajo LGPL-3.0-or-later, `lightningcss` es MPL-2.0 y `caniuse-lite` es CC-BY-4.0. Falta revisar el árbol completo cuando exista `pnpm-lock.yaml`.
 
-**Pendiente:** `.claude/skills/vercel-react-best-practices/` declara MIT en su cabecera, pero no incluye el texto de la licencia, y su repositorio de origen tampoco tiene un fichero `LICENSE` en la raíz. Hay que añadir el aviso o dejar de publicarla.
+**Resuelto (2026-12-26):** `vercel-react-best-practices` se declaraba MIT sin incluir el texto de la licencia, así que ya no se publica; queda solo en local. BlueOak-1.0.0, permisiva, se admite tras aparecer en dependencias indirectas.
 
 Este documento es una decisión técnica, no asesoramiento jurídico.
 

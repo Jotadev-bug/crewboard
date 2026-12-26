@@ -27,7 +27,7 @@ La fuente de verdad del diseño es `PROJECT.md` (62 KB). **No lo leas entero**: 
 
 ## Estado actual (2026-12-26)
 
-Fase 0. No hay código todavía: ni `package.json`, ni apps, ni scripts. Los comandos de §14 son objetivos que hay que implementar, no algo que ya funcione.
+Fase 0–1. Existe el esqueleto del monorepo (DEV-001) sin lógica de negocio. Decisiones en `docs/adr/`. Los comandos disponibles están al final de este archivo.
 
 Prioridad: cerrar la incógnita del runtime (DEV-002, spike de Orca) antes de invertir en la interfaz.
 
@@ -88,7 +88,7 @@ Léelas antes de tocar el área (Claude Code las carga como skills; otros agente
 | Comandos remotos, runs, conector | `.claude/skills/durable-commands/SKILL.md` |
 | Eventos, cursor, SSE | `.claude/skills/event-sync/SKILL.md` |
 | Coordinar agentes (solo orquestador) | `.claude/skills/herdr-orchestration/SKILL.md` |
-| Fastify / Postgres / Better Auth / React | `.claude/skills/{fastify-best-practices,supabase-postgres-best-practices,better-auth-best-practices,organization-best-practices,vercel-react-best-practices}/` (las de Better Auth son locales y pueden no estar) |
+| Fastify / Postgres / Better Auth / React | `.claude/skills/{fastify-best-practices,supabase-postgres-best-practices,better-auth-best-practices,organization-best-practices,vercel-react-best-practices}/` (las de Better Auth y React son locales y pueden no estar) |
 
 ## Comandos
 
@@ -97,7 +97,7 @@ Desde la raíz. Requieren Node 24+ (referencia en `.node-version`) y pnpm 10.26.
 | Comando | Qué hace |
 |---|---|
 | `pnpm install --frozen-lockfile` | Instalar |
-| `pnpm check` | `format:check`, `lint`, `typecheck`, `test` y `build` |
+| `pnpm check` | `format:check`, `lint`, `typecheck`, `test`, `build` y `licenses:check` |
 | `pnpm lint` / `pnpm format` | ESLint / Prettier (escribe) |
 | `pnpm typecheck` / `pnpm test` / `pnpm build` | Turborepo en todo el workspace |
 | `pnpm --filter @crewboard/<nombre> test` | Un solo paquete; antes, `pnpm build` si depende de otros |

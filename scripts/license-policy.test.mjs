@@ -19,7 +19,6 @@ test('rejects forbidden, unknown and malformed licenses', () => {
     'AGPL-3.0-or-later',
     'SSPL-1.0',
     'BUSL-1.1',
-    'BlueOak-1.0.0',
     'Unknown',
     'UNLICENSED',
     'SEE LICENSE IN LICENSE.md',

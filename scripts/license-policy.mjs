@@ -8,6 +8,7 @@ const ALLOWED = new Set([
   'Apache-2.0',
   'Unlicense',
   '0BSD',
+  'BlueOak-1.0.0',
   // Allowed unmodified; notices are reviewed when distributing
   'MPL-2.0',
   'LGPL-2.0-only',
