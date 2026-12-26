@@ -41,6 +41,8 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+      # ADR-007. In the matrix because platform-specific binaries differ per OS.
+      - run: pnpm licenses:check
       # Pending, once they exist: migrations + integration tests against PostgreSQL,
       # and E2E with the mock adapter (PROJECT.md 15.2).
 

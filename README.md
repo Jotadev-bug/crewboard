@@ -51,15 +51,16 @@ Este archivo **no se ha probado aún** con Docker. Las variables de ejemplo est�
 
 ## Comandos
 
-| Comando                             | Qué hace                            |
-| ----------------------------------- | ----------------------------------- |
-| `pnpm check`                        | Formato, lint, tipos, tests y build |
-| `pnpm lint`                         | ESLint                              |
-| `pnpm format` / `pnpm format:check` | Prettier                            |
-| `pnpm typecheck`                    | TypeScript en todo el workspace     |
-| `pnpm test`                         | Vitest                              |
-| `pnpm build`                        | Compila paquetes y apps             |
-| `pnpm dev`                          | Web en modo desarrollo              |
+| Comando                             | Qué hace                                                                                             |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `pnpm check`                        | Formato, lint, tipos, tests y build                                                                  |
+| `pnpm lint`                         | ESLint                                                                                               |
+| `pnpm format` / `pnpm format:check` | Prettier                                                                                             |
+| `pnpm typecheck`                    | TypeScript en todo el workspace                                                                      |
+| `pnpm test`                         | Vitest                                                                                               |
+| `pnpm build`                        | Compila paquetes y apps                                                                              |
+| `pnpm dev`                          | Web en modo desarrollo                                                                               |
+| `pnpm licenses:check`               | Licencias de dependencias según [ADR-007](docs/adr/ADR-007-mit-license.md); la CI también lo ejecuta |
 
 ## Contribuir y seguridad
 

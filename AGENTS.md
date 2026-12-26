@@ -102,5 +102,6 @@ Desde la raíz. Requieren Node 24+ (referencia en `.node-version`) y pnpm 10.26.
 | `pnpm typecheck` / `pnpm test` / `pnpm build` | Turborepo en todo el workspace |
 | `pnpm --filter @crewboard/<nombre> test` | Un solo paquete; antes, `pnpm build` si depende de otros |
 | `pnpm dev` | Web en `localhost:3000` |
+| `pnpm licenses:check` | Licencias de dependencias según ADR-007 (no incluido en `check`) |
 
 `infra/compose.yaml` no está probado (sin Docker). Aún no existe `db:migrate`.
