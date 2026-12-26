@@ -89,3 +89,18 @@ Léelas antes de tocar el área (Claude Code las carga como skills; otros agente
 | Eventos, cursor, SSE | `.claude/skills/event-sync/SKILL.md` |
 | Coordinar agentes (solo orquestador) | `.claude/skills/herdr-orchestration/SKILL.md` |
 | Fastify / Postgres / Better Auth / React | `.claude/skills/{fastify-best-practices,supabase-postgres-best-practices,better-auth-best-practices,organization-best-practices,vercel-react-best-practices}/` (las de Better Auth son locales y pueden no estar) |
+
+## Comandos
+
+Desde la raíz. Requieren Node 24+ (referencia en `.node-version`) y pnpm 10.26.
+
+| Comando | Qué hace |
+|---|---|
+| `pnpm install --frozen-lockfile` | Instalar |
+| `pnpm check` | `format:check`, `lint`, `typecheck`, `test` y `build` |
+| `pnpm lint` / `pnpm format` | ESLint / Prettier (escribe) |
+| `pnpm typecheck` / `pnpm test` / `pnpm build` | Turborepo en todo el workspace |
+| `pnpm --filter @crewboard/<nombre> test` | Un solo paquete; antes, `pnpm build` si depende de otros |
+| `pnpm dev` | Web en `localhost:3000` |
+
+`infra/compose.yaml` no está probado (sin Docker). Aún no existe `db:migrate`.
