@@ -44,10 +44,11 @@ pnpm check
 Todavía ningún código usa la base de datos. Con Docker y Compose:
 
 ```sh
-docker compose -f infra/compose.yaml up -d postgres
+cp .env.example .env
+docker compose --env-file .env -f infra/compose.yaml up -d postgres
 ```
 
-Este archivo **no se ha probado aún** con Docker. Las variables de ejemplo están en [`.env.example`](.env.example).
+`--env-file .env` es necesario: Compose busca el `.env` junto a `compose.yaml`, no en la raíz. Si ya tienes un PostgreSQL local en el puerto 5432, define `POSTGRES_PORT=5433`. Las variables de ejemplo están en [`.env.example`](.env.example).
 
 ## Comandos
 

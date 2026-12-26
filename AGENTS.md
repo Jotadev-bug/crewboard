@@ -57,7 +57,7 @@ Romper una de estas es un fallo, aunque los tests pasen.
 
 ## Entorno de esta máquina
 
-Windows 11, PowerShell. Node 26, pnpm 10.26, git, gh, `orca` 1.4.313, `herdr` 0.9.5, `codex`, `opencode`. **Docker no está instalado**: PostgreSQL local y Compose están bloqueados hasta que se instale. No sustituyas PostgreSQL por SQLite para tests de backend.
+Windows 11, PowerShell. Node 26, pnpm 10.26, git, gh, `orca` 1.4.313, `herdr` 0.9.5, `codex`, `opencode`. PostgreSQL 18.7 nativo en `localhost:5432` (rol `crewboard`, bases `crewboard` y `crewboard_test`, contraseña en `pgpass.conf`) y Docker 29 con Compose (usa `POSTGRES_PORT=5433` para no chocar). No sustituyas PostgreSQL por SQLite para tests de backend.
 
 El código debe funcionar en Windows, Linux y macOS: sin scripts que dependan de bash, sin rutas con separador fijo, finales de línea LF.
 
@@ -104,4 +104,4 @@ Desde la raíz. Requieren Node 24+ (referencia en `.node-version`) y pnpm 10.26.
 | `pnpm dev` | Web en `localhost:3000` |
 | `pnpm licenses:check` | Licencias de dependencias según ADR-007 (no incluido en `check`) |
 
-`infra/compose.yaml` no está probado (sin Docker). Aún no existe `db:migrate`.
+`infra/compose.yaml` probado en Windows (2026-12-26). Aún no existe `db:migrate`.

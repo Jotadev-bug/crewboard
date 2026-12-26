@@ -1,5 +1,5 @@
 # Local development only. Not for production.
-# NOT VERIFIED: Docker was not available when this file was written.
+# Run from the repository root: docker compose --env-file .env -f infra/compose.yaml up -d postgres
 name: crewboard
 
 services:
