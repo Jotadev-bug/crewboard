@@ -1,0 +1,51 @@
+{
+  "meta": {
+    "orcaVersion": "1.4.313",
+    "platform": "win32",
+    "args": [
+      "status",
+      "--json"
+    ],
+    "exitCode": 0,
+    "anonymized": true
+  },
+  "stdout": {
+    "id": "local-status",
+    "ok": true,
+    "result": {
+      "target": {
+        "kind": "local"
+      },
+      "app": {
+        "running": true,
+        "pid": 1,
+        "desktopWindowStatus": "available"
+      },
+      "runtime": {
+        "state": "ready",
+        "reachable": true,
+        "connectionState": "connected",
+        "runtimeId": "00000000-0000-4000-8000-000000000001",
+        "appVersion": "1.4.313",
+        "remoteUpdateSupport": {
+          "installMode": "interactive",
+          "automatic": true,
+          "reason": "available"
+        },
+        "capabilities": [
+          "agent.launch.v2",
+          "agent.launch.replay.v1",
+          "agent.launch.surface.v1",
+          "agent-session.conversation-stop.v1",
+          "agent-session.prompt-cancel.v1"
+        ]
+      },
+      "graph": {
+        "state": "ready"
+      }
+    },
+    "_meta": {
+      "runtimeId": "00000000-0000-4000-8000-000000000001"
+    }
+  }
+}

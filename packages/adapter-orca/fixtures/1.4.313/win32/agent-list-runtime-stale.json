@@ -1,0 +1,27 @@
+{
+  "meta": {
+    "orcaVersion": "1.4.313",
+    "platform": "win32",
+    "args": [
+      "agent",
+      "list",
+      "--json"
+    ],
+    "exitCode": 1,
+    "anonymized": true
+  },
+  "stdout": {
+    "id": "local",
+    "ok": false,
+    "error": {
+      "code": "runtime_unavailable",
+      "message": "Orca is not running: the process that last served this profile has exited.",
+      "data": {
+        "requestSent": false
+      }
+    },
+    "_meta": {
+      "runtimeId": null
+    }
+  }
+}

@@ -1,0 +1,69 @@
+{
+  "meta": {
+    "orcaVersion": "1.4.313",
+    "platform": "win32",
+    "args": [
+      "terminal",
+      "list",
+      "--json"
+    ],
+    "exitCode": 0,
+    "anonymized": true
+  },
+  "stdout": {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "ok": true,
+    "result": {
+      "terminals": [
+        {
+          "handle": "term_00000000-0000-4000-8000-000000000002",
+          "ptyId": null,
+          "incarnationId": null,
+          "orphaned": false,
+          "worktreeId": "00000000-0000-4000-8000-000000000003::C:/Users/dev/projects/demo-1",
+          "worktreePath": "C:/Users/dev/projects/demo-1",
+          "branch": "refs/heads/feat/demo-2",
+          "tabId": "00000000-0000-4000-8000-000000000004",
+          "leafId": "00000000-0000-4000-8000-000000000005",
+          "title": "Synthetic title",
+          "connected": false,
+          "writable": false,
+          "lastOutputAt": null,
+          "preview": "",
+          "executionHostId": "local",
+          "verdict": "exited"
+        },
+        {
+          "handle": "term_00000000-0000-4000-8000-000000000006",
+          "ptyId": null,
+          "incarnationId": null,
+          "orphaned": false,
+          "worktreeId": "00000000-0000-4000-8000-000000000003::C:/Users/dev/projects/demo-3",
+          "worktreePath": "C:/Users/dev/projects/demo-3",
+          "branch": "refs/heads/feat/demo-4",
+          "tabId": "00000000-0000-4000-8000-000000000007",
+          "leafId": "00000000-0000-4000-8000-000000000008",
+          "title": "Synthetic title",
+          "connected": false,
+          "writable": false,
+          "lastOutputAt": null,
+          "preview": "",
+          "executionHostId": "local",
+          "verdict": "exited"
+        }
+      ],
+      "hostScope": {
+        "hostIds": [
+          "local"
+        ],
+        "omittedHostIds": []
+      },
+      "topologyRevisions": {},
+      "totalCount": 2,
+      "truncated": false
+    },
+    "_meta": {
+      "runtimeId": "00000000-0000-4000-8000-000000000009"
+    }
+  }
+}

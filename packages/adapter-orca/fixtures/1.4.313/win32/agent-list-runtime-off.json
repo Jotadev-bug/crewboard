@@ -1,0 +1,24 @@
+{
+  "meta": {
+    "orcaVersion": "1.4.313",
+    "platform": "win32",
+    "args": [
+      "agent",
+      "list",
+      "--json"
+    ],
+    "exitCode": 1,
+    "anonymized": true
+  },
+  "stdout": {
+    "id": "local",
+    "ok": false,
+    "error": {
+      "code": "runtime_unavailable",
+      "message": "Could not read Orca runtime metadata at C:\\Users\\dev\\AppData\\Roaming\\orca\\orca-runtime.json."
+    },
+    "_meta": {
+      "runtimeId": null
+    }
+  }
+}

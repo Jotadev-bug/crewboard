@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "orcaVersion": "1.4.313",
+    "platform": "win32",
+    "args": [
+      "agent",
+      "list",
+      "--state",
+      "bogus",
+      "--json"
+    ],
+    "exitCode": 1,
+    "anonymized": true
+  },
+  "stdout": {
+    "id": "local",
+    "ok": false,
+    "error": {
+      "code": "invalid_argument",
+      "message": "--state must be one of: working, blocked, waiting, done."
+    },
+    "_meta": {
+      "runtimeId": null
+    }
+  }
+}

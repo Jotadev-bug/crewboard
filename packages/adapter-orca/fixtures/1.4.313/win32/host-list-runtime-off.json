@@ -1,0 +1,31 @@
+{
+  "meta": {
+    "orcaVersion": "1.4.313",
+    "platform": "win32",
+    "args": [
+      "host",
+      "list",
+      "--json"
+    ],
+    "exitCode": 0,
+    "anonymized": true
+  },
+  "stdout": {
+    "id": "local",
+    "ok": true,
+    "result": {
+      "hosts": [
+        {
+          "kind": "local",
+          "name": "this machine",
+          "id": "local",
+          "selector": "--host local",
+          "platform": "win32"
+        }
+      ]
+    },
+    "_meta": {
+      "runtimeId": "local"
+    }
+  }
+}

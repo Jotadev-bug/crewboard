@@ -1,0 +1,28 @@
+{
+  "meta": {
+    "orcaVersion": "1.4.313",
+    "platform": "win32",
+    "args": [
+      "agent",
+      "show",
+      "orca_session_id:00000000-0000-4000-8000-000000000000",
+      "--json"
+    ],
+    "exitCode": 1,
+    "anonymized": true
+  },
+  "stdout": {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "ok": false,
+    "error": {
+      "code": "agent_unknown",
+      "message": "No agent orca_session_id:00000000-0000-4000-8000-000000000000 on this Orca. If it runs on another host, run this there or add `--environment <host>`.",
+      "data": {
+        "effectsApplied": false
+      }
+    },
+    "_meta": {
+      "runtimeId": "00000000-0000-4000-8000-000000000002"
+    }
+  }
+}

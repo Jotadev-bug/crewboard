@@ -1,0 +1,39 @@
+{
+  "meta": {
+    "orcaVersion": "1.4.313",
+    "platform": "win32",
+    "args": [
+      "agent",
+      "installed",
+      "--json"
+    ],
+    "exitCode": 0,
+    "anonymized": true
+  },
+  "stdout": {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "ok": true,
+    "result": {
+      "agents": [
+        {
+          "id": "claude",
+          "name": "Claude",
+          "default": true
+        },
+        {
+          "id": "codex",
+          "name": "Codex",
+          "default": false
+        },
+        {
+          "id": "opencode",
+          "name": "OpenCode",
+          "default": false
+        }
+      ]
+    },
+    "_meta": {
+      "runtimeId": "00000000-0000-4000-8000-000000000002"
+    }
+  }
+}

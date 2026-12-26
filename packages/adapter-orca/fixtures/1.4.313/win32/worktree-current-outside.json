@@ -1,0 +1,24 @@
+{
+  "meta": {
+    "orcaVersion": "1.4.313",
+    "platform": "win32",
+    "args": [
+      "worktree",
+      "current",
+      "--json"
+    ],
+    "exitCode": 1,
+    "anonymized": true
+  },
+  "stdout": {
+    "id": "local",
+    "ok": false,
+    "error": {
+      "code": "selector_not_found",
+      "message": "No Orca workspace contains the current directory: C:\\Users\\dev\\outside-any-workspace"
+    },
+    "_meta": {
+      "runtimeId": null
+    }
+  }
+}

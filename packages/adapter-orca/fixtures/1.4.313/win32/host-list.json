@@ -1,0 +1,39 @@
+{
+  "meta": {
+    "orcaVersion": "1.4.313",
+    "platform": "win32",
+    "args": [
+      "host",
+      "list",
+      "--json"
+    ],
+    "exitCode": 0,
+    "anonymized": true
+  },
+  "stdout": {
+    "id": "local",
+    "ok": true,
+    "result": {
+      "hosts": [
+        {
+          "kind": "local",
+          "name": "this machine",
+          "id": "local",
+          "selector": "--host local",
+          "machineName": "demo-machine",
+          "platform": "win32"
+        },
+        {
+          "kind": "ssh",
+          "name": "demo-ssh-target",
+          "id": "ssh-demo-1",
+          "selector": "--host ssh:ssh-demo-1",
+          "connected": false
+        }
+      ]
+    },
+    "_meta": {
+      "runtimeId": "local"
+    }
+  }
+}

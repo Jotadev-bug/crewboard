@@ -1,0 +1,88 @@
+{
+  "meta": {
+    "orcaVersion": "1.4.313",
+    "platform": "win32",
+    "args": [
+      "agent",
+      "list",
+      "--state",
+      "done",
+      "--json"
+    ],
+    "exitCode": 0,
+    "anonymized": true
+  },
+  "stdout": {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "ok": true,
+    "result": {
+      "agents": [
+        {
+          "orcaSessionId": "00000000-0000-4000-8000-000000000002",
+          "kind": "chat",
+          "agent": "claude",
+          "state": "done",
+          "worktreeId": "folder:00000000-0000-4000-8000-000000000003",
+          "workspace": "Synthetic workspace",
+          "hostId": "local",
+          "paneKey": "structured-agent-session-00000000-0000-4000-8000-000000000002:00000000-0000-4000-8000-000000000004",
+          "title": "Synthetic title",
+          "lastAssistantMessage": "Synthetic lastAssistantMessage",
+          "updatedAt": 1767225600000
+        },
+        {
+          "orcaSessionId": "00000000-0000-4000-8000-000000000005",
+          "kind": "chat",
+          "agent": "codex",
+          "state": "done",
+          "worktreeId": "00000000-0000-4000-8000-000000000006::C:/Users/dev/projects/demo-1",
+          "workspace": "Synthetic workspace",
+          "repo": "Synthetic repo",
+          "hostId": "local",
+          "paneKey": "structured-agent-session-00000000-0000-4000-8000-000000000005:00000000-0000-4000-8000-000000000007",
+          "title": "Synthetic title",
+          "lastAssistantMessage": "Synthetic lastAssistantMessage",
+          "updatedAt": 1767225601000
+        },
+        {
+          "orcaSessionId": "00000000-0000-4000-8000-000000000008",
+          "kind": "terminal",
+          "agent": "claude",
+          "state": "done",
+          "worktreeId": "00000000-0000-4000-8000-000000000009::C:/Users/dev/projects/demo-2",
+          "workspace": "Synthetic workspace",
+          "repo": "Synthetic repo",
+          "hostId": "local",
+          "paneKey": "00000000-0000-4000-8000-000000000010:00000000-0000-4000-8000-000000000011",
+          "title": "Synthetic title",
+          "lastAssistantMessage": null,
+          "updatedAt": 1767225602000
+        },
+        {
+          "orcaSessionId": "00000000-0000-4000-8000-000000000012",
+          "kind": "terminal",
+          "agent": "claude",
+          "state": "done",
+          "worktreeId": "00000000-0000-4000-8000-000000000013::C:\\Users\\dev\\projects\\demo-3",
+          "workspace": "Synthetic workspace",
+          "repo": "Synthetic repo",
+          "hostId": "local",
+          "paneKey": "00000000-0000-4000-8000-000000000014:00000000-0000-4000-8000-000000000015",
+          "title": "Synthetic title",
+          "lastAssistantMessage": "Synthetic lastAssistantMessage",
+          "updatedAt": 1767225603000
+        }
+      ],
+      "truncated": false,
+      "hostScope": {
+        "hostIds": [
+          "local"
+        ],
+        "omittedHostIds": []
+      }
+    },
+    "_meta": {
+      "runtimeId": "00000000-0000-4000-8000-000000000016"
+    }
+  }
+}
