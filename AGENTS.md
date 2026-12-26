@@ -104,4 +104,6 @@ Desde la raíz. Requieren Node 24+ (referencia en `.node-version`) y pnpm 10.26.
 | `pnpm dev` | Web en `localhost:3000` |
 | `pnpm licenses:check` | Licencias de dependencias según ADR-007 (no incluido en `check`) |
 
-`infra/compose.yaml` probado en Windows (2026-12-26). Aún no existe `db:migrate`.
+`infra/compose.yaml` probado en Windows (2026-12-26).
+
+`pnpm db:migrate` aplica las migraciones y `pnpm test:integration` las prueba contra PostgreSQL. Ambos usan la variable `DATABASE_URL` del entorno (en local, `postgresql://crewboard@localhost:5432/crewboard_test`); sin ella, las pruebas de integración se omiten.
