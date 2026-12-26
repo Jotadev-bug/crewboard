@@ -8,6 +8,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./contract-tests": {
+      "types": "./dist/contract-tests.d.ts",
+      "default": "./dist/contract-tests.js"
     }
   },
   "scripts": {
