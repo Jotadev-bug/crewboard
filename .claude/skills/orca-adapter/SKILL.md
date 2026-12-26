@@ -13,26 +13,18 @@ orca agent-context --json # esquema de comandos legible por máquina
 orca status --json        # ¿está el runtime abierto?
 ```
 
-## Observado con 1.4.313 en Windows (ayuda de la CLI, 2026-12-26; sin fixtures aún)
+## Hallazgos del spike (1.4.313, Windows)
 
-| Comando | Nota |
-|---|---|
-| `orca agent installed --json` | CLIs disponibles y sus IDs |
-| `orca agent list --json [--state]` | Estados `working`, `blocked`, `waiting`, `done`. No incluye otros hosts. Un agente de terminal no tiene ID hasta su primer reporte y cambia de ID tras `/clear` |
-| `orca worktree ps --json` | Resumen por worktree; declara qué hosts `not covered`. Vacío ahí no prueba nada |
-| `orca agent launch ... --json` | Si se pierde la respuesta, `--retry-launch <operationId>`; nunca relanzar en frío |
-| `orca agent send` / `wait` | Solo agentes de chat |
+Detalle en `docs/spikes/orca/README.md`; léelo antes de tocar el adaptador. Fixtures en `packages/adapter-orca/fixtures/`.
 
-Con el runtime apagado, `orca status --json` devuelve `ok: true` y `runtime.state: "not_running"`: `ok` no significa disponible.
-
-## Mapeo de estados (hipótesis a validar con fixtures)
-
-| Orca | `RuntimeState` |
-|---|---|
-| `working` | `working` |
-| `blocked`, `waiting` | `waiting_input` |
-| `done` | `done` (fin de turno, no tarea aceptada) |
-| cualquier otro | `unknown` |
+- Fuente principal: `worktree ps --json` (trae `mainAgent.outcome`); `agent list` no lo trae.
+- `done` no significa éxito: también llega con fallo o cancelación. `done`+`success` → `done`; `done`+`failure` → `failed`; cancelación, pendiente del arquitecto.
+- `working`, `blocked` y `waiting` no se han observado: siguen siendo hipótesis.
+- `status` devuelve `ok: true` apagado: mira `runtime.reachable`. Los errores `--json` salen por stdout; registra `error.code`, nunca `error.message`.
+- `orcaSessionId` es texto opaco (no siempre UUID). `worktreeId` contiene la ruta absoluta: no sale de la máquina.
+- `launch` desactivado: Orca lanza con acceso total por defecto y la CLI no permite restringirlo. No hay `cancel`.
+- Limpia las variables `ORCA_*` al crear el proceso.
+- `worktree ps` tarda 1–4,6 s y pesa ~170 KB: no solapes sondeos.
 
 ## Reglas
 
@@ -43,10 +35,6 @@ Con el runtime apagado, `orca status --json` devuelve `ok: true` y `runtime.stat
 - Error ≠ lista vacía. Sesión desaparecida ≠ terminada.
 - No leas la base de datos ni internos privados de Orca.
 
-## Fixtures
+## Fixtures nuevos
 
-En `packages/adapter-orca/fixtures/<versión>/<os>/<caso>.json`. Anonimiza rutas, usuarios, emails, nombres de repo, IDs de cuenta y texto de prompts o respuestas **antes** de guardar. Casos: activo, en espera, terminado, desconectado, runtime apagado, salida no JSON.
-
-## Entregable del spike (DEV-002)
-
-Versión y commit, licencia comprobada, matriz de capabilities (qué exige runtime abierto), fixtures, y qué no se pudo probar (p. ej. segunda máquina).
+En `packages/adapter-orca/fixtures/<versión>/<os>/`. El repo es público: todo texto, ruta, rama e ID debe ser sintético. Usa `docs/spikes/orca/capture-fixtures.mjs`.
