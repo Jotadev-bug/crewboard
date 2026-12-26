@@ -1,0 +1,13 @@
+packages:
+  - apps/*
+  - packages/*
+
+# Exact versions only, and no release younger than one day.
+savePrefix: ''
+minimumReleaseAge: 1440
+engineStrict: true
+
+# Dependencies allowed to run install scripts. Anything else fails the install.
+strictDepBuilds: true
+onlyBuiltDependencies:
+  - sharp

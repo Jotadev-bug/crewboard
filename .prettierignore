@@ -1,0 +1,15 @@
+# Build output
+dist/
+.next/
+.turbo/
+coverage/
+next-env.d.ts
+pnpm-lock.yaml
+
+# Owned elsewhere
+.claude/
+docs/
+packages/adapter-orca/fixtures/
+PROJECT.md
+AGENTS.md
+CLAUDE.md

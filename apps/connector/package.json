@@ -1,0 +1,20 @@
+{
+  "name": "@crewboard/connector",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@crewboard/adapter-core": "workspace:*",
+    "@crewboard/adapter-orca": "workspace:*",
+    "@crewboard/protocol": "workspace:*"
+  },
+  "devDependencies": {
+    "@crewboard/adapter-mock": "workspace:*"
+  }
+}
