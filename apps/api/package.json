@@ -11,6 +11,14 @@
   },
   "dependencies": {
     "@crewboard/database": "workspace:*",
-    "@crewboard/protocol": "workspace:*"
+    "@crewboard/protocol": "workspace:*",
+    "@fastify/rate-limit": "11.3.1",
+    "better-auth": "1.7.32",
+    "drizzle-orm": "0.45.4",
+    "fastify": "5.12.10",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@types/pg": "8.23.1"
   }
 }
