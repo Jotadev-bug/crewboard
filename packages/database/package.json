@@ -15,7 +15,7 @@
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run --dir src",
     "test:integration": "vitest run --config vitest.integration.config.ts",
-    "db:generate": "pnpm --filter @crewboard/database... build && pnpm --package=drizzle-kit@0.31.11 --package=drizzle-orm@0.45.4 dlx drizzle-kit generate"
+    "db:generate": "pnpm --filter @crewboard/database... build && pnpm --allow-build=esbuild --package=drizzle-kit@0.31.11 --package=drizzle-orm@0.45.4 dlx drizzle-kit generate"
   },
   "dependencies": {
     "@crewboard/protocol": "workspace:*",
