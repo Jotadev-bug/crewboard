@@ -6,3 +6,5 @@ export * from './commands.js';
 export * from './connector.js';
 export * from './events.js';
 export * from './errors.js';
+export * from './accounts.js';
+export * from './board.js';

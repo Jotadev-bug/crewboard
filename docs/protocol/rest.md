@@ -1,0 +1,200 @@
+# API de la web: rutas, permisos y DTO
+
+Contrato para DEV-005 y DEV-006. Los esquemas están en `packages/protocol/src/accounts.ts` y `board.ts` y mandan sobre este documento. Los motivos, en [ADR-002](../adr/ADR-002-auth-sessions-memberships.md). Los conflictos y eventos siguen a [ADR-003](../adr/ADR-003-postgresql-source-of-truth-event-log.md).
+
+## Reglas comunes
+
+- Prefijo `/api/v1`. Cuerpos JSON con `schemaVersion: 1`, hasta `LIMITS.webBodyBytes`.
+- Los parámetros de ruta terminados en `Id` se validan con `IdSchema`; si no son un UUID, 404.
+- La API valida lo que recibe y pasa su respuesta por el esquema antes de enviarla.
+- Un `GET` nunca cambia estado.
+- Las respuestas llevan `Cache-Control: no-store`.
+
+**Orden de comprobación.** Se responde con el primer fallo:
+
+| Paso | Fallo |
+|---|---|
+| 1. `Origin`, salvo en `GET` y `HEAD` | 403 `origin_rejected` |
+| 2. Sesión | 401 `unauthenticated` |
+| 3. Límite de peticiones | 429 `rate_limited` |
+| 4. Membresía en `:orgId` | 404 `not_found` |
+| 5. Rol | 403 `forbidden` |
+| 6. Cuerpo y query, incluidos el tamaño y el tipo de contenido | 400 `validation_failed` o `unsupported_schema_version` |
+| 7. Recurso en esa organización y proyecto | 404 `not_found` |
+| 8. Archivado, versión, límites y reglas de cada ruta, en ese orden | 409 o 422 |
+
+En rutas sin sesión, el límite va detrás del paso 1. Un límite por correo se aplica tras validar el cuerpo, y uno por organización, tras el paso 5. Los pasos 4, 5, 7 y 8 se repiten dentro de la transacción de escritura.
+
+PostgreSQL no disponible: 503 `unavailable`. Cualquier otro fallo: 500 `internal_error`, sin detalles. Nunca se responde 401 o 404 porque no se pudo comprobar el permiso.
+
+**Roles:** `viewer` < `member` < `admin` < `owner`. La columna "Rol" indica el mínimo.
+
+**Reintentos.** Las mutaciones con `expectedVersion` se pueden repetir: la segunda da 409. Las que crean algo **no** se reintentan solas; si se pierde la respuesta, el cliente recarga antes de volver a enviar.
+
+## Cuenta (DEV-005)
+
+| Ruta | Acceso | Petición | Respuesta |
+|---|---|---|---|
+| `POST /auth/register` | Público | `RegisterRequest` | 201 `MeResponse` + cookie |
+| `POST /auth/sign-in` | Público | `SignInRequest` | 200 `MeResponse` + cookie |
+| `POST /auth/sign-out` | Público | — | 204, borra la cookie. También sin sesión |
+| `POST /auth/change-password` | Sesión | `ChangePasswordRequest` | 204 + cookie nueva. Cierra las demás sesiones |
+| `POST /auth/revoke-sessions` | Sesión | — | 204. Cierra todas, incluida la actual |
+| `POST /auth/reset-password` | Token del operador | `ResetPasswordRequest` | 204. Cierra todas; no inicia sesión |
+| `GET /me` | Sesión | — | 200 `MeResponse` |
+
+| Caso | Código |
+|---|---|
+| Correo o contraseña incorrectos, o contraseña actual incorrecta | 401 `invalid_credentials`. Igual para un correo inexistente |
+| Registro sin invitación en `invite_only` | 403 `registration_closed` |
+| Registro con un token que no está pendiente | 404 `invitation_invalid` |
+| Registro con un token para otro correo | 403 `invitation_email_mismatch` |
+| Correo ya registrado | 409 `email_taken` |
+| Token de restablecimiento usado, caducado o inventado | 404 `reset_token_invalid` |
+
+El token de invitación se comprueba siempre que venga, también en `open`, y antes que el correo. Registrarse no consume la invitación: la web llama después a `/invitations/accept`.
+
+La web distingue `invalid_credentials` de `unauthenticated`: solo el segundo lleva a la pantalla de entrada.
+
+## Organizaciones, miembros e invitaciones (DEV-005)
+
+| Ruta | Rol | Petición | Respuesta |
+|---|---|---|---|
+| `GET /organizations` | Sesión | — | 200 `OrganizationListResponse`: solo las propias, por nombre |
+| `POST /organizations` | Sesión | `CreateOrganizationRequest` | 201 `OrganizationResponse` con `role: "owner"` |
+| `GET /organizations/:orgId/members` | viewer | — | 200 `MemberListResponse`, por nombre |
+| `PATCH /organizations/:orgId/members/:userId` | admin | `UpdateMemberRequest` | 200 `MemberResponse` |
+| `POST /organizations/:orgId/members/:userId/remove` | admin, o uno mismo | `RemoveMemberRequest` | 204 |
+| `GET /organizations/:orgId/invitations` | admin | — | 200 `InvitationListResponse`: pendientes, también las caducadas |
+| `POST /organizations/:orgId/invitations` | admin | `CreateInvitationRequest` | 201 `CreateInvitationResponse` |
+| `POST /organizations/:orgId/invitations/:invitationId/revoke` | admin | — | 204. También si ya estaba revocada |
+| `POST /invitations/preview` | Token | `InvitationTokenRequest` | 200 `InvitationPreviewResponse` |
+| `POST /invitations/accept` | Sesión + token | `InvitationTokenRequest` | 200 `OrganizationResponse` |
+
+| Caso | Código |
+|---|---|
+| `slug` en uso | 409 `slug_taken` |
+| Rol actual o nuevo fuera de `MANAGEABLE_ROLES` de quien actúa | 403 `forbidden` |
+| Subirse el propio rol | 403 `forbidden` |
+| El miembro ya no tiene `expectedRole` | 409 `version_conflict` |
+| Quitar, degradar o salir siendo el último `owner` | 409 `last_owner` |
+| `reassignTasksTo` no es miembro, o es quien se va | 422 `assignee_not_member` |
+| Al salir uno mismo, `reassignTasksTo` distinto de `null` | 403 `forbidden` |
+| Invitar a quien ya es miembro, o aceptar siéndolo ya | 409 `already_member` |
+| Revocar una invitación ya aceptada | 404 `invitation_invalid` |
+| Token usado, revocado, caducado o inventado | 404 `invitation_invalid` |
+| Token para otro correo, al aceptar | 403 `invitation_email_mismatch` |
+| Máximo de `LIMITS` alcanzado | 409 `limit_reached` |
+
+- `email` de un miembro es `null` salvo que lo lea un admin, un owner o esa misma persona.
+- Volver a invitar un correo revoca la invitación anterior. Si la anterior era de `owner`, un admin recibe 403.
+- Expulsar, salir y pasar a `viewer` tienen los efectos descritos en ADR-002, punto 7.
+- Son POST y no DELETE porque llevan cuerpo o porque no borran la fila.
+
+## Proyectos y columnas (DEV-006)
+
+| Ruta (`/organizations/:orgId`) | Rol | Petición | Respuesta |
+|---|---|---|---|
+| `GET /projects` | viewer | — | 200 `ProjectListResponse`, con los archivados |
+| `POST /projects` | admin | `CreateProjectRequest` | 201 `ProjectResponse` |
+| `PATCH /projects/:projectId` | admin | `UpdateProjectRequest` | 200 `ProjectResponse` |
+| `POST /projects/:projectId/columns` | admin | `CreateColumnRequest` | 201 `ProjectResponse` |
+| `PATCH /projects/:projectId/columns/:columnId` | admin | `RenameColumnRequest` | 200 `ProjectResponse` |
+| `POST /projects/:projectId/columns/reorder` | admin | `ReorderColumnsRequest` | 200 `ProjectResponse` |
+| `POST /projects/:projectId/columns/:columnId/delete` | admin | `DeleteColumnRequest` | 200 `ProjectResponse` |
+| `GET /projects/:projectId/board` | viewer | — | 200 `BoardSnapshot` |
+
+- Un proyecto nace con siete columnas, una por estado y en el orden de `TASK_STATES`: "To do", "Ready", "In progress", "Needs input", "Blocked", "In review" y "Done".
+- `project.version` protege el proyecto **y** sus columnas. Cada cambio la sube en 1.
+- El `kind` de una columna no cambia: cambiaría el estado de sus tareas sin pasar por una transición.
+- El tablero se lee con su cursor en una transacción `REPEATABLE READ READ ONLY`. También se puede leer si el proyecto está archivado.
+
+| Caso | Código |
+|---|---|
+| `expectedVersion` distinta de la actual | 409 `version_conflict` |
+| Cambiar un proyecto archivado, sus columnas o sus tareas | 409 `resource_archived`, salvo `archived: false` |
+| `columnIds` no contiene exactamente las columnas del proyecto | 409 `version_conflict` |
+| Borrar una columna con tareas, también archivadas | 409 `column_not_empty` |
+| Borrar la última columna de un estado | 409 `last_column_of_kind` |
+| `LIMITS.projectsPerOrganization` o `columnsPerProject` alcanzado | 409 `limit_reached` |
+
+## Tareas y comentarios (DEV-006)
+
+| Ruta (`/organizations/:orgId`) | Rol | Petición | Respuesta |
+|---|---|---|---|
+| `POST /projects/:projectId/tasks` | member | `CreateTaskRequest` | 201 `TaskResponse` |
+| `GET /tasks/:taskId` | viewer | — | 200 `TaskResponse`, también archivada |
+| `PATCH /tasks/:taskId` | member | `UpdateTaskRequest` | 200 `TaskResponse` |
+| `POST /tasks/:taskId/move` | member | `MoveTaskRequest` | 200 `TaskResponse` |
+| `GET /tasks/:taskId/comments` | viewer | query `CommentListQuery` | 200 `CommentListResponse` |
+| `POST /tasks/:taskId/comments` | member | `CreateCommentRequest` | 201 `CommentResponse` |
+
+| Caso | Código |
+|---|---|
+| `expectedVersion` distinta de la actual | 409 `version_conflict` |
+| Responsable que no es miembro | 422 `assignee_not_member` |
+| Crear en una columna que no es `Todo` | 422 `invalid_transition` |
+| Mover a una columna de otro estado sin transición permitida (`canTransitionTask`) | 422 `invalid_transition` |
+| `columnId` de otro proyecto o inexistente | 404 `not_found` |
+| Los vecinos no están en esa columna o ya no son contiguos | 409 `stale_neighbors` |
+| Cambiar, mover o comentar una tarea archivada | 409 `resource_archived`, salvo un `PATCH` con solo `archived: false` |
+| Archivar con un run sin terminar, `UNKNOWN` incluido | 409 `active_run_exists` |
+| Crear o desarchivar con `LIMITS.tasksPerBoard` tareas en el tablero | 409 `limit_reached` |
+
+- Un `PATCH` que no cambia nada responde 200 sin subir la versión ni emitir evento.
+- Un `viewer` puede ser responsable de una tarea, pero no modificarla.
+- Archivar no detiene sesiones ni borra worktrees. Al desarchivar, la tarea vuelve al final de su columna.
+- Los comentarios no se editan ni se borran en el MVP. `body` es texto no confiable: la web lo escapa y no interpreta HTML.
+- No hay ruta para listar tareas archivadas en el MVP. Se abren por su enlace.
+
+### Mover una tarjeta
+
+El cliente indica qué tarjeta quedará justo antes y cuál justo después, calculadas sobre **toda** la columna y sin contar la que mueve, aunque la vista tenga filtros. `position` es interna y no aparece en ningún DTO.
+
+El servidor, en una transacción:
+
+1. Bloquea el proyecto (`FOR SHARE`), las columnas de origen y destino por orden de `id`, y la tarea.
+2. Comprueba versión, transición y vecinos. Son válidos si en el destino, sin contar la tarjeta movida ni las archivadas, `nextTaskId` va justo detrás de `previousTaskId`. Un `null` exige que ese lado sea el extremo; dos `null`, que no haya otras tarjetas.
+3. Elige un entero intermedio. En un extremo, resta o suma 1024. Si no hay hueco, reparte la columna de 1024 en 1024 sin subir la versión de las demás tarjetas: su orden no cambia.
+4. Sube la versión de la tarjeta y emite `task.moved`.
+
+Crear y desarchivar una tarea y cambiar columnas bloquean el proyecto con `FOR NO KEY UPDATE`: así el recuento de tareas es exacto y no se borra una columna mientras alguien le añade tarjetas.
+
+### Comentarios por páginas
+
+Del más nuevo al más antiguo, por `(created_at, id)`. `before` es el id del último recibido; si no pertenece a esa tarea, 404. `nextBefore` es `null` cuando no quedan más.
+
+## Eventos que emite cada cambio
+
+En la misma transacción que el cambio (ADR-003):
+
+| Cambio | Evento | `resourceId` |
+|---|---|---|
+| Entrar en la organización, cambiar de rol, salir | `member.changed` (`role: null` al salir) | Usuario |
+| Crear un proyecto | `project.created` | Proyecto |
+| Cambiar, archivar o tocar columnas | `project.updated` | Proyecto |
+| Crear una tarea | `task.created` | Tarea |
+| Editar, asignar, archivar o reasignar por una expulsión | `task.updated`, uno por tarea | Tarea |
+| Mover | `task.moved` | Tarea |
+| Comentar | `task.comment.created` | Comentario |
+
+Crear, sustituir o revocar invitaciones no emite evento: solo interesa a los admin, que recargan la lista.
+
+## Auditoría (DEV-005)
+
+Con `outcome: "succeeded"`, en la misma transacción. `subject_id` es el recurso afectado. Sin correos ni tokens.
+
+`organization.created`, `invitation.created`, `invitation.revoked`, `invitation.accepted`, `member.role_changed`, `member.removed`, `member.left`, `host.revoked`.
+
+## Aceptación
+
+| Issue | Debe demostrar |
+|---|---|
+| DEV-005 | Lo indicado en ADR-002 y cada fila de sus tablas de errores |
+| DEV-006 | Cada fila de sus tablas de errores, con un viewer y con un usuario de otra organización en cada ruta |
+| DEV-006 | Dos `PATCH` simultáneos con la misma versión: uno gana, otro recibe 409 y no se pierde ningún cambio |
+| DEV-006 | 20 movimientos simultáneos en una columna: orden total coherente, sin tarjetas perdidas ni interbloqueos sin resolver |
+| DEV-006 | Agotar el hueco entre dos tarjetas reparte la columna y conserva el orden y las versiones de las demás |
+| DEV-006 | Un cambio confirmado entre las lecturas del tablero no aparece en él y sí en los eventos posteriores a su cursor |
+| DEV-006 | Un tablero con `LIMITS.tasksPerBoard` tareas valida con `BoardSnapshotSchema` |
+| DEV-007 | Ante `version_conflict` o `stale_neighbors`, recarga el tablero y permite repetir; nunca reintenta sola |

@@ -240,12 +240,15 @@ describe('events and errors', () => {
     expect(DomainEventSchema.parse(event)).toEqual(event);
   });
 
-  it('has the nine initial types', () => {
+  it('has the nine initial types plus members and projects', () => {
     const types = DomainEventSchema.options.map((option) => option.shape.type.value);
     expect(types.sort()).toEqual([
       'agent.session.updated',
       'command.state.changed',
       'host.status.changed',
+      'member.changed',
+      'project.created',
+      'project.updated',
       'review.updated',
       'run.state.changed',
       'task.comment.created',

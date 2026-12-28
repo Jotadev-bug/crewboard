@@ -50,17 +50,41 @@ export const RUNTIME_STATES = [
 
 export const HOST_STATUSES = ['online', 'offline', 'revoked'] as const;
 
+/** PROJECT.md §13.2. */
+export const MEMBER_ROLES = ['owner', 'admin', 'member', 'viewer'] as const;
+
+export const TASK_PRIORITIES = ['low', 'medium', 'high', 'urgent'] as const;
+
 export const TaskStateSchema = z.enum(TASK_STATES);
 export const RunStateSchema = z.enum(RUN_STATES);
 export const CommandStateSchema = z.enum(COMMAND_STATES);
 export const RuntimeStateSchema = z.enum(RUNTIME_STATES);
 export const HostStatusSchema = z.enum(HOST_STATUSES);
 
+export const MemberRoleSchema = z.enum(MEMBER_ROLES);
+export const TaskPrioritySchema = z.enum(TASK_PRIORITIES);
+
 export type TaskState = z.infer<typeof TaskStateSchema>;
 export type RunState = z.infer<typeof RunStateSchema>;
 export type CommandState = z.infer<typeof CommandStateSchema>;
 export type RuntimeState = z.infer<typeof RuntimeStateSchema>;
 export type HostStatus = z.infer<typeof HostStatusSchema>;
+export type MemberRole = z.infer<typeof MemberRoleSchema>;
+export type TaskPriority = z.infer<typeof TaskPrioritySchema>;
+
+/**
+ * Roles each role can manage (ADR-002). Inviting, changing or removing requires that both the
+ * current and the new role of the other person are in the list. Nobody can raise their own role.
+ */
+export const MANAGEABLE_ROLES: Readonly<Record<MemberRole, readonly MemberRole[]>> = {
+  owner: ['owner', 'admin', 'member', 'viewer'],
+  admin: ['admin', 'member', 'viewer'],
+  member: [],
+  viewer: [],
+};
+
+export const canManageRole = (actor: MemberRole, role: MemberRole): boolean =>
+  MANAGEABLE_ROLES[actor].includes(role);
 
 type Transitions<S extends string> = Readonly<Record<S, readonly S[]>>;
 

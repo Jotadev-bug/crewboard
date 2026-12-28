@@ -4,6 +4,7 @@ import { TurnOutcomeSchema } from './runtime.js';
 import {
   CommandStateSchema,
   HostStatusSchema,
+  MemberRoleSchema,
   RunStateSchema,
   RuntimeStateSchema,
 } from './states.js';
@@ -17,7 +18,7 @@ const envelope = {
   schemaVersion: SchemaVersionSchema,
   eventId: IdSchema,
   orgId: IdSchema,
-  /** Id of the task, host, session, run, command, review or comment named by `type`. */
+  /** Id of what `type` names: task, project, host, session... For `member.changed`, the user. */
   resourceId: IdSchema,
   occurredAt: TimestampSchema,
 };
@@ -33,6 +34,11 @@ export const EventEnvelopeSchema = z.object({
 });
 
 export const DomainEventSchema = z.discriminatedUnion('type', [
+  /** `null` means the person is no longer a member. */
+  event('member.changed', z.object({ role: MemberRoleSchema.nullable() })),
+  event('project.created', z.object({ version: z.int().positive() })),
+  /** Its name, description, columns or archived state. */
+  event('project.updated', z.object({ version: z.int().positive() })),
   event('task.created', taskPayload),
   event('task.updated', taskPayload),
   event('task.moved', taskPayload.extend({ columnId: IdSchema })),

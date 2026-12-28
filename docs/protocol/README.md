@@ -1,6 +1,6 @@
 # Protocolo v1
 
-Contrato entre API, conector y web. Los esquemas están en `packages/protocol/src` y mandan sobre este documento. Los motivos, en [ADR-009](../adr/ADR-009-protocol-v1.md). Para escribir un adaptador, [adapters.md](adapters.md).
+Contrato entre API, conector y web. Los esquemas están en `packages/protocol/src` y mandan sobre este documento. Los motivos, en [ADR-009](../adr/ADR-009-protocol-v1.md). Rutas y permisos de la web, en [rest.md](rest.md). Para escribir un adaptador, [adapters.md](adapters.md).
 
 ## Reglas generales
 
@@ -53,6 +53,8 @@ Informa de cada adaptador: disponible, con sus capabilities ya limitadas por la 
 
 Un adaptador no disponible se comunica aquí. **No se envía un inventario vacío.**
 
+El heartbeat **registra** cada adaptador que incluye. El servidor crea o actualiza su fila en `host_adapters` y confirma la transacción antes de responder 204. Un adaptador registrado que deja de aparecer en un heartbeat conserva su fila y su último inventario.
+
 ### Inventario
 
 Cada mensaje es una foto completa de un adaptador. Se envía si cambió algo distinto de `observedAt`, y al menos cada 60 s.
@@ -64,14 +66,21 @@ El conector:
 3. Si pierde el contador, genera otro `epoch` y empieza en `sequence: 1`.
 4. Sin conexión, conserva solo la última foto.
 
-El servidor, por host y adaptador y en una transacción:
+**El primer heartbeat va antes que el primer inventario.** El servidor solo acepta inventarios de adaptadores registrados: sin ese dato no sabría si las sesiones son simuladas, y la base de datos lo impide con una clave foránea. Por eso el conector, al arrancar y tras emparejarse, espera el 204 de un heartbeat que incluya el adaptador antes de enviar su primer inventario. Después, heartbeat e inventario son independientes.
+
+El servidor, por host y adaptador y en una transacción, aplica la primera fila que coincida:
 
 | Caso | Acción |
 |---|---|
+| Adaptador no registrado en ese host | 409 `adapter_not_registered`. No guarda nada: ni sesiones, ni `epoch`, ni `sequence`, ni crea el adaptador |
 | Mismo `epoch`, `sequence` mayor | Aplica. `applied: true` |
 | Mismo `epoch`, `sequence` igual o menor | Ignora. `applied: false` |
 | Otro `epoch`, `sequence: 1` | Lo adopta y aplica |
 | Otro `epoch`, `sequence` mayor que 1 | 409 `inventory_epoch_mismatch`; el conector hace el paso 3 |
+
+Ante `adapter_not_registered`, el conector envía un heartbeat que incluya el adaptador, espera el 204 y **reenvía el mismo inventario**, con igual `epoch` y `sequence`, o uno más reciente si ya lo tiene. No cambia de `epoch`. Si vuelve a recibirlo, aplica la espera creciente de ADR-004.
+
+Que el último heartbeat diera el adaptador como no disponible no impide aplicar un inventario: son peticiones independientes y pueden cruzarse. El inventario no cambia la disponibilidad.
 
 Una sesión conocida que no aparece:
 
@@ -176,6 +185,8 @@ data: {}
 - Un bloque solo con `id:` es el latido: el navegador guarda el cursor sin avisar a la página.
 - El cliente lee con `EventEnvelopeSchema`. Si el tipo es conocido, valida con `DomainEventSchema` e invalida consultas. Si no, lo ignora.
 
+Los eventos `member.changed`, `project.created` y `project.updated` se añadieron con ADR-002. Un cliente anterior los ignora. Qué ruta emite cada uno está en [rest.md](rest.md).
+
 ## Errores
 
 `ErrorResponse` con un `code` de `ERROR_STATUS`, que fija también el código HTTP. `message` es apto para mostrar: sin rutas, trazas ni secretos.
@@ -194,9 +205,9 @@ Además de las tablas de §6.1:
 |---|---|
 | DEV-004 | Los estados de `database` y `protocol` tienen los mismos valores |
 | DEV-008 | Los tres bloques SSE anteriores, y que un tipo desconocido no rompe el cliente |
-| DEV-010 | `adapter-orca` supera la batería; un error de lectura no envía inventario; perder el SQLite se recupera con otro `epoch` |
+| DEV-010 | `adapter-orca` supera la batería; un inventario antes del primer heartbeat da 409 `adapter_not_registered`, no deja filas y se acepta al reenviarlo tras el heartbeat; un error de lectura no envía inventario; perder el SQLite se recupera con otro `epoch` |
 | DEV-011 | Cada fila de las tablas de inventario; lo simulado se ve etiquetado |
 | DEV-012 | Host desconectado y sesión no listada conservan el último estado y su fecha |
 | DEV-014 | Cada fila de las tablas de recibos y leases; ningún efecto sin `executing` aceptado |
 
-Todavía sin contrato: DTO REST de la web (organizaciones, proyectos, tablero, tareas, hosts y sesiones). Hay que definirlos en `packages/protocol` antes de empezar DEV-005 y DEV-006.
+Todavía sin contrato: DTO de repositorios, hosts, sesiones, runs, emparejamiento desde la web y revisiones. Cada uno se define en `packages/protocol` antes de empezar su issue. Ya existen `CanonicalRemoteSchema` y `ReviewUrlSchema`, de uso obligatorio en ellos.
