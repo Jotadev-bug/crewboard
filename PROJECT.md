@@ -547,7 +547,7 @@ Prefijo /api/v1. Mutaciones humanas usan sesión autenticada y comprobación CSR
 
 | Método | Ruta | Acción |
 |---|---|---|
-| GET / POST | /organizations | Listar / crear |
+| GET | /organizations | Listar (se crean con un comando del operador, ADR-002) |
 | POST | /organizations/:orgId/invitations | Invitar |
 | POST | /invitations/accept | Aceptar invitación |
 | GET / POST | /organizations/:orgId/projects | Listar / crear proyectos |
@@ -723,7 +723,7 @@ La misma secuencia debe funcionar cuando los otros compañeros tienen abiertas d
 ### 11.1 Rutas previstas
 
 - /login y /register (si instancia permite registro).
-- /organizations: selección y creación.
+- /organizations: selección. Las crea el operador de la instancia (ADR-002).
 - /org/:slug/projects: proyectos compartidos.
 - /org/:slug/project/:projectId/board: Kanban.
 - /org/:slug/project/:projectId/task/:taskId: detalle.
@@ -959,7 +959,7 @@ Objetivo de partida para una pequeña beta: VPS de 2 vCPU/4 GB RAM y 20–40 GB 
 **E2E (Playwright)**
 
 - Dos contextos de navegador con usuarios distintos.
-- Crear organización, invitar, emparejar dos conectores y crear una tarea.
+- Crear la organización con el comando del operador, invitar, emparejar dos conectores y crear una tarea.
 - Ambos observan el mismo tablero y ven los cambios.
 - Un host se desconecta y vuelve a aparecer con estado real.
 - Usuario externo no accede al recurso ni a sus eventos.
