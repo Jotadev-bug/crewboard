@@ -33,6 +33,8 @@ export async function createTestDatabase(): Promise<TestDatabase> {
   url.pathname = `/${name}`;
   return {
     url: url.href,
-    drop: () => onServer(`drop database if exists ${name} with (force)`),
+    // Without FORCE, which fails if autovacuum is in the database: only a superuser may terminate
+    // it. A plain DROP cancels it and waits a few seconds for connections that are closing.
+    drop: () => onServer(`drop database if exists ${name}`),
   };
 }
