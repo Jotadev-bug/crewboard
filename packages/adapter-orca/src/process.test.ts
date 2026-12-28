@@ -24,15 +24,23 @@ describe('runCommand', () => {
     expect(JSON.parse(stdout)).toEqual(args);
   });
 
-  it('does not pass ORCA_* variables on', async () => {
-    vi.stubEnv('ORCA_ENVIRONMENT', 'someone-elses-orca');
-    vi.stubEnv('ORCA_PAIRING_CODE', 'orca://pair?synthetic');
-    vi.stubEnv('Orca_User_Data_Path', 'elsewhere');
-    vi.stubEnv('CREWBOARD_TEST_KEPT', 'yes');
+  it('does not pass on variables that redirect Orca, alter its runtime or hold our secrets', async () => {
+    const removed = [
+      'ORCA_ENVIRONMENT',
+      'Orca_Pairing_Code',
+      'CREWBOARD_TOKEN',
+      'DATABASE_URL',
+      'ELECTRON_RUN_AS_NODE',
+      'ELECTRON_ENABLE_LOGGING',
+    ];
+    for (const name of removed) vi.stubEnv(name, 'synthetic');
+    vi.stubEnv('NODE_OPTIONS', '--no-warnings');
+    vi.stubEnv('SYNTHETIC_KEPT', 'synthetic');
     const { stdout } = await node(
-      'console.log(Object.keys(process.env).filter((name) => /^(orca_|crewboard_test)/i.test(name)).join())',
+      `const pattern = /^(orca_|crewboard_|electron_|database_url$|node_options$|synthetic_)/i;
+       console.log(Object.keys(process.env).filter((name) => pattern.test(name)).join())`,
     );
-    expect(stdout.trim()).toBe('CREWBOARD_TEST_KEPT');
+    expect(stdout.trim()).toBe('SYNTHETIC_KEPT');
   });
 
   it('does not leave the process waiting for input', async () => {

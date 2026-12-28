@@ -9,10 +9,10 @@ import {
 } from '@crewboard/protocol';
 import {
   AgentSchema,
-  HostedSchema,
+  PlacementSchema,
   WorktreeSchema,
   type Inventory,
-  type Worktree,
+  type Placement,
 } from './response.js';
 
 /** Local reference of the configured repository at that path, if any. */
@@ -58,24 +58,49 @@ function toBranch(branch: string | null | undefined): string | undefined {
   return name.success ? name.data : undefined;
 }
 
-/** Resolves a worktree by its own path or, failing that, by the main worktree of its repository. */
-function repositoryFinder(worktrees: Worktree[], resolve: ResolveRepository) {
-  const byRepoId = new Map<string, string | undefined>();
-  for (const { isMainWorktree, repoId, path } of worktrees) {
-    if (!isMainWorktree || !repoId || !path) continue;
-    const ref = resolve(path);
+/**
+ * Says which configured repository a row belongs to: its local reference, `null` if it is none of
+ * them, or `undefined` if it cannot be known.
+ */
+function repositoryFinder(placements: Placement[], resolve: ResolveRepository) {
+  // By repository id, according to its main worktree.
+  const known = new Map<string, string | null | undefined>();
+  for (const { hostId, isMainWorktree, repoId, path } of placements) {
+    if (hostId !== 'local' || !isMainWorktree || !repoId || !path) continue;
+    const ref = resolve(path) ?? null;
     // Two main worktrees that disagree identify nothing.
-    const conflict = byRepoId.has(repoId) && byRepoId.get(repoId) !== ref;
-    byRepoId.set(repoId, conflict ? undefined : ref);
+    known.set(repoId, known.has(repoId) && known.get(repoId) !== ref ? undefined : ref);
   }
-  return ({ path, repoId }: Worktree): string | undefined =>
-    (path ? resolve(path) : undefined) ?? (repoId ? byRepoId.get(repoId) : undefined);
+  return ({ path, repoId, isMainWorktree, workspaceKind }: Placement) => {
+    if (!path) return undefined;
+    const own = resolve(path);
+    if (own) return own;
+    // Nothing but its own path can link these to a repository.
+    if (isMainWorktree || workspaceKind === 'folder-workspace') return null;
+    // Orca does not list a main worktree hidden in its sidebar.
+    return repoId ? known.get(repoId) : undefined;
+  };
 }
 
-/** Lowest first, for the cut at the contract limit: finished sessions pile up in Orca's list. */
-const priority = ({ repositoryRef, state }: RuntimeSession): number =>
-  (repositoryRef ? 0 : 2) + (state === 'done' || state === 'failed' ? 1 : 0);
+/** One session for rows that share an id but differ: what they agree on, in an unknown state. */
+function reconcile(a: RuntimeSession, b: RuntimeSession): RuntimeSession {
+  // Both are configured. Orca's order changes, so the choice does not depend on it.
+  const [repositoryRef] = [a.repositoryRef, b.repositoryRef].sort();
+  return {
+    externalId: a.externalId,
+    kind: 'unknown',
+    agentType: a.agentType === b.agentType ? a.agentType : 'unknown',
+    state: 'unknown',
+    ...(repositoryRef && { repositoryRef }),
+    ...(a.workspaceRef && a.workspaceRef === b.workspaceRef && { workspaceRef: a.workspaceRef }),
+    ...(a.branch && a.branch === b.branch && { branch: a.branch }),
+    observedAt: a.observedAt,
+  };
+}
 
+const isFinished = ({ state }: RuntimeSession): boolean => state === 'done' || state === 'failed';
+
+/** Only sessions of configured repositories. The others leave no trace, not even an omission. */
 export function toSessionInventory(
   { worktrees: rows, hostScope, truncated }: Inventory,
   observedAt: string,
@@ -85,56 +110,70 @@ export function toSessionInventory(
   if (!hostScope.hostIds.includes('local')) omissions.add('hosts_omitted');
   if (truncated) omissions.add('truncated');
 
-  const worktrees: Worktree[] = [];
-  for (const row of rows) {
-    const host = HostedSchema.safeParse(row);
-    if (host.success && host.data.hostId !== 'local') continue;
-    const worktree = WorktreeSchema.safeParse(row);
-    if (host.success && worktree.success) worktrees.push(worktree.data);
-    else omissions.add('invalid_sessions');
-  }
+  const placements = rows.map((row) => PlacementSchema.safeParse(row).data);
+  const repositoryOf = repositoryFinder(
+    placements.filter((placement) => placement !== undefined),
+    resolve,
+  );
 
-  const repositoryOf = repositoryFinder(worktrees, resolve);
-  // `null` marks an id shared by rows that contradict each other.
-  const found = new Map<string, RuntimeSession | null>();
-  for (const worktree of worktrees) {
-    const repositoryRef = repositoryOf(worktree);
-    const branch = toBranch(worktree.branch);
-    for (const row of worktree.agents) {
+  const found = new Map<string, RuntimeSession>();
+  for (const [index, placement] of placements.entries()) {
+    if (!placement) {
+      omissions.add('invalid_sessions');
+      continue;
+    }
+    const { hostId, path, agents } = placement;
+    if (hostId !== undefined && hostId !== 'local') continue;
+    const repositoryRef = repositoryOf(placement);
+    if (repositoryRef === null || (Array.isArray(agents) && agents.length === 0)) continue;
+    const worktree = WorktreeSchema.safeParse(rows[index]);
+    if (!worktree.success || !path) {
+      omissions.add('invalid_sessions');
+      continue;
+    }
+    if (repositoryRef === undefined) {
+      omissions.add('unidentified_sessions');
+      continue;
+    }
+
+    const branch = toBranch(worktree.data.branch);
+    for (const row of worktree.data.agents) {
       const agent = AgentSchema.safeParse(row);
-      if (!agent.success || !AgentTypeSchema.safeParse(agent.data.agentType).success) {
+      if (!agent.success) {
         omissions.add('invalid_sessions');
         continue;
       }
-      const { orcaSessionId, agentType, state, mainAgent } = agent.data;
+      const { orcaSessionId, state, mainAgent } = agent.data;
       if (!orcaSessionId) {
         omissions.add('unidentified_sessions');
         continue;
       }
+      const agentType = AgentTypeSchema.safeParse(agent.data.agentType);
       const session: RuntimeSession = {
         externalId: toExternalId(orcaSessionId),
         kind: 'unknown',
-        agentType,
+        agentType: agentType.success ? agentType.data : 'unknown',
         ...toTurn(state, mainAgent?.outcome),
-        ...(repositoryRef && { repositoryRef }),
-        workspaceRef: `ws-${sha256(worktree.worktreeId).slice(0, 32)}`,
+        repositoryRef,
+        workspaceRef: `ws-${sha256(worktree.data.worktreeId).slice(0, 32)}`,
         ...(branch && { branch }),
         observedAt,
       };
       const previous = found.get(session.externalId);
-      if (previous === undefined) {
-        found.set(session.externalId, session);
-      } else if (!isDeepStrictEqual(previous, session)) {
-        found.set(session.externalId, null);
+      if (previous && !isDeepStrictEqual(previous, session)) {
+        found.set(session.externalId, reconcile(previous, session));
         omissions.add('unidentified_sessions');
+      } else {
+        found.set(session.externalId, session);
       }
     }
   }
 
-  // The sort is stable: within the same priority, Orca's order remains.
-  const sessions = [...found.values()]
-    .filter((session) => session !== null)
-    .sort((a, b) => priority(a) - priority(b));
+  // Finished sessions pile up in Orca's list, so they are the first to go. The sort is stable:
+  // otherwise, Orca's order remains.
+  const sessions = [...found.values()].sort(
+    (a, b) => Number(isFinished(a)) - Number(isFinished(b)),
+  );
   if (sessions.length > LIMITS.sessionsPerInventory) omissions.add('truncated');
 
   return {

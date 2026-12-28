@@ -6,7 +6,7 @@ import {
 } from '@crewboard/adapter-core';
 import { AdapterUnavailableReasonSchema, LocalRefSchema } from '@crewboard/protocol';
 import { toSessionInventory, type ResolveRepository } from './inventory.js';
-import { isFullPath, pathKey } from './paths.js';
+import { isLocalPath, pathKey } from './paths.js';
 import { runCommand, type RunCommand } from './process.js';
 import { InventorySchema, parseResponse, StatusSchema } from './response.js';
 
@@ -18,8 +18,9 @@ export interface OrcaRepository {
 
 /** Comes from the owner's local configuration, never from the server. */
 export interface OrcaAdapterOptions {
-  /** Absolute path chosen by the owner. On Windows, `orca.exe`: `orca.cmd` would need a shell. */
+  /** Absolute path chosen by the owner, on a local drive. On Windows, `orca.exe`: `orca.cmd` would need a shell. */
   executable: string;
+  /** Only their sessions are returned. Without any, the inventory is always empty. */
   repositories?: readonly OrcaRepository[];
 }
 
@@ -91,8 +92,8 @@ export class OrcaAdapter implements AgentAdapter {
       ...environment,
     };
     const { platform } = this.#environment;
-    if (!isFullPath(executable, platform)) {
-      throw new Error('The Orca executable must be an absolute path');
+    if (!isLocalPath(executable, platform)) {
+      throw new Error('The Orca executable must be an absolute path on this machine');
     }
     if (platform === 'win32' && !/\.exe$/i.test(executable)) {
       throw new Error('On Windows the Orca executable must be orca.exe');

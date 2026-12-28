@@ -71,6 +71,17 @@ const rows = (worktrees: unknown[], changes: object = {}): CommandOutput =>
 
 const agents = (...list: unknown[]) => rows([row({ agents: list })]);
 
+/** Configuration that covers `row`. */
+const DEMO: OrcaRepository[] = [{ localRef: 'demo', path: 'C:/Users/dev/projects/demo' }];
+
+/** Configuration that covers every worktree with sessions in the recorded inventory. */
+const RECORDED: OrcaRepository[] = [1, 3, 7, 9, 11, 13, 17, 20].map((n) => ({
+  localRef: `demo-${n}`,
+  path: `C:\\Users\\dev\\projects\\demo-${n}`,
+}));
+
+const WSL = '\\\\wsl.localhost\\Ubuntu\\srv\\demo';
+
 type Reply = CommandOutput | AdapterError;
 interface Call {
   executable: string;
@@ -83,7 +94,7 @@ const EXECUTABLE = 'C:\\Orca\\orca.exe';
 /** The adapter with a recorded or synthetic answer for each of the two commands it runs. */
 function setup(
   replies: { status?: Reply; inventory?: Reply } = {},
-  repositories: OrcaRepository[] = [],
+  repositories: OrcaRepository[] = replies.inventory ? DEMO : RECORDED,
   platform: NodeJS.Platform = 'win32',
 ) {
   const calls: Call[] = [];
@@ -115,7 +126,7 @@ describe('adapter contract: orca', () => {
   const both = (reply: Reply) => () => setup({ status: reply, inventory: reply }).adapter;
   const cases = adapterContractCases({
     ready: () => setup().adapter,
-    empty: () => setup({ inventory: rows([]) }).adapter,
+    empty: () => setup({ inventory: rows([row({ agents: [] })]) }).adapter,
     partial: () => setup({ inventory: rows([row()], { truncated: true }) }).adapter,
     unrecognizedState: () => setup({ inventory: agents(agent({ state: 'daydreaming' })) }).adapter,
     unavailable: {
@@ -191,6 +202,9 @@ describe('configuration', () => {
     ['orca.exe', 'win32'],
     ['\\Orca\\orca.exe', 'win32'],
     ['C:orca.exe', 'win32'],
+    ['\\\\server\\share\\orca.exe', 'win32'],
+    ['//server/share/orca.exe', 'win32'],
+    ['\\\\?\\C:\\Orca\\orca.exe', 'win32'],
     ['C:\\Orca\\orca.cmd', 'win32'],
     ['C:\\Orca\\orca', 'win32'],
   ] as const)('refuses the executable %s on %s', (executable, platform) => {
@@ -254,6 +268,7 @@ describe('probe', () => {
     ['error runtime_unavailable', failure('runtime_unavailable'), 'runtime_unreachable'],
     ['error runtime_access_denied', failure('runtime_access_denied'), 'permission_denied'],
     ['error incompatible_runtime', failure('incompatible_runtime'), 'incompatible_version'],
+    ['error runtime_timeout', failure('runtime_timeout'), 'runtime_unreachable'],
     ['another error', failure('constructor'), 'unexpected_response'],
     ['a new state', status({ state: 'hibernating' }), 'unexpected_response'],
     ['no version', status({ appVersion: undefined }), 'unexpected_response'],
@@ -286,7 +301,7 @@ describe('listSessions', () => {
       [id(40), 'claude', 'done', undefined, 'feat/demo-21'],
       [id(43), 'claude', 'failed', 'failed', 'feat/demo-21'],
     ]);
-    expect(sessions.every((s) => s.kind === 'unknown' && !s.repositoryRef)).toBe(true);
+    expect(sessions.every((s) => s.kind === 'unknown' && s.repositoryRef)).toBe(true);
     expect(sessions.every((s) => /^ws-[0-9a-f]{32}$/.test(s.workspaceRef ?? ''))).toBe(true);
     // The last two share a worktree and the rest do not.
     expect(new Set(sessions.map((s) => s.workspaceRef)).size).toBe(8);
@@ -320,6 +335,7 @@ describe('listSessions', () => {
     ['access denied', failure('runtime_access_denied'), 'permission_denied'],
     ['incompatible', failure('incompatible_runtime'), 'incompatible_version'],
     ['timeout', error('timeout'), 'timeout'],
+    ['timeout inside Orca', failure('runtime_timeout'), 'timeout'],
     ['no output', { exitCode: 0, stdout: '' }, 'unexpected_response'],
     ['cut JSON', { exitCode: 0, stdout: '{"ok":true,"result":{"wor' }, 'unexpected_response'],
     ['success that exits with 1', { ...rows([]), exitCode: 1 }, 'unexpected_response'],
@@ -329,6 +345,13 @@ describe('listSessions', () => {
     ['no host scope', rows([], { hostScope: undefined }), 'unexpected_response'],
   ])('fails instead of returning an empty list: %s', async (_, reply, code) => {
     await expect(list(reply)).rejects.toMatchObject({ name: 'AdapterError', code, effect: 'none' });
+  });
+
+  // From Orca's source, not captured: `hostIds` only names hosts that have rows, so having no
+  // worktrees looks the same as not being able to read them.
+  it('does not claim that a listing without worktrees is complete', async () => {
+    const reply = rows([], { hostScope: { hostIds: [], omittedHostIds: ['local'] } });
+    expect(await list(reply)).toMatchObject({ sessions: [], omissions: ['hosts_omitted'] });
   });
 
   it('declares what Orca leaves out', async () => {
@@ -348,16 +371,35 @@ describe('listSessions', () => {
   });
 
   it.each<[string, unknown[]]>([
-    ['worktree', [{ hostId: 'local' }, row()]],
-    ['worktree without host', [{ ...row(), hostId: undefined }, row()]],
+    ['worktree without a path', [{ hostId: 'local' }, row()]],
+    ['worktree without a host', [{ ...row(), hostId: undefined }, row()]],
+    ['worktree without an id', [{ ...row(), worktreeId: undefined }, row()]],
     ['worktree that is not an object', [null, row()]],
+    ['list of agents', [row({ agents: 'odd' }), row()]],
     ['agent', [row({ agents: [{ orcaSessionId: 'x' }, agent()] })]],
-    ['agent type', [row({ agents: [agent({ orcaSessionId: 'x', agentType: 'a/b' }), agent()] })]],
   ])('drops only an invalid %s and says so', async (_, worktrees) => {
     const { sessions, omissions } = await list(rows(worktrees));
     expect(sessions.map((s) => s.externalId)).toEqual(['session-1']);
     expect(omissions).toEqual(['invalid_sessions']);
   });
+
+  it.each<[string, object]>([
+    ['no path', { path: undefined }],
+    ['no host', { hostId: undefined }],
+    ['no id', { worktreeId: undefined }],
+  ])('omits nothing when an invalid worktree has no agents: %s', async (_, changes) => {
+    const reply = rows([row({ ...changes, agents: [] }), row()]);
+    expect((await list(reply)).omissions).toEqual([]);
+  });
+
+  it.each([null, undefined, '', 'a/b', 'My Agent', 7])(
+    'keeps a session whose agent type is %j as unknown',
+    async (agentType) => {
+      const { sessions, omissions } = await list(agents(agent({ agentType, state: 'working' })));
+      expect(sessions.map((s) => [s.agentType, s.state])).toEqual([['unknown', 'working']]);
+      expect(omissions).toEqual([]);
+    },
+  );
 
   it('declares sessions without an id', async () => {
     const { sessions, omissions } = await list(
@@ -375,15 +417,59 @@ describe('listSessions', () => {
     expect(await read()).toEqual(session);
   });
 
-  it('keeps one of several identical rows, and none if they contradict each other', async () => {
-    expect(await list(agents(agent(), agent()))).toMatchObject({
-      sessions: [{ externalId: 'session-1' }],
-      omissions: [],
-    });
-    expect(await list(agents(agent(), agent({ state: 'working' }), agent()))).toMatchObject({
-      sessions: [],
-      omissions: ['unidentified_sessions'],
-    });
+  it('keeps one of several identical rows', async () => {
+    const { sessions, omissions } = await list(agents(agent(), agent()));
+    expect(sessions).toHaveLength(1);
+    expect(omissions).toEqual([]);
+  });
+
+  it('keeps one unknown session when rows with the same id contradict each other', async () => {
+    const done = agent({ mainAgent: { outcome: 'success' } });
+    const working = agent({ state: 'working' });
+    for (const contradictory of [
+      [done, working],
+      [working, done, working],
+      [done, done, working],
+    ]) {
+      const { sessions, omissions } = await list(agents(...contradictory));
+      expect(sessions).toEqual([
+        {
+          externalId: 'session-1',
+          kind: 'unknown',
+          agentType: 'claude',
+          state: 'unknown',
+          repositoryRef: 'demo',
+          workspaceRef: expect.stringMatching(/^ws-/),
+          observedAt: '2026-12-28T12:00:00.000Z',
+        },
+      ]);
+      expect(omissions).toEqual(['unidentified_sessions']);
+    }
+  });
+
+  it('keeps only what contradictory rows agree on, in any order', async () => {
+    const worktrees = [
+      row({ branch: 'refs/heads/a' }),
+      row({
+        worktreeId: 'repo-2::C:/other',
+        path: 'C:/other',
+        branch: 'refs/heads/b',
+        agents: [agent({ agentType: 'codex' })],
+      }),
+    ];
+    const repositories = [...DEMO, { localRef: 'another', path: 'C:/other' }];
+    const inventory = await list(rows(worktrees), repositories);
+    expect(inventory.sessions).toEqual([
+      {
+        externalId: 'session-1',
+        kind: 'unknown',
+        agentType: 'unknown',
+        state: 'unknown',
+        repositoryRef: 'another',
+        observedAt: '2026-12-28T12:00:00.000Z',
+      },
+    ]);
+    expect(await list(rows(worktrees.reverse()), repositories)).toEqual(inventory);
   });
 
   it('omits a branch that does not fit, not the session', async () => {
@@ -393,49 +479,103 @@ describe('listSessions', () => {
     expect(omissions).toEqual([]);
   });
 
-  it('cuts at the contract limit, keeping configured repositories and active sessions', async () => {
-    const many = Array.from({ length: LIMITS.sessionsPerInventory }, (_, i) =>
+  it('cuts at the contract limit, keeping active sessions', async () => {
+    const old = Array.from({ length: LIMITS.sessionsPerInventory }, (_, i) =>
       agent({ orcaSessionId: `old-${i}` }),
     );
-    const reply = rows([
-      row({ agents: [...many, agent({ orcaSessionId: 'active', state: 'working' })] }),
-      row({ path: 'C:/work', agents: [agent({ orcaSessionId: 'configured' })] }),
-    ]);
-    const inventory = await list(reply, [{ localRef: 'work', path: 'C:\\work' }]);
+    const inventory = await list(
+      agents(...old, agent({ orcaSessionId: 'active', state: 'working' })),
+    );
     expect(SessionInventorySchema.parse(inventory)).toEqual(inventory);
     expect(inventory.sessions).toHaveLength(LIMITS.sessionsPerInventory);
-    expect(inventory.sessions.slice(0, 2).map((s) => s.externalId)).toEqual([
-      'configured',
-      'active',
-    ]);
+    expect(inventory.sessions[0]?.externalId).toBe('active');
     expect(inventory.omissions).toEqual(['truncated']);
   });
 });
 
+describe('repositories that are not configured', () => {
+  const foreign = (changes: object = {}) =>
+    row({ repoId: 'repo-2', isMainWorktree: true, path: 'C:/private', ...changes });
+
+  it('returns nothing without configuration', async () => {
+    const { sessions, omissions } = await list(rows([foreign()]), []);
+    expect({ sessions, omissions }).toEqual({ sessions: [], omissions: [] });
+  });
+
+  it('leaves out their sessions and branches', async () => {
+    const inventory = await list(
+      rows([
+        foreign({ branch: 'refs/heads/secret', agents: [agent({ orcaSessionId: 'x' })] }),
+        foreign({ path: 'C:/linked', isMainWorktree: false, branch: 'refs/heads/secret' }),
+        foreign({ path: 'C:/folder', isMainWorktree: false, workspaceKind: 'folder-workspace' }),
+        row({ branch: 'refs/heads/shared' }),
+      ]),
+    );
+    expect(inventory.sessions.map((s) => [s.repositoryRef, s.branch])).toEqual([
+      ['demo', 'shared'],
+    ]);
+    expect(inventory.omissions).toEqual([]);
+    expect(JSON.stringify(inventory)).not.toContain('secret');
+  });
+
+  it('do not affect the omissions or the limit', async () => {
+    const many = Array.from({ length: LIMITS.sessionsPerInventory + 1 }, (_, i) =>
+      agent({ orcaSessionId: `foreign-${i}`, state: 'working' }),
+    );
+    const { sessions, omissions } = await list(
+      rows([
+        foreign({ agents: many }),
+        foreign({ agents: 'odd' }),
+        foreign({ agents: [null, agent({ orcaSessionId: null })] }),
+        foreign({ agents: [agent({ state: 'working' })] }),
+        foreign({ hostId: undefined }),
+        foreign({ worktreeId: undefined }),
+        row(),
+      ]),
+    );
+    expect(sessions.map((s) => [s.externalId, s.state])).toEqual([['session-1', 'done']]);
+    expect(omissions).toEqual([]);
+  });
+
+  // Orca does not list a main worktree hidden in its sidebar.
+  it('declares a linked worktree whose repository cannot be known, if it has agents', async () => {
+    const orphan = { repoId: 'repo-3', path: 'C:/linked' };
+    expect(await list(rows([row(orphan)]))).toMatchObject({
+      sessions: [],
+      omissions: ['unidentified_sessions'],
+    });
+    expect((await list(rows([row({ ...orphan, agents: [] })]))).omissions).toEqual([]);
+  });
+});
+
 describe('repositoryRef', () => {
-  const refs = async (
+  const read = async (
     worktrees: unknown[],
     repositories: OrcaRepository[],
     platform?: NodeJS.Platform,
-  ) => (await list(rows(worktrees), repositories, platform)).sessions.map((s) => s.repositoryRef);
+  ) => {
+    const { sessions, omissions } = await list(rows(worktrees), repositories, platform);
+    return { refs: sessions.map((s) => s.repositoryRef), omissions };
+  };
 
   it('resolves the recorded worktrees from the configuration', async () => {
     const { sessions } = await setup({}, [
       { localRef: 'repo-demo', path: 'c:\\users\\dev\\projects\\demo-13\\' },
     ]).adapter.listSessions();
-    expect(sessions.filter((s) => s.repositoryRef).map((s) => [s.repositoryRef, s.branch])).toEqual(
-      [['repo-demo', 'feat/demo-14']],
-    );
+    expect(sessions.map((s) => [s.repositoryRef, s.branch])).toEqual([
+      ['repo-demo', 'feat/demo-14'],
+    ]);
   });
 
   it('resolves a worktree through the main worktree of its repository', async () => {
-    const main = row({ isMainWorktree: true, path: '/srv/demo', agents: [] });
+    // Without agents or id, but enough to place the others.
+    const main = { hostId: 'local', repoId: 'repo-1', isMainWorktree: true, path: '/srv/demo' };
     const linked = row({ path: '/srv/worktrees/a' });
     const repositories = [{ localRef: 'demo', path: '/srv/demo' }];
-    expect(await refs([linked, main], repositories, 'linux')).toEqual(['demo']);
-    expect(await refs([{ ...linked, repoId: 'repo-2' }, main], repositories, 'linux')).toEqual([
-      undefined,
-    ]);
+    expect((await read([linked, main], repositories, 'linux')).refs).toEqual(['demo']);
+    expect(
+      (await read([{ ...linked, repoId: 'repo-2' }, main], repositories, 'linux')).refs,
+    ).toEqual([]);
   });
 
   it('gives up when a repository has contradictory main worktrees', async () => {
@@ -445,8 +585,8 @@ describe('repositoryRef', () => {
       { localRef: 'two', path: '/srv/two' },
     ];
     expect(
-      await refs([main('/srv/one'), main('/srv/two'), row({ path: '/x' })], repositories, 'linux'),
-    ).toEqual([undefined]);
+      await read([main('/srv/one'), main('/srv/two'), row({ path: '/x' })], repositories, 'linux'),
+    ).toEqual({ refs: [], omissions: ['unidentified_sessions'] });
   });
 
   it.each<[string, string, string, NodeJS.Platform, boolean]>([
@@ -457,11 +597,21 @@ describe('repositoryRef', () => {
     ['dot segments', '/srv/demo/../demo', '/srv/demo', 'linux', true],
     ['a POSIX path on Windows', '/work/demo', 'C:\\work\\demo', 'win32', false],
     ['a relative path', 'srv/demo', '/srv/demo', 'linux', false],
+    ['WSL', '//wsl.localhost/Ubuntu/srv/demo/', WSL, 'win32', true],
+    ['case in WSL', '\\\\wsl.localhost\\Ubuntu\\srv\\Demo', WSL, 'win32', false],
   ])('compares paths: %s', async (_, worktree, path, platform, matches) => {
-    expect(await refs([row({ path: worktree })], [{ localRef: 'demo', path }], platform)).toEqual([
-      matches ? 'demo' : undefined,
-    ]);
+    const worktrees = [row({ path: worktree, isMainWorktree: true })];
+    expect((await read(worktrees, [{ localRef: 'demo', path }], platform)).refs).toEqual(
+      matches ? ['demo'] : [],
+    );
   });
+
+  it.each(['//demo', '\\\\demo', '\\\\demo\\', '\\\\?\\C:\\demo', '\\demo'])(
+    'refuses %s as a repository path on Windows',
+    (path) => {
+      expect(() => setup({}, [{ localRef: 'demo', path }])).toThrow(/absolute path/);
+    },
+  );
 });
 
 describe('privacy', () => {

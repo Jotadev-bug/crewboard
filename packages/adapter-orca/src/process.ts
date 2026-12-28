@@ -20,11 +20,14 @@ export type RunCommand = (
   limits: CommandLimits,
 ) => Promise<CommandOutput>;
 
-/** Inherited ORCA_* variables can point the CLI to somebody else's runtime (ADR-005). */
+/**
+ * ORCA_* can point the CLI to somebody else's runtime (ADR-005). ELECTRON_* and NODE_OPTIONS change
+ * how it runs. The rest may hold secrets of ours that Orca has no use for.
+ */
+const REMOVED_VARIABLES = /^(ORCA_|CREWBOARD_|ELECTRON_|(DATABASE_URL|NODE_OPTIONS)$)/i;
+
 const cleanEnvironment = (): NodeJS.ProcessEnv =>
-  Object.fromEntries(
-    Object.entries(process.env).filter(([name]) => !name.toUpperCase().startsWith('ORCA_')),
-  );
+  Object.fromEntries(Object.entries(process.env).filter(([name]) => !REMOVED_VARIABLES.test(name)));
 
 function toAdapterError(error: Partial<ExecFileException>): AdapterError {
   if (error.code === 'ENOENT') return new AdapterError('not_installed', 'none');

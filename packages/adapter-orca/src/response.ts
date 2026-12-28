@@ -27,33 +27,45 @@ export const InventorySchema = z.object({
   truncated: z.boolean(),
 });
 
-export const HostedSchema = z.object({ hostId: z.string() });
+/**
+ * What is needed to know whose row it is. It accepts any object: a row of a repository that is not
+ * configured must be ignored even if the rest of it is invalid.
+ */
+export const PlacementSchema = z.object({
+  hostId: z.string().optional().catch(undefined),
+  repoId: z.string().optional().catch(undefined),
+  path: z.string().optional().catch(undefined),
+  isMainWorktree: z.boolean().catch(false),
+  workspaceKind: z.string().optional().catch(undefined),
+  agents: z.unknown().optional(),
+});
 
+/** Only for rows of configured repositories. */
 export const WorktreeSchema = z.object({
+  hostId: z.literal('local'),
   /** Contains an absolute path: it never leaves the adapter as is. */
   worktreeId: z.string().min(1),
-  repoId: z.string().nullish(),
-  path: z.string().nullish(),
   branch: z.string().nullish(),
-  isMainWorktree: z.boolean().nullish(),
   agents: z.array(z.unknown()),
 });
 
 export const AgentSchema = z.object({
   /** Not always a UUID. */
   orcaSessionId: z.string().nullish(),
-  agentType: z.string(),
+  /** Null while Orca does not know it. */
+  agentType: z.unknown().optional(),
   state: z.string(),
   mainAgent: z.object({ outcome: z.string().nullish() }).nullish(),
 });
 
 export type Inventory = z.infer<typeof InventorySchema>;
-export type Worktree = z.infer<typeof WorktreeSchema>;
+export type Placement = z.infer<typeof PlacementSchema>;
 
 const ERROR_CODES = new Map<string, AdapterErrorCode>([
   ['runtime_unavailable', 'runtime_unreachable'],
   ['starting', 'runtime_unreachable'],
   ['graph_not_ready', 'runtime_unreachable'],
+  ['runtime_timeout', 'timeout'],
   ['incompatible_runtime', 'incompatible_version'],
   ['runtime_access_denied', 'permission_denied'],
 ]);
