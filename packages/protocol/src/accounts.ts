@@ -3,7 +3,7 @@ import {
   EmailSchema,
   IdSchema,
   LIMITS,
-  singleLineText,
+  nameText,
   SlugSchema,
   TimestampSchema,
 } from './primitives.js';
@@ -12,8 +12,8 @@ import { SchemaVersionSchema } from './version.js';
 
 // Accounts, organizations, members and invitations. Routes and permissions: docs/protocol/rest.md.
 
-const DisplayNameSchema = singleLineText(LIMITS.displayName);
-const OrganizationNameSchema = singleLineText(LIMITS.organizationName);
+const DisplayNameSchema = nameText(LIMITS.displayName);
+const OrganizationNameSchema = nameText(LIMITS.organizationName);
 
 const NewPasswordSchema = z.string().min(LIMITS.passwordMin).max(LIMITS.passwordMax);
 /** Does not repeat the rules for new passwords: a wrong one is just wrong. */
@@ -80,7 +80,7 @@ export const OrganizationResponseSchema = z.object({
 
 export const OrganizationListResponseSchema = z.object({
   schemaVersion: SchemaVersionSchema,
-  organizations: z.array(OrganizationSchema),
+  organizations: z.array(OrganizationSchema).max(LIMITS.organizationsPerUser),
 });
 
 // --- Members ---

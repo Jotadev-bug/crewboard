@@ -61,7 +61,7 @@ Cada mensaje es una foto completa de un adaptador. Se envía si cambió algo dis
 
 El conector:
 
-1. Publica solo sesiones cuyo `repositoryRef` está en su configuración (§13.2). Las demás no salen del equipo y no cuentan como omisión.
+1. Publica solo sesiones cuyo `repositoryRef` está en su configuración (§13.2). Las demás no salen del equipo y no cuentan como omisión. El adaptador ya devuelve solo sesiones de repositorios configurados; el conector lo vuelve a comprobar antes de publicar.
 2. Suma 1 a `sequence` por adaptador y la guarda en SQLite antes de enviar.
 3. Si pierde el contador, genera otro `epoch` y empieza en `sequence: 1`.
 4. Sin conexión, conserva solo la última foto.
@@ -169,7 +169,7 @@ Al arrancar, el conector revisa su diario y nunca repite el efecto:
 
 ## Eventos
 
-`GET /organizations/:orgId/events?after=<cursor>`, según ADR-004:
+`GET /organizations/:orgId/events?after=<cursor>`, según ADR-004. Permisos, casos de error y orden de carga, en [rest.md](rest.md).
 
 ```text
 id: 128
@@ -210,4 +210,4 @@ Además de las tablas de §6.1:
 | DEV-012 | Host desconectado y sesión no listada conservan el último estado y su fecha |
 | DEV-014 | Cada fila de las tablas de recibos y leases; ningún efecto sin `executing` aceptado |
 
-Todavía sin contrato: DTO de repositorios, hosts, sesiones, runs, emparejamiento desde la web y revisiones. Cada uno se define en `packages/protocol` antes de empezar su issue. Ya existen `CanonicalRemoteSchema` y `ReviewUrlSchema`, de uso obligatorio en ellos.
+Todavía sin contrato: DTO de repositorios, hosts, sesiones, runs, emparejamiento desde la web y revisiones. Cada uno se define en `packages/protocol` antes de empezar su issue. Ya existen `CanonicalRemoteSchema` y `ReviewUrlSchema`, de uso obligatorio en ellos. Siguen la misma regla que los CHECK de la base de datos: sin puerto ni subgrupos en el repositorio.

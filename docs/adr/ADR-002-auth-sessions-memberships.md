@@ -33,25 +33,39 @@ Se fija `better-auth@1.7.32` con el adaptador de Drizzle. Se encarga de contrase
 
 | Opción | Valor | Motivo |
 |---|---|---|
-| `baseURL`, `secret` | `PUBLIC_BASE_URL`, `AUTH_SECRET` | Se pasan de forma explícita. Son los nombres de §14.2 |
+| `baseURL` | `PUBLIC_BASE_URL` | Explícito, con el nombre de §14.2 |
+| `secrets` | `[{ version: 1, value: AUTH_SECRET }]` | Con `secret`, una variable `BETTER_AUTH_SECRETS` del entorno lo sustituye sin avisar ✔. Con `secrets`, no ✔ |
 | `database` | `drizzleAdapter(db, { provider: 'pg', transaction: true, schema })` | Las transacciones están desactivadas por defecto |
 | `advanced.database.generateId` | `false` | El id lo genera PostgreSQL ✔ |
 | `user.modelName`, `user.fields` | `users`, `{ name: 'displayName' }` | Encaja con la tabla actual ✔ |
 | `session.cookieCache.enabled` | `false` | Con la caché, una sesión revocada seguiría valiendo hasta que caduque |
 | `session.expiresIn`, `updateAge` | 7 días, 1 día | Valores por defecto, escritos de forma explícita |
 | `emailAndPassword` | `minPasswordLength: 12`, `maxPasswordLength: 128`, `revokeSessionsOnPasswordReset: true` | La última opción es `false` por defecto |
+| `auth.api.changePassword` | Siempre con `revokeOtherSessions: true` | Por defecto no cierra las demás |
+| `advanced.useSecureCookies` | `false` | Si no, antepone `__Secure-` al nombre. Lo sustituyen las dos filas siguientes |
+| `advanced.cookiePrefix` | `__Host-crewboard` con `https`; `crewboard` en localhost con `http` | Punto 2 |
+| `advanced.defaultCookieAttributes` | `{ secure: true }` con `https` | `__Host-` lo exige |
+| `logger` | Función propia, punto 10 | El suyo escribe correos y parámetros SQL ✔ |
 | `verification.storeIdentifier` | `'hashed'` | El token de restablecimiento no se guarda en claro ✔ |
 | `advanced.ipAddress.ipAddressHeaders` | `['x-crewboard-client-ip']` | La API pone esa cabecera con `request.ip` y descarta la que envíe el cliente |
 | `telemetry.enabled` | `false` | §13.4 |
 
+La API no arranca si el entorno tiene alguna variable `BETTER_AUTH_*`: la biblioteca las lee por su cuenta y podrían cambiar secretos, orígenes o telemetría.
+
 ### 2. Sesiones
 
-- Cookie `HttpOnly`, `SameSite=Lax`, `Path=/`, sin `Domain`. Con `https` añade `Secure` y el prefijo `__Secure-` ✔. En producción, la API no arranca si `PUBLIC_BASE_URL` no es `https` (salvo localhost) o si `AUTH_SECRET` tiene menos de 32 caracteres o es el valor de ejemplo.
+- Cookie `HttpOnly`, `SameSite=Lax`, `Path=/`, sin `Domain`. Con `https` se llama `__Host-crewboard.session_token` y lleva `Secure`. Un subdominio no puede fijar una cookie `__Host-` para este dominio; con `__Secure-` sí podría. Comprobado al entrar, al autenticar y al salir ✔.
+- La API no arranca, **sea cual sea `NODE_ENV`**, si `PUBLIC_BASE_URL` no es `https` (salvo `localhost`, `127.0.0.1` o `[::1]`), o si `AUTH_SECRET` tiene menos de 32 caracteres o es el valor de ejemplo.
 - La sesión se busca en PostgreSQL en cada petición: borrar la fila la invalida al momento ✔.
-- Caduca a los 7 días sin uso. Al renovarse, `getSession` devuelve una cookie nueva ✔: la API debe llamarlo con `returnHeaders: true` y **reenviar `Set-Cookie`**. Si no, la cookie caduca aunque la sesión siga viva.
+- Caduca a los 7 días sin uso y, aunque se use, a los **30 días** de crearse. La biblioteca no ofrece ese máximo: la API lo comprueba con `created_at` después de `getSession`, borra la fila y responde 401. Al renovarse, `getSession` devuelve una cookie nueva ✔: la API debe llamarlo con `returnHeaders: true` y **reenviar `Set-Cookie`**. Si no, la cookie caduca aunque la sesión siga viva.
 - El token se guarda en claro en `auth_sessions.token` ✔. La cookie lleva además una firma HMAC con `AUTH_SECRET`, y el token sin firma no sirve ✔. Quien lea la base de datos no puede suplantar a nadie salvo que tenga también ese secreto, que por eso no se guarda junto a los backups.
 - Cambiar `AUTH_SECRET` cierra todas las sesiones ✔.
-- Una tarea diaria borra sesiones y verificaciones caducadas.
+- Una tarea diaria borra sesiones y verificaciones caducadas o con más de 30 días.
+- **Entrar mientras cambia la contraseña.** La biblioteca borra las sesiones *antes* de guardar el hash nuevo, y crea la sesión de entrada sin volver a mirarlo. Quien entre a la vez con la contraseña antigua conserva una sesión válida ✔. Releer la cuenta después de entrar no basta ✔; hacen falta las dos partes:
+  1. Entrar: leer el hash, llamar a `signInEmail` y volver a leerlo. Si cambió, borrar esa sesión y responder 401 `invalid_credentials`, sin enviar la cookie.
+  2. Cambiar o restablecer: cuando la biblioteca termina y su transacción está confirmada, borrar **otra vez** las sesiones del usuario, salvo la nueva si es un cambio.
+
+  Con ambas, cualquier sesión antigua es anterior al segundo borrado o detecta el cambio ✔.
 - No se guarda organización activa. La web la toma de la URL.
 
 ### 3. CSRF
@@ -62,7 +76,9 @@ Además, la API solo acepta cuerpos `application/json` (hay que quitar el parser
 
 ### 4. Mismo origen
 
-Web y API comparten origen (ADR-004). El proxy envía `/api/*` a la API. En desarrollo lo hace un rewrite de Next.js, así que el navegador solo conoce `localhost:3000`. `trustProxy` se configura con la dirección del proxy, nunca con `true`: de ella depende `request.ip`.
+Web y API comparten origen (ADR-004). El proxy envía `/api/*` a la API. En desarrollo lo hace un rewrite de Next.js, así que el navegador solo conoce `localhost:3000`.
+
+`TRUSTED_PROXIES` contiene las IP o rangos CIDR del proxy, separados por comas, y se pasa a `trustProxy` de Fastify. De ella depende `request.ip` y, con él, el límite de peticiones: sin configurarla, todos los clientes comparten el contador del proxy ✔. Es obligatoria si `PUBLIC_BASE_URL` no es localhost. La API no arranca si falta, si no son IP o CIDR válidos, o si vale `true`, `*`, `0.0.0.0/0` o `::/0`: confiar en todos permitiría a cualquiera elegir su IP.
 
 ### 5. Registro sin correo
 
@@ -76,23 +92,33 @@ No se puede demostrar que alguien controla un correo sin enviar mensajes. **El e
 Consecuencias directas:
 
 - **No existe ninguna ruta que muestre invitaciones por correo.** Quien registre antes un correo ajeno no puede ver ni aceptar su invitación, porque le falta el token.
-- En `open` sí puede ocupar ese correo. El afectado recibe `email_taken` y lo resuelve el operador con un enlace de restablecimiento, que cierra las sesiones del ocupante.
-- Quien crea una invitación conoce el enlace y podría registrarse con ese correo. La interfaz no debe presentar el correo como verificado.
+- **Sí puede ocupar ese correo.** En `open`, cualquiera. En `invite_only`, cualquier usuario registrado: crea una organización, invita el correo ajeno y usa él mismo el enlace. El afectado recibe `email_taken` y lo resuelve el operador con un enlace de restablecimiento, que cierra las sesiones del ocupante. Lo que este creara (organizaciones, hosts) sigue en la cuenta y hay que revisarlo.
+- La interfaz no debe presentar el correo como verificado.
 
 **Comandos del operador**, en el servidor y sin ruta HTTP:
 
 | Comando | Qué hace |
 |---|---|
 | `create-organization --name --slug --owner-email` | Crea la organización, su cursor de eventos y una invitación de `owner` con `invited_by` nulo. Imprime el enlace. Así entra la primera persona |
-| `reset-password --email` | Imprime un enlace de un solo uso válido durante 1 hora |
+| `reset-password --email` | Borra las sesiones y los enlaces anteriores de esa persona e imprime `<PUBLIC_BASE_URL>/reset#<token>`, de un solo uso y válido durante 1 hora |
+| `revoke-all-sessions` | Borra todas las sesiones y verificaciones y revoca todas las invitaciones pendientes. **Obligatorio al restaurar un backup**: la copia devuelve la vida a lo que se revocó después de hacerla |
 
 `sendResetPassword` solo se define en la instancia del comando. La instancia web acepta el token una vez ✔ pero no puede emitirlo ✔.
+
+Sobre los enlaces de restablecimiento:
+
+- Se construyen con el `token`, nunca con la `url` que entrega la biblioteca, que lo pone en la ruta ✔ y acabaría en los registros del proxy. La página `/reset` lo borra de la barra de direcciones al leerlo.
+- La biblioteca deja vivos los enlaces anteriores, incluso después de usar uno más nuevo ✔. Por eso emitir uno, restablecer y cambiar la contraseña borran `auth_verifications` con `value = <id del usuario>`. En el MVP esa tabla no guarda nada más.
+- Restablecer **no** revoca los hosts de esa persona: un conector tiene su propia credencial. Si la cuenta estuvo en otras manos, hay que revisarlos. DEV-009 lo muestra en la página de hosts y lo incluye en la guía del operador.
+
+Tras restaurar un backup también reviven los hosts revocados después de la copia. DEV-009 añade su revocación al procedimiento.
 
 ### 6. Invitaciones
 
 - Token de 32 bytes aleatorios en base64url. Se guarda su SHA-256 en hexadecimal. Caduca a las 72 horas (constante).
 - El enlace es `<PUBLIC_BASE_URL>/invite#<token>` y se muestra **una vez** a quien invita, que lo envía por el medio que quiera. El fragmento no llega al servidor ni a sus registros. La página lo borra de la barra de direcciones al leerlo.
 - Una pendiente por organización y correo. Volver a invitar revoca la anterior en la misma transacción.
+- Crear una bloquea la organización (`FOR NO KEY UPDATE`), vuelve a leer el rol de quien invita, cuenta las pendientes, revoca la anterior e inserta. Dos invitaciones simultáneas al mismo correo van en serie: ambas responden 201 y solo vale el segundo enlace. Si aun así salta el índice único (`23505`), se repite la transacción una vez; nunca es un 500.
 - Un `admin` no puede crear, sustituir ni revocar una invitación de `owner`.
 - Aceptar exige sesión, token y que coincida el correo.
 
@@ -101,7 +127,8 @@ El canje es una transacción:
 ```sql
 -- 1. Sin bloquear: localizar la organización.
 SELECT org_id FROM invitations WHERE token_hash = $hash;
--- 2. Serializar los cambios de membresía.
+-- 2. Serializar los límites de este usuario y los cambios de membresía.
+SELECT 1 FROM users WHERE id = $user FOR NO KEY UPDATE;
 SELECT 1 FROM organizations WHERE id = $org FOR NO KEY UPDATE;
 -- 3. Canje atómico.
 UPDATE invitations SET accepted_at = now(), accepted_by = $user
@@ -119,11 +146,11 @@ Con ocho canjes simultáneos del `UPDATE` gana exactamente uno ✔. Si no devuel
 | Está pendiente, pero es para otro correo | 403 `invitation_email_mismatch` |
 | Cualquier otro | 404 `invitation_invalid`, sin decir el motivo |
 
-Si ya era miembro por otra vía: 409 `already_member`, y la transacción se deshace.
+Si ya era miembro por otra vía: 409 `already_member`. Si alcanza `membersPerOrganization` u `organizationsPerUser`: 409 `limit_reached`. En ambos casos la transacción se deshace y la invitación sigue pendiente.
 
 ### 7. Organizaciones, roles y membresías
 
-**Organización.** Cualquier usuario con sesión puede crear una y queda como `owner`. Se crean a la vez la organización, su membresía y su fila en `org_event_cursors`. El `slug` es único en la instancia, de 3 a 48 caracteres y no cambia en el MVP. Solo sirve para las URL de la web, que lo resuelve con `GET /organizations`. La API usa siempre `orgId`.
+**Organización.** Cualquier usuario con sesión puede crear una y queda como `owner`. Se crean a la vez la organización, su membresía y su fila en `org_event_cursors`, tras bloquear la fila de `users` (`FOR NO KEY UPDATE`) y contar sus membresías: `organizationsPerUser` limita a cuántas pertenece, no solo las que crea. Crear un proyecto bloquea la organización de la misma forma para contar. El `slug` es único en la instancia, de 3 a 48 caracteres y no cambia en el MVP. Solo sirve para las URL de la web, que lo resuelve con `GET /organizations`. La API usa siempre `orgId`.
 
 **Autorización.** En cada petición: sesión → membresía en `:orgId` → rol → recurso de esa organización. Sin membresía, 404. Con membresía pero sin rol suficiente, 403. El detalle por ruta está en [rest.md](../protocol/rest.md).
 
@@ -131,7 +158,16 @@ Toda mutación vuelve a leer la membresía **dentro de su transacción**, con `F
 
 **Gestión de roles.** La tabla es `MANAGEABLE_ROLES`, en `packages/protocol`: un `owner` gestiona cualquier rol; un `admin`, todos menos `owner`; los demás, ninguno. Deben estar permitidos tanto el rol actual de la otra persona como el nuevo. Nadie puede subir su propio rol.
 
-**Último `owner`.** Aceptar una invitación, cambiar un rol, expulsar y salir bloquean primero la fila de la organización (`FOR NO KEY UPDATE`, que no estorba a las FK) y después cuentan. Quitar o degradar al último responde 409 `last_owner`. Dos `owner` que salen a la vez: uno sale, el otro recibe el error ✔.
+**Bajar un rol revoca lo que ese rol permitió.** En la misma transacción se revocan las invitaciones pendientes que creó esa persona y cuyo rol ya no puede gestionar con el nuevo. Sin esto, un owner se invita como `owner` con una segunda cuenta, espera a que lo degraden y canjea el enlace para recuperar el control. Como crear y canjear invitaciones bloquean la misma fila, no hay forma de colarse entre medias.
+
+| Cambio | Invitaciones suyas que se revocan |
+|---|---|
+| `owner` → `admin` | Las de `owner` |
+| Cualquiera → `member` o `viewer` | Todas |
+
+Cubre también a quien baja su propio rol. No cubre a una segunda cuenta que **ya** aceptó: es otro miembro, visible en la lista.
+
+**Último `owner`.** Crear y aceptar invitaciones, cambiar un rol, expulsar y salir bloquean primero la fila de la organización (`FOR NO KEY UPDATE`, que no estorba a las FK) y después cuentan. Quitar o degradar al último responde 409 `last_owner`. Dos `owner` que salen a la vez: uno sale, el otro recibe el error ✔.
 
 **Expulsar o salir**, en una sola transacción:
 
@@ -139,19 +175,21 @@ Toda mutación vuelve a leer la membresía **dentro de su transacción**, con `F
 2. Revoca las invitaciones pendientes que creó. Si no, podría volver a entrar con una de ellas.
 3. Pasa **todas** sus tareas, también las archivadas, a `reassignTasksTo` o a nadie. Cada una sube de versión y emite `task.updated`.
 4. Revoca sus hosts en esta organización y las credenciales de estos.
-5. Anula los comandos que aún no han empezado, tanto los dirigidos a sus hosts como los que pidió en hosts ajenos: `queued`, `leased` y `acknowledged` pasan a `expired`. Si era un `launch_agent`, su run pasa a `CANCELLED` desde `QUEUED` y a `EXPIRED` desde `DISPATCHED`. Un comando `executing` no se toca: al vencer su lease quedará `unknown` (ADR-009).
+5. Anula los comandos que aún no han empezado, tanto los dirigidos a sus hosts como los que pidió en hosts ajenos (`commands.requested_by`, que llega con el endurecimiento de DEV-004): `queued`, `leased` y `acknowledged` pasan a `expired`. Si era un `launch_agent`, su run pasa a `CANCELLED` desde `QUEUED` y a `EXPIRED` desde `DISPATCHED`. Un comando `executing` no se toca: al vencer su lease quedará `unknown` (ADR-009).
 6. Anula sus códigos de emparejamiento (DEV-009) y concesiones (DEV-013).
-7. Borra la membresía, escribe la auditoría y emite los eventos.
+7. Borra la membresía, escribe la auditoría y emite `member.changed`, un `task.updated` por tarea, un `host.status.changed` (`revoked`) por host, y un `command.state.changed` y un `run.state.changed` por cada comando y run que cambie.
 
 DEV-005 implementa los pasos sobre las tablas que ya existen. DEV-009 y DEV-013 añaden el paso 6 a **esa misma función**, no a otra.
 
-Pasar a alguien a `viewer` ejecuta los pasos 2, 4, 5 y 6; conserva sus tareas: un viewer no puede invitar, tener hosts ni pedir acciones, y tampoco podría revocar su propio host después (§13.2).
+Pasar a alguien a `viewer` ejecuta los pasos 2, 4, 5 y 6, con sus mismos eventos, y conserva sus tareas: un viewer no puede invitar, tener hosts ni pedir acciones, y tampoco podría revocar su propio host después (§13.2).
 
-**Orden de bloqueo** para todas las transacciones: organización → membresías (por `user_id`) → invitaciones → proyecto → columnas (por `id`) → tareas (por `id`) → hosts → runs → comandos → cursor. Asignar una tarea bloquea antes la membresía del responsable. Ante un `40P01`, la API repite la transacción una vez.
+**Orden de bloqueo** para todas las transacciones: usuario → organización → membresías (por `user_id`) → invitaciones → proyecto → columnas (por `id`) → tareas (por `id`) → hosts → runs → comandos → cursor. Asignar una tarea bloquea antes la membresía del responsable. Ante un `40P01`, la API repite la transacción una vez.
 
 ### 8. Límite de peticiones
 
-Lo aplica Fastify, con contador en memoria. Candidato: `@fastify/rate-limit` 11.3.1 (MIT), **sin probar todavía**. Al superarlo, 429 `rate_limited` con `Retry-After`. El límite por organización se cuenta después de comprobar el rol: si no, alguien de fuera podría agotarlo.
+Lo aplica Fastify, con contador en memoria. Se fija `@fastify/rate-limit` 11.3.1 (MIT), probado con Fastify 5.12.10: con `trustProxy` limitado al proxy, dos clientes tienen contadores distintos y una IP falsa añadida a `X-Forwarded-For` no crea otro ✔. Al superarlo, 429 `rate_limited` con `Retry-After`. El límite por organización se cuenta después de comprobar el rol: si no, alguien de fuera podría agotarlo.
+
+Un generador de claves propio que use la IP la pasa por `normalizeIP(request.ip)`, que exporta el paquete. El que trae por defecto ya lo hace; uno propio con `request.ip` daría a cada dirección IPv6 de un mismo cliente su propio contador.
 
 | Ruta | Límite inicial |
 |---|---|
@@ -172,20 +210,36 @@ Lo aplica Fastify, con contador en memoria. Candidato: `@fastify/rate-limit` 11.
 | Expulsión | Inmediato | ≤ 5 s |
 | Cambio de rol | Inmediato | El flujo sigue: todos los roles reciben los mismos eventos |
 
-El proceso guarda, por cada flujo abierto, el id de la sesión, el usuario y la organización. Cada 3 s hace **una** consulta para todos los flujos, que comprueba que la sesión existe y no ha caducado y que la membresía sigue, y cierra los que fallan. No usa `getSession`, porque renovaría sesiones abandonadas en una pestaña.
+El proceso guarda, por cada flujo abierto, el id de la sesión, el usuario, la organización y la hora de la última comprobación correcta. "Permiso" significa que la sesión existe, no ha caducado, no pasa de 30 días y la membresía sigue. No se usa `getSession`, porque renovaría sesiones abandonadas en una pestaña.
 
-Si la consulta falla dos veces seguidas, se cierran todos: sin poder comprobar el permiso no se emite. Al reconectar, el navegador recibe 401 o 404, y `EventSource` deja de intentarlo.
+1. **Leer eventos y comprobar el permiso es la misma consulta**: parte de `auth_sessions`, une `organization_members` y añade `events` con `LEFT JOIN`. Ninguna fila significa que no hay permiso, y el flujo se cierra; una fila sin evento, que no hay novedades. Así, ningún evento leído después de una revocación llega a emitirse.
+2. **Cada 2 s**, una consulta comprueba todos los flujos y cierra los que ya no tienen permiso.
+3. **Tiempo máximo de 1 s** en ambas, contando la espera de una conexión del pool.
+4. **Un temporizador independiente**, cada 500 ms, cierra todo flujo cuya última comprobación correcta tenga más de 4 s, contados desde que **empezó** esa consulta. No depende de que ninguna consulta termine. Peor caso: 4,5 s.
+
+Cerrar es destruir la conexión, no esperar a que se vacíe lo pendiente. Al reconectar, el navegador recibe 401 o 404, y `EventSource` deja de intentarlo.
+
+### 10. Registros sin secretos
+
+`DrizzleQueryError` repite los parámetros de la consulta en `message`, `stack` y `params`, y PostgreSQL los repite en `detail` ✔. Un fallo al guardar una sesión escribiría su token, y al registrar a alguien, el hash de su contraseña.
+
+- **Un solo serializador de errores**, para Fastify y para el `logger` de Better Auth, con lista de campos permitidos: clase, `code`, `constraint`, `table`, `requestId` y las líneas de `stack` que empiezan por `at`. Nunca `message`, `query`, `params`, `detail`, `where` ni `cause` sin pasar por él.
+- El `logger` de Better Auth registra solo el nivel y los errores serializados. Su texto se descarta, porque incluye correos ✔.
+- No se registran cuerpos, cookies, `Authorization`, `Set-Cookie` ni la query.
+
+**Lo que no pertenece a una organización** no cabe en `audit_entries`, que exige `org_id`. Va al registro estructurado con `event`, `userId` si se conoce, `requestId` e IP, y **sin correo**: `auth.registered`, `auth.signed_in`, `auth.sign_in_failed`, `auth.signed_out`, `auth.password_changed`, `auth.password_reset`, `auth.reset_link_issued`, `auth.sessions_revoked`, `auth.rate_limited`.
 
 ### Diferencias con PROJECT.md
 
 - §13.2 solo prohíbe a un admin quitar al **último** owner. Aquí un admin no gestiona a ningún owner: si pudiera, bastaría con dejar solo a uno.
 - §13.2 no dice quién gestiona proyectos y columnas. Se reserva a owner y admin.
 - §6.1 no incluye las columnas que se piden abajo.
+- §14.2 no incluye `TRUSTED_PROXIES`. Hay que añadirla a `.env.example` y a Compose.
 - §9.2 no incluye los eventos `member.changed`, `project.created` y `project.updated`. Sin ellos, otra pestaña no sabría que cambió la estructura del tablero.
 
 ## Cambios de esquema para database-engineer
 
-Una migración nueva. Cada restricción lleva su caso en `constraints.test.ts`.
+Una migración nueva, **sobre la rama de endurecimiento de DEV-004**, que se fusiona antes: ya aporta `commands.requested_by`, del que depende el punto 7, y los CHECK de `invitations.token_hash`, `repositories.canonical_remote` y `review_refs.url`. Cada restricción lleva su caso en `constraints.test.ts`.
 
 **Tablas nuevas.** Son globales, como `users`: describen a una persona, no a una organización. Por eso **no** llevan `org_id`, y hay que añadirlas a la excepción de la prueba que lo exige. Better Auth 1.7 comprueba al usarlas que existan **todas** sus columnas y falla si falta alguna ✔. La tabla da el nombre de cada propiedad en Drizzle, que la biblioteca espera tal cual; en SQL va en `snake_case`.
 
@@ -205,11 +259,13 @@ Salvo las indicadas como nulas, todas son `NOT NULL`. `created_at` y `updated_at
 | `organizations` | `slug text NOT NULL`, `UNIQUE (slug)`, `CHECK (slug ~ '^[a-z0-9]+(-[a-z0-9]+)*$' AND length(slug) BETWEEN 3 AND 48)`. Si hubiera filas, se rellenan con `org-` más el id sin guiones |
 | `invitations` | `invited_by uuid` nulo (nulo = operador), `accepted_by uuid` nulo y `revoked_at timestamptz` nulo |
 | `invitations` | FK de `invited_by` y `accepted_by` a `users`, sin `org_id`: deben sobrevivir a la membresía. Índices en ambas |
-| `invitations` | `CHECK ((accepted_at IS NULL) = (accepted_by IS NULL))`, `CHECK (accepted_at IS NULL OR revoked_at IS NULL)`, `CHECK (token_hash ~ '^[0-9a-f]{64}$')` |
+| `invitations` | `CHECK ((accepted_at IS NULL) = (accepted_by IS NULL))`, `CHECK (accepted_at IS NULL OR revoked_at IS NULL)` |
 | `invitations` | Índice único parcial `(org_id, lower(email)) WHERE accepted_at IS NULL AND revoked_at IS NULL`. Una caducada sigue ocupando el sitio hasta que se revoca o se sustituye, porque un índice no puede usar `now()` |
 | `projects` | `version integer NOT NULL DEFAULT 1`, `CHECK (version > 0)`. Cubre el proyecto y sus columnas |
 
 **En `src/states.ts`:** `MEMBER_ROLES` y `TASK_PRIORITIES` ahora vienen de `@crewboard/protocol`. Hay que borrar las copias.
+
+**En las pruebas:** `CanonicalRemoteSchema` y `ReviewUrlSchema` de `protocol` siguen la misma regla que sus CHECK. Al fusionar se contrastaron con unos 40 000 valores en PostgreSQL, sin diferencias ✔; falta una prueba de integración que lo mantenga, como la que ya existe para `LocalRefSchema`.
 
 `organization_members`, `tasks`, `task_comments` y `board_columns` no cambian. Los códigos de emparejamiento (DEV-009) y `host_control_grants` (DEV-013) quedan para sus issues.
 
@@ -234,6 +290,7 @@ Salvo las indicadas como nulas, todas son `NOT NULL`. `created_at` y `updated_at
 - En contra: en `invite_only`, cualquier usuario puede crear una organización e invitar, así que puede traer a otras personas a la instancia.
 - En contra: el hash es scrypt con N=16384, r=16, p=1 (leído en el código), por debajo de lo que recomienda OWASP para scrypt. Lo compensan en parte los 12 caracteres mínimos y el límite de intentos. Cambiarlo es posible con `emailAndPassword.password`, pero obliga a convivir con los hashes antiguos.
 - En contra: 30 intentos por correo permiten molestar a alguien impidiéndole entrar un rato. No afecta a sus sesiones abiertas.
+- En contra: cerrar los flujos cuando no se puede comprobar el permiso significa que una caída de PostgreSQL de más de 4 s desconecta a todos. Reconectan solos.
 - El contador de peticiones se reinicia con la API y no se comparte entre procesos.
 - Better Auth publica parches a menudo. Cada actualización repite las pruebas de abajo, porque parte del diseño depende de su comportamiento interno.
 - Las licencias de sus dependencias en la prueba son MIT, ISC, BSD-3-Clause y Apache-2.0, admitidas por ADR-007. Ninguna trae scripts de instalación.
@@ -247,15 +304,24 @@ En DEV-005, con PostgreSQL real y a través de HTTP:
 1. **Aceptación de §17:** el operador crea la organización; Ana entra con su enlace, invita a Pablo y Pablo entra con el suyo. Repetir cualquiera de los enlaces con otra cuenta da 404.
 2. Ocho canjes simultáneos crean una membresía. Si falla su `INSERT`, la invitación sigue pendiente.
 3. Token caducado, revocado o inventado: 404 idéntico. El id de la invitación en lugar del token: 400. Otro correo: 403.
-4. Un usuario que registró antes el correo invitado no puede aceptar sin el token, ni descubrir la invitación.
-5. Un admin no puede invitar, ascender, degradar, expulsar ni revocar invitaciones de `owner`. Nadie se asciende.
-6. Dos `owner` que salen o se degradan a la vez: queda uno.
-7. Al expulsar: tareas reasignadas con versión y evento, invitaciones, hosts y credenciales revocados, comandos sin empezar `expired` y `executing` intacto. Un fallo en el último paso no deja nada a medias.
-8. Asignar una tarea a alguien mientras se le expulsa termina en asignación seguida de reasignación, o en `assignee_not_member`. Nunca en 500.
-9. Una prueba recorre **todas** las rutas registradas en Fastify: cada mutación humana sin `Origin`, o con otro, da 403; cada ruta con `:orgId` da 404 a quien no es miembro y 401 sin sesión.
-10. Un token de dispositivo no sirve en rutas humanas, ni una cookie en `/connector/*`.
-11. Sesión cerrada, contraseña restablecida y expulsión: la petición siguiente falla. En DEV-008, el flujo SSE se corta en ≤ 5 s, también si la comprobación no puede leer la base de datos.
-12. Pasado `updateAge`, la respuesta incluye `Set-Cookie`.
-13. `X-Forwarded-For` y `X-Crewboard-Client-Ip` enviados por el cliente no cambian la IP usada en el límite.
-14. Ni los registros ni las respuestas contienen contraseñas, tokens o cookies, salvo `acceptUrl` al crear la invitación.
-15. Con la versión instalada: el token de sesión sin firma no autentica, y las columnas de OAuth siguen vacías.
+4. **Rol recuperado:** un owner crea una invitación de `owner` y otra de `member`, lo degradan a `admin` y luego a `member`. La primera se revoca en el primer paso y la segunda en el segundo; sus enlaces dan 404. También con la degradación y el canje a la vez: o entra antes de degradar, o recibe 404.
+5. Dos invitaciones simultáneas al mismo correo dan 201 y queda una pendiente. Con un hueco libre en cada límite, dos peticiones simultáneas dan un éxito y un `limit_reached`.
+6. Un usuario que registró antes el correo invitado no puede aceptar sin el token, ni descubrir la invitación.
+7. Un admin no puede invitar, ascender, degradar, expulsar ni revocar invitaciones de `owner`. Nadie se asciende.
+8. Dos `owner` que salen o se degradan a la vez: queda uno.
+9. Al expulsar: tareas reasignadas con versión y evento, invitaciones, hosts y credenciales revocados, comandos sin empezar `expired` y `executing` intacto, y cada evento del paso 7. Un fallo en el último paso no deja nada a medias. Lo mismo al pasar a `viewer`, sin tocar tareas.
+10. Asignar una tarea a alguien mientras se le expulsa termina en asignación seguida de reasignación, o en `assignee_not_member`. Nunca en 500.
+11. Una prueba recorre **todas** las rutas registradas en Fastify: cada mutación humana sin `Origin`, o con otro, da 403; cada ruta con `:orgId` da 404 a quien no es miembro y 401 sin sesión.
+12. **Cruce de organizaciones:** alguien que es miembro de A y de B usa `orgId` de A con cada identificador de B: `projectId`, `taskId`, `columnId`, `invitationId`, `userId`, `previousTaskId`, `nextTaskId`, `before`, `assigneeUserId` y `reassignTasksTo`. Responde lo que indica rest.md para algo inexistente, sin cambiar nada en ninguna de las dos.
+13. Un token de dispositivo no sirve en rutas humanas, ni una cookie en `/connector/*`.
+14. Sesión cerrada, contraseña restablecida, expulsión y sesión de más de 30 días: la petición siguiente falla.
+15. **Entrar durante un cambio o restablecimiento de contraseña**, deteniendo la ejecución en dos puntos: entre la verificación y la creación de la sesión, y entre el borrado de sesiones y la escritura del hash. No queda ninguna sesión obtenida con la contraseña antigua.
+16. Emitir un enlace de restablecimiento cierra las sesiones y anula los anteriores. Restablecer o cambiar la contraseña anula los que queden.
+17. En DEV-008, el flujo SSE se corta en ≤ 5 s tras una revocación: con la base de datos normal, con consultas bloqueadas y con el pool agotado. Un evento creado justo después de la expulsión no se emite.
+18. Pasado `updateAge`, la respuesta incluye `Set-Cookie`.
+19. Con `https`, la cookie se llama `__Host-crewboard.session_token` y lleva `Secure`, `Path=/` y ningún `Domain`, al entrar, al renovarse, al cambiar la contraseña y al salir.
+20. A través de un proxy, dos clientes tienen contadores distintos, y `X-Forwarded-For` o `X-Crewboard-Client-Ip` enviados por el cliente no cambian el suyo. Dos direcciones del mismo /64 comparten contador.
+21. La API no arranca con cada configuración que prohíben los puntos 1, 2 y 4, también con `NODE_ENV=development`.
+22. Se fuerza un fallo SQL al crear una sesión, una cuenta y una invitación. Ni los registros, incluido el de Better Auth, ni las respuestas contienen el token, el hash ni el correo.
+23. Tras `revoke-all-sessions`, ninguna sesión, enlace ni invitación anterior sirve.
+24. Con la versión instalada: el token de sesión sin firma no autentica, y las columnas de OAuth siguen vacías.

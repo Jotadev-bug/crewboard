@@ -66,13 +66,13 @@ Se aceptan las tres propuestas del spike y se añaden cuatro cambios.
 
 ### Reglas de `adapter-orca`
 
-1. **Inventario:** `worktree ps --limit 10000 --json`. Solo sesiones con `hostId: "local"`; las de otros hosts de Orca quedan fuera del alcance de v1 y no cuentan como omisión.
+1. **Inventario:** `worktree ps --limit 10000 --json`. Solo sesiones con `hostId: "local"`; las de otros hosts de Orca quedan fuera del alcance de v1 y no cuentan como omisión. Sin ningún worktree, Orca no incluye `local` en `hostIds` y se declara `hosts_omitted`, salvo que no haya repositorios configurados.
 2. **`kind`:** `unknown`. `worktree ps` no lo informa, y no se deduce del formato de `paneKey`, que es interno. Se resolverá con `agent list` cuando haga falta para mensajería.
-3. **`externalId`:** `orcaSessionId`. Si no cumple el formato del contrato, `sha256.` seguido del hash en hexadecimal. Si es `null`, la fila se descarta y se declara `unidentified_sessions`.
+3. **`externalId`:** `orcaSessionId`. Si no cumple el formato del contrato, `sha256.` seguido del hash en hexadecimal. Si es `null`, la fila se descarta y se declara `unidentified_sessions`. Si varias filas comparten id y se contradicen, queda una sesión `unknown` con lo que coincide y se declara `unidentified_sessions`. Un `agentType` nulo o no válido es `unknown`.
 4. **`workspaceRef`:** `ws-` y los 32 primeros caracteres hexadecimales del SHA-256 de `worktreeId`, que contiene la ruta.
-5. **`repositoryRef`:** el `local_ref` de la configuración cuya ruta coincide con la del worktree o su repositorio. Si no hay, se omite.
-6. **Omisiones:** `truncated` si Orca lo dice; `hosts_omitted` si falta `local` en `hostScope.hostIds`; `invalid_sessions` si una fila no valida. Si no valida la respuesta entera, error `unexpected_response`.
-7. **Proceso:** ejecutable con ruta absoluta configurada por el dueño, `orca.exe` en Windows, argumentos separados, sin shell y sin variables `ORCA_*` heredadas. Límite de salida de 16 MB. Tiempo máximo de 5 s para `status` y 15 s para el inventario.
+5. **`repositoryRef`:** el `local_ref` de la configuración cuya ruta coincide con la del worktree o su repositorio. Si no hay, la sesión se descarta en el adaptador, sin omisión.
+6. **Omisiones:** `truncated` si Orca lo dice; `hosts_omitted` si falta `local` en `hostScope.hostIds`; `invalid_sessions` si una fila no valida. Si no valida la respuesta entera, error `unexpected_response`. `invalid_sessions` y el límite de 500 solo cuentan filas de repositorios configurados o imposibles de atribuir. Un worktree enlazado con agentes cuyo principal no aparece se declara `unidentified_sessions` solo si falta en la lista el principal de algún repositorio configurado. Sin repositorios configurados no hay omisiones.
+7. **Proceso:** ejecutable con ruta absoluta local (en Windows, con letra de unidad) configurada por el dueño, `orca.exe` en Windows, argumentos separados, sin shell y sin `ORCA_*`, `CREWBOARD_*`, `ELECTRON_*`, `DATABASE_URL` ni `NODE_OPTIONS`. Límite de salida de 16 MB. Tiempo máximo de 5 s para `status` y 15 s para el inventario.
 8. **Errores:** se clasifican por `error.code`. Ni `error.message` ni la salida en bruto se registran o salen del adaptador.
 9. **Sondeo:** el intervalo de §8.4 se cuenta desde que termina la llamada anterior. Nunca hay dos a la vez.
 
@@ -83,6 +83,7 @@ Se aceptan las tres propuestas del spike y se añaden cuatro cambios.
 | `incompatible_runtime` | `incompatible_version` |
 | `runtime_access_denied`, `EACCES`, `EPERM` | `permission_denied` |
 | Salida que no es JSON, esquema no válido u otro código | `unexpected_response` |
+| `runtime_timeout` | `timeout` en el inventario y `runtime_unreachable` en `status` |
 | Tiempo agotado en el inventario | `timeout` |
 
 ### Versiones no probadas
@@ -107,6 +108,8 @@ Manda el esquema, no el número de versión. Una versión sin fixtures funciona 
 - En contra: F10 y F11 no estarán disponibles con Orca en v1. El usuario inicia el agente a mano y vincula la sesión.
 - En contra: sin título, varias sesiones del mismo agente en la misma rama son difíciles de distinguir.
 - En contra: con llamadas de hasta 4,6 s más 2–3 s de espera, el objetivo de detección de §2.3 (p95 ≤ 5 s) puede no cumplirse. DEV-010 lo mide; si falla, la primera opción es sondear `agent list` y usar `worktree ps` solo cuando algo cambie.
+- En contra: `worktree ps` no lista los worktrees ocultos en la barra lateral de Orca ni lo avisa. Por eso la ausencia de una sesión nunca significa que haya terminado, tampoco con `omissions` vacío.
+- En contra: `worktree ps` puede seguir enviando `working` en filas sin evidencia reciente.
 - La mitad de la tabla de estados sigue siendo hipótesis hasta capturar `working`, `blocked` y `waiting`.
 
 **Se revisa si** Orca ofrece permisos por lanzamiento, cancelación o eventos en su CLI, o si las capturas pendientes contradicen la tabla de estados.

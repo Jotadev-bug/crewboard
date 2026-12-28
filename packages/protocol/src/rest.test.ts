@@ -1,4 +1,5 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
+import type { z } from 'zod';
 import {
   type BoardSnapshot,
   BoardSnapshotSchema,
@@ -6,6 +7,8 @@ import {
   CanonicalRemoteSchema,
   ChangePasswordRequestSchema,
   CommentListQuerySchema,
+  CommentListResponseSchema,
+  CommentResponseSchema,
   CreateColumnRequestSchema,
   CreateCommentRequestSchema,
   CreateInvitationRequestSchema,
@@ -13,27 +16,43 @@ import {
   CreateOrganizationRequestSchema,
   CreateProjectRequestSchema,
   CreateTaskRequestSchema,
+  CursorSchema,
+  DeleteColumnRequestSchema,
   DomainEventSchema,
+  EventStreamQuerySchema,
   InvitationListResponseSchema,
+  InvitationPreviewResponseSchema,
   InvitationTokenRequestSchema,
   LaunchAgentPayloadSchema,
   LIMITS,
-  MeResponseSchema,
-  MemberListResponseSchema,
-  type MemberRole,
   MEMBER_ROLES,
+  MemberListResponseSchema,
+  MemberResponseSchema,
+  type MemberRole,
+  MeResponseSchema,
   MoveTaskRequestSchema,
+  nameText,
+  OrganizationListResponseSchema,
+  OrganizationResponseSchema,
+  PairRequestSchema,
+  ProjectListResponseSchema,
+  ProjectResponseSchema,
   RegisterRequestSchema,
   RemoveMemberRequestSchema,
+  RenameColumnRequestSchema,
   ReorderColumnsRequestSchema,
+  ResetPasswordRequestSchema,
   ReviewUrlSchema,
   SignInRequestSchema,
+  singleLineText,
   SlugSchema,
   TASK_STATES,
+  TaskResponseSchema,
   UpdateMemberRequestSchema,
   UpdateProjectRequestSchema,
   type UpdateTaskRequest,
   UpdateTaskRequestSchema,
+  VersionSchema,
 } from './index.js';
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -46,18 +65,30 @@ const accepts = (schema: { safeParse(v: unknown): { success: boolean } }, value:
   schema.safeParse(value).success;
 
 describe('shared text rules', () => {
+  // The CHECK of repositories.canonical_remote gives the same answer to each of these.
   it.each([
     ['github.com/acme/demo', true],
     ['github.com/acme/.github', true],
-    ['git.acme.internal/team/sub-group/demo', true],
+    ['github.com/acme/-demo', true],
+    ['git.acme.internal/Team_1/demo.js', true],
+    [`github.com/acme/${'x'.repeat(239)}`, true],
+    [`github.com/acme/${'x'.repeat(240)}`, false],
+    ['git.acme.internal/team/sub-group/demo', false],
+    ['git.acme.internal:8443/acme/demo', false],
+    ['GitHub.com/acme/demo', false],
+    ['github.com/.acme/demo', false],
+    ['github.com/_acme/demo', false],
+    ['github.com/-acme/demo', false],
+    ['github.com/acme/démo', false],
     ['https://github.com/acme/demo', false],
     ['git@github.com:acme/demo', false],
     ['token@github.com/acme/demo', false],
     ['user:token@github.com/acme/demo', false],
     ['github.com/acme/demo.git', false],
     ['github.com/acme', false],
+    ['github.com/acme/', false],
     ['github.com/acme/..', false],
-    ['github.com/../../etc', false],
+    ['github.com/../etc', false],
     ['github.com/acme/demo?token=x', false],
     ['/home/dev/demo', false],
     ['home/dev/demo', false],
@@ -65,15 +96,24 @@ describe('shared text rules', () => {
     ['C:/Users/dev/demo', false],
     ['C:\\Users\\dev\\demo', false],
     ['github.com/acme/demo\n', false],
-    [`github.com/acme/${'x'.repeat(300)}`, false],
   ])('canonical remote %j: valid = %s', (value, valid) => {
     expect(accepts(CanonicalRemoteSchema, value)).toBe(valid);
   });
 
+  // The CHECK of review_refs.url gives the same answer to each of these.
   it.each([
     ['https://github.com/acme/demo/pull/7', true],
     ['https://git.acme.internal:8443/acme/demo/-/merge_requests/7?tab=1#note', true],
+    [`https://github.com/${'x'.repeat(2_029)}`, true],
+    [`https://github.com/${'x'.repeat(2_030)}`, false],
+    ['https://github.com', false],
+    ['https://github.com/', false],
+    ['https://GitHub.com/acme/demo/pull/7', false],
+    ['https://github.com/acme/demó/pull/7', false],
+    ['https://gíthub.com/acme/demo/pull/7', false],
+    ['https://github.com/acme/demo pull/7', false],
     ['http://github.com/acme/demo/pull/7', false],
+    ['HTTPS://github.com/acme/demo/pull/7', false],
     ['javascript:alert(1)', false],
     ['data:text/html,x', false],
     ['file:///C:/Users/dev', false],
@@ -81,9 +121,67 @@ describe('shared text rules', () => {
     ['https://token@github.com/acme/demo/pull/7', false],
     ['https:/user:token@github.com/x', false],
     ['//github.com/acme', false],
-    [`https://github.com/${'x'.repeat(2_048)}`, false],
+    ['https://github.com/acme/demo/pull/7\n', false],
   ])('review url %j: valid = %s', (value, valid) => {
     expect(accepts(ReviewUrlSchema, value)).toBe(valid);
+  });
+
+  it.each([
+    ['Ana Núñez-O’Neil', true],
+    ['أحمد', true],
+    ['日本語', true],
+    ['Demo ❤️', true],
+    ['👩‍💻 Dev', true],
+    ['👩🏽‍💻', true],
+    ['1️⃣ First', true],
+    ['zero\u200bwidth', false],
+    ['join\u200der', false],
+    ['non\u200cjoiner', false],
+    ['selector\ufe0f', false],
+    ['soft\u00adhyphen', false],
+    ['\u3164', false],
+    ['\u2800', false],
+    ['tag\u{e0041}', false],
+    ['evil\u202egnp', false],
+    ['\u2066isolated\u2069', false],
+    ['left\u200emark', false],
+  ])('name %j: valid = %s', (value, valid) => {
+    expect(accepts(nameText(100), value)).toBe(valid);
+    const pair = { ...v1, code: 'ABCD-EFGH', label: value, os: 'windows', connectorVersion: '0' };
+    expect(accepts(PairRequestSchema, pair)).toBe(valid);
+  });
+
+  it('lets a title hold what some scripts need, but not reorder the text', () => {
+    expect(accepts(singleLineText(100), 'می\u200cخواهم')).toBe(true);
+    expect(accepts(singleLineText(100), 'evil\u202egnp')).toBe(false);
+  });
+
+  it.each([
+    ['0', true],
+    ['9223372036854775807', true],
+    ['9223372036854775808', false],
+    ['99999999999999999999', false],
+    ['', false],
+    ['-1', false],
+    ['1.5', false],
+    ['abc', false],
+  ])('cursor %j: valid = %s', (value, valid) => {
+    expect(accepts(CursorSchema, value)).toBe(valid);
+    expect(accepts(EventStreamQuerySchema, { after: value })).toBe(valid);
+  });
+
+  it('opens the stream at the present without a cursor', () => {
+    expect(EventStreamQuerySchema.parse({})).toEqual({});
+  });
+
+  it.each([
+    [1, true],
+    [2_147_483_647, true],
+    [2_147_483_648, false],
+    [0, false],
+    [1.5, false],
+  ])('version %j: valid = %s', (value, valid) => {
+    expect(accepts(VersionSchema, value)).toBe(valid);
   });
 
   it.each([
@@ -465,5 +563,140 @@ describe('events of members and projects', () => {
     expect(DomainEventSchema.parse({ ...event, type: 'member.changed', payload }).payload).toEqual({
       role: 'admin',
     });
+  });
+});
+
+describe('every other request and response', () => {
+  const organization = { id: uuid(1), name: 'Acme', slug: 'acme', role: 'owner' };
+  const member = {
+    userId: uuid(2),
+    displayName: 'Ana',
+    email: 'ana@demo.test',
+    role: 'admin',
+    joinedAt: NOW,
+  };
+  const project = {
+    id: uuid(3),
+    name: 'Demo',
+    description: '',
+    version: 1,
+    createdAt: NOW,
+    archivedAt: null,
+  };
+  const column = { id: uuid(4), name: 'To do', kind: 'Todo' };
+  const task = {
+    id: uuid(5),
+    columnId: uuid(4),
+    title: 'Demo',
+    priority: 'low',
+    assigneeUserId: uuid(2),
+    version: 1,
+    updatedAt: NOW,
+    projectId: uuid(3),
+    description: 'two\nlines',
+    createdAt: NOW,
+    archivedAt: NOW,
+  };
+  const comment = {
+    id: uuid(6),
+    author: { userId: uuid(2), displayName: 'Ana' },
+    body: 'Hi',
+    createdAt: NOW,
+  };
+  const preview = {
+    organizationName: 'Acme',
+    email: 'ana@demo.test',
+    role: 'viewer',
+    expiresAt: NOW,
+  };
+  const many = (value: unknown, count: number) => Array(count).fill(value) as unknown[];
+
+  // Name, schema, valid body and changes that make it invalid.
+  const cases: [string, z.ZodType, object, object[]][] = [
+    [
+      'ResetPasswordRequest',
+      ResetPasswordRequestSchema,
+      { token: 'abc', newPassword: PASSWORD },
+      [{ token: '' }, { token: 'x'.repeat(257) }, { newPassword: 'short' }],
+    ],
+    [
+      'OrganizationResponse',
+      OrganizationResponseSchema,
+      { organization },
+      [{ organization: { ...organization, role: 'guest' } }],
+    ],
+    [
+      'OrganizationListResponse',
+      OrganizationListResponseSchema,
+      { organizations: [organization] },
+      [{ organizations: many(organization, LIMITS.organizationsPerUser + 1) }],
+    ],
+    [
+      'MemberResponse',
+      MemberResponseSchema,
+      { member },
+      [{ member: { ...member, joinedAt: 'yesterday' } }],
+    ],
+    [
+      'MemberListResponse',
+      MemberListResponseSchema,
+      { members: [member] },
+      [{ members: many(member, LIMITS.membersPerOrganization + 1) }],
+    ],
+    [
+      'InvitationPreviewResponse',
+      InvitationPreviewResponseSchema,
+      preview,
+      [{ email: null }, { role: 'guest' }, { expiresAt: undefined }],
+    ],
+    [
+      'ProjectResponse',
+      ProjectResponseSchema,
+      { project, columns: [column] },
+      [{ columns: undefined }, { columns: many(column, LIMITS.columnsPerProject + 1) }],
+    ],
+    [
+      'ProjectListResponse',
+      ProjectListResponseSchema,
+      { projects: [project] },
+      [{ projects: many(project, LIMITS.projectsPerOrganization + 1) }],
+    ],
+    [
+      'RenameColumnRequest',
+      RenameColumnRequestSchema,
+      { expectedVersion: 1, name: 'Doing' },
+      [{ expectedVersion: undefined }, { name: '' }, { name: 'x'.repeat(51) }],
+    ],
+    [
+      'DeleteColumnRequest',
+      DeleteColumnRequestSchema,
+      { expectedVersion: 1 },
+      [{ expectedVersion: undefined }],
+    ],
+    [
+      'TaskResponse',
+      TaskResponseSchema,
+      { task },
+      [{ task: { ...task, description: undefined } }, { task: { ...task, archivedAt: undefined } }],
+    ],
+    [
+      'CommentResponse',
+      CommentResponseSchema,
+      { comment },
+      [{ comment: { ...comment, author: { userId: uuid(2) } } }],
+    ],
+    [
+      'CommentListResponse',
+      CommentListResponseSchema,
+      { comments: [comment], nextBefore: null },
+      [{ nextBefore: undefined }, { comments: many(comment, LIMITS.commentsPerPage + 1) }],
+    ],
+  ];
+
+  it.each(cases)('%s', (_name, schema, body, invalid) => {
+    const valid = { ...v1, ...body };
+    expect(schema.parse({ ...valid, extra: 'dropped' })).toEqual(valid);
+    expect(accepts(schema, { ...valid, schemaVersion: 2 })).toBe(false);
+    for (const change of invalid) expect(accepts(schema, { ...valid, ...change })).toBe(false);
   });
 });

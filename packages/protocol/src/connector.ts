@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AdapterTypeSchema, IdSchema, LIMITS } from './primitives.js';
+import { AdapterTypeSchema, IdSchema, LIMITS, nameText } from './primitives.js';
 import { AdapterAvailabilitySchema, SessionInventorySchema } from './runtime.js';
 import { SchemaVersionSchema } from './version.js';
 
@@ -12,7 +12,7 @@ export const HostOsSchema = z.enum(['windows', 'macos', 'linux']);
 export const PairRequestSchema = z.object({
   schemaVersion: SchemaVersionSchema,
   code: z.string().min(8).max(128),
-  label: z.string().trim().min(1).max(LIMITS.hostLabel),
+  label: nameText(LIMITS.hostLabel),
   os: HostOsSchema,
   connectorVersion: ConnectorVersionSchema,
 });

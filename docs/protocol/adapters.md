@@ -6,7 +6,7 @@ Un adaptador traduce un runtime (Orca u otro) al contrato `AgentAdapter` de `@cr
 
 1. **`probe()` no lanza** porque el runtime falte o falle: devuelve `available: false` y un motivo.
 2. **`listSessions()` lanza `AdapterError`** si no puede leer. Una lista vacía solo significa que no hay sesiones.
-3. **Lo que falta se declara** en `omissions`. Una fila que no valida se descarta con `invalid_sessions`; no invalida las demás.
+3. **Lo que falta se declara** en `omissions`. Una fila que no valida se descarta con `invalid_sessions`; no invalida las demás. Las sesiones de repositorios no configurados se descartan sin omisión.
 4. **Lo desconocido es `unknown`.** Un estado nuevo no se descarta ni se aproxima.
 5. **`lastTurnOutcome` solo si el runtime lo dice.** `done` no implica éxito.
 6. **Solo los campos del contrato.** Ni títulos, ni prompts, ni mensajes, ni rutas.

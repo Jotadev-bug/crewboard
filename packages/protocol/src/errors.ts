@@ -33,10 +33,11 @@ export const ERROR_STATUS = {
   last_owner: 409,
   /** The two cards are no longer next to each other. Load the board again. */
   stale_neighbors: 409,
+  /** It has tasks that are not archived. */
   column_not_empty: 409,
   /** Every task state needs at least one column. */
   last_column_of_kind: 409,
-  /** Only unarchiving is allowed. */
+  /** The only change allowed is `archived: false`, alone. */
   resource_archived: 409,
   /** One of the per-user, per-organization or per-project maximums in LIMITS. */
   limit_reached: 409,

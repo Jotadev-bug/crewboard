@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { IdSchema, TimestampSchema } from './primitives.js';
+import { CursorSchema, IdSchema, TimestampSchema, VersionSchema } from './primitives.js';
 import { TurnOutcomeSchema } from './runtime.js';
 import {
   CommandStateSchema,
@@ -12,7 +12,7 @@ import { SchemaVersionSchema } from './version.js';
 
 // Events only say what to reload. They carry ids and states, never text written by people or agents.
 
-const taskPayload = z.object({ projectId: IdSchema, version: z.int().positive() });
+const taskPayload = z.object({ projectId: IdSchema, version: VersionSchema });
 
 const envelope = {
   schemaVersion: SchemaVersionSchema,
@@ -36,9 +36,9 @@ export const EventEnvelopeSchema = z.object({
 export const DomainEventSchema = z.discriminatedUnion('type', [
   /** `null` means the person is no longer a member. */
   event('member.changed', z.object({ role: MemberRoleSchema.nullable() })),
-  event('project.created', z.object({ version: z.int().positive() })),
+  event('project.created', z.object({ version: VersionSchema })),
   /** Its name, description, columns or archived state. */
-  event('project.updated', z.object({ version: z.int().positive() })),
+  event('project.updated', z.object({ version: VersionSchema })),
   event('task.created', taskPayload),
   event('task.updated', taskPayload),
   event('task.moved', taskPayload.extend({ columnId: IdSchema })),
@@ -67,6 +67,10 @@ export const DomainEventSchema = z.discriminatedUnion('type', [
 /** `event:` name that tells the client to load a new snapshot (ADR-004). */
 export const SSE_RESYNC_EVENT = 'resync';
 
+/** Query string of the stream. Without `after`, it starts at the present. */
+export const EventStreamQuerySchema = z.object({ after: CursorSchema.optional() });
+
 export type EventEnvelope = z.infer<typeof EventEnvelopeSchema>;
+export type EventStreamQuery = z.infer<typeof EventStreamQuerySchema>;
 export type DomainEvent = z.infer<typeof DomainEventSchema>;
 export type DomainEventType = DomainEvent['type'];

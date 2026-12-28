@@ -40,7 +40,7 @@ PostgreSQL no disponible: 503 `unavailable`. Cualquier otro fallo: 500 `internal
 | `POST /auth/sign-out` | Público | — | 204, borra la cookie. También sin sesión |
 | `POST /auth/change-password` | Sesión | `ChangePasswordRequest` | 204 + cookie nueva. Cierra las demás sesiones |
 | `POST /auth/revoke-sessions` | Sesión | — | 204. Cierra todas, incluida la actual |
-| `POST /auth/reset-password` | Token del operador | `ResetPasswordRequest` | 204. Cierra todas; no inicia sesión |
+| `POST /auth/reset-password` | Token del operador | `ResetPasswordRequest` | 204. Cierra todas y anula otros enlaces; no inicia sesión |
 | `GET /me` | Sesión | — | 200 `MeResponse` |
 
 | Caso | Código |
@@ -82,12 +82,15 @@ La web distingue `invalid_credentials` de `unauthenticated`: solo el segundo lle
 | Al salir uno mismo, `reassignTasksTo` distinto de `null` | 403 `forbidden` |
 | Invitar a quien ya es miembro, o aceptar siéndolo ya | 409 `already_member` |
 | Revocar una invitación ya aceptada | 404 `invitation_invalid` |
-| Token usado, revocado, caducado o inventado | 404 `invitation_invalid` |
+| Token usado, revocado, caducado o inventado | 404 `invitation_invalid`, salvo la fila siguiente |
+| Repetir `accept` quien ya aceptó esa misma invitación y sigue siendo miembro | **200**, igual que la primera vez y sin otro evento |
 | Token para otro correo, al aceptar | 403 `invitation_email_mismatch` |
 | Máximo de `LIMITS` alcanzado | 409 `limit_reached` |
 
 - `email` de un miembro es `null` salvo que lo lea un admin, un owner o esa misma persona.
-- Volver a invitar un correo revoca la invitación anterior. Si la anterior era de `owner`, un admin recibe 403.
+- Volver a invitar un correo revoca la invitación anterior. Si la anterior era de `owner`, un admin recibe 403. Dos a la vez van en serie: gana la segunda, sin error.
+- Bajar el rol de alguien revoca las invitaciones pendientes que creó y que ya no podría gestionar.
+- Los límites se cuentan con la fila bloqueada: `organizationsPerUser` con la del usuario, al crear y al aceptar; miembros, invitaciones y proyectos, con la de la organización.
 - Expulsar, salir y pasar a `viewer` tienen los efectos descritos en ADR-002, punto 7.
 - Son POST y no DELETE porque llevan cuerpo o porque no borran la fila.
 
@@ -107,14 +110,16 @@ La web distingue `invalid_credentials` de `unauthenticated`: solo el segundo lle
 - Un proyecto nace con siete columnas, una por estado y en el orden de `TASK_STATES`: "To do", "Ready", "In progress", "Needs input", "Blocked", "In review" y "Done".
 - `project.version` protege el proyecto **y** sus columnas. Cada cambio la sube en 1.
 - El `kind` de una columna no cambia: cambiaría el estado de sus tareas sin pasar por una transición.
+- **Desarchivar**, igual para proyectos y tareas: un `PATCH` con `archived: false` y ningún otro cambio. Cualquier otra cosa sobre algo archivado da 409 `resource_archived`. Una tarea no se desarchiva mientras su proyecto siga archivado.
+- Al borrar una columna, sus tareas **archivadas** pasan a la primera de las demás columnas de ese mismo estado, que siempre existe. Suben de versión y no emiten evento propio: basta `project.updated`.
 - El tablero se lee con su cursor en una transacción `REPEATABLE READ READ ONLY`. También se puede leer si el proyecto está archivado.
 
 | Caso | Código |
 |---|---|
 | `expectedVersion` distinta de la actual | 409 `version_conflict` |
-| Cambiar un proyecto archivado, sus columnas o sus tareas | 409 `resource_archived`, salvo `archived: false` |
+| Cambiar un proyecto archivado, sus columnas o sus tareas | 409 `resource_archived`, salvo desarchivar el proyecto |
 | `columnIds` no contiene exactamente las columnas del proyecto | 409 `version_conflict` |
-| Borrar una columna con tareas, también archivadas | 409 `column_not_empty` |
+| Borrar una columna con tareas sin archivar | 409 `column_not_empty` |
 | Borrar la última columna de un estado | 409 `last_column_of_kind` |
 | `LIMITS.projectsPerOrganization` o `columnsPerProject` alcanzado | 409 `limit_reached` |
 
@@ -137,7 +142,7 @@ La web distingue `invalid_credentials` de `unauthenticated`: solo el segundo lle
 | Mover a una columna de otro estado sin transición permitida (`canTransitionTask`) | 422 `invalid_transition` |
 | `columnId` de otro proyecto o inexistente | 404 `not_found` |
 | Los vecinos no están en esa columna o ya no son contiguos | 409 `stale_neighbors` |
-| Cambiar, mover o comentar una tarea archivada | 409 `resource_archived`, salvo un `PATCH` con solo `archived: false` |
+| Cambiar, mover o comentar una tarea archivada | 409 `resource_archived`, salvo desarchivarla |
 | Archivar con un run sin terminar, `UNKNOWN` incluido | 409 `active_run_exists` |
 | Crear o desarchivar con `LIMITS.tasksPerBoard` tareas en el tablero | 409 `limit_reached` |
 
@@ -158,11 +163,34 @@ El servidor, en una transacción:
 3. Elige un entero intermedio. En un extremo, resta o suma 1024. Si no hay hueco, reparte la columna de 1024 en 1024 sin subir la versión de las demás tarjetas: su orden no cambia.
 4. Sube la versión de la tarjeta y emite `task.moved`.
 
-Crear y desarchivar una tarea y cambiar columnas bloquean el proyecto con `FOR NO KEY UPDATE`: así el recuento de tareas es exacto y no se borra una columna mientras alguien le añade tarjetas.
+Crear y desarchivar una tarea y cambiar columnas o el proyecto bloquean el proyecto con `FOR NO KEY UPDATE`: así el recuento de tareas es exacto y no se borra una columna mientras alguien le añade tarjetas.
 
 ### Comentarios por páginas
 
 Del más nuevo al más antiguo, por `(created_at, id)`. `before` es el id del último recibido; si no pertenece a esa tarea, 404. `nextBefore` es `null` cuando no quedan más.
+
+## Flujo de eventos (DEV-008)
+
+| Ruta | Rol | Petición | Respuesta |
+|---|---|---|---|
+| `GET /organizations/:orgId/events` | viewer | query `EventStreamQuery` y cabecera `Last-Event-ID` | 200 `text/event-stream` |
+
+| Caso | Respuesta |
+|---|---|
+| Sin `after` ni `Last-Event-ID` | Empieza en el presente. Lo primero que envía es un bloque `id:` con el cursor actual |
+| `after` mal formado y sin `Last-Event-ID` | 400 `validation_failed` |
+| `Last-Event-ID` presente | Manda sobre `after`. Si está mal formado, `resync` |
+| Cursor purgado o posterior al último | 200 con `resync` y cierre (ADR-004) |
+| Sin sesión, sin membresía o demasiadas aperturas | 401, 404 o 429 |
+
+Ante un 400, 401, 404 o 429, `EventSource` se cierra para siempre y no dice el motivo. La web lo averigua con `GET /me` y `GET /organizations` y, si sigue teniendo acceso, vuelve a empezar tras una espera creciente.
+
+**Orden de carga.** El cursor solo cubre lo que se lee **después** de obtenerlo:
+
+- Con tablero: primero el tablero, luego las listas (miembros, proyectos) y el flujo con el cursor del tablero. Al revés, un cambio entre una lista y el tablero no llegaría nunca.
+- Sin tablero, como en la página de miembros: primero el flujo sin `after` y, al abrirse, las listas.
+
+Tras un `resync` se repite el orden completo.
 
 ## Eventos que emite cada cambio
 
@@ -177,6 +205,7 @@ En la misma transacción que el cambio (ADR-003):
 | Editar, asignar, archivar o reasignar por una expulsión | `task.updated`, uno por tarea | Tarea |
 | Mover | `task.moved` | Tarea |
 | Comentar | `task.comment.created` | Comentario |
+| Expulsar, salir o pasar a `viewer` | Además de los anteriores: `host.status.changed` (`revoked`) por cada host, `command.state.changed` por cada comando anulado y `run.state.changed` por cada run que cambie | Host, comando o run |
 
 Crear, sustituir o revocar invitaciones no emite evento: solo interesa a los admin, que recargan la lista.
 
@@ -184,7 +213,9 @@ Crear, sustituir o revocar invitaciones no emite evento: solo interesa a los adm
 
 Con `outcome: "succeeded"`, en la misma transacción. `subject_id` es el recurso afectado. Sin correos ni tokens.
 
-`organization.created`, `invitation.created`, `invitation.revoked`, `invitation.accepted`, `member.role_changed`, `member.removed`, `member.left`, `host.revoked`.
+`organization.created`, `invitation.created`, `invitation.revoked`, `invitation.accepted`, `member.role_changed`, `member.removed`, `member.left`, `host.revoked`. También las invitaciones que se revocan al bajar un rol o expulsar.
+
+Lo que no pertenece a una organización, como entrar o cambiar la contraseña, va al registro del servidor (ADR-002, punto 10).
 
 ## Aceptación
 
@@ -192,9 +223,12 @@ Con `outcome: "succeeded"`, en la misma transacción. `subject_id` es el recurso
 |---|---|
 | DEV-005 | Lo indicado en ADR-002 y cada fila de sus tablas de errores |
 | DEV-006 | Cada fila de sus tablas de errores, con un viewer y con un usuario de otra organización en cada ruta |
+| DEV-006 | `orgId` de A con `projectId`, `taskId`, `columnId`, `previousTaskId`, `nextTaskId`, `before` y `assigneeUserId` de B, por alguien que pertenece a ambas: ni lee ni cambia nada |
+| DEV-006 | Borrar una columna con solo tareas archivadas las conserva, con el mismo estado y desarchivables |
 | DEV-006 | Dos `PATCH` simultáneos con la misma versión: uno gana, otro recibe 409 y no se pierde ningún cambio |
 | DEV-006 | 20 movimientos simultáneos en una columna: orden total coherente, sin tarjetas perdidas ni interbloqueos sin resolver |
 | DEV-006 | Agotar el hueco entre dos tarjetas reparte la columna y conserva el orden y las versiones de las demás |
 | DEV-006 | Un cambio confirmado entre las lecturas del tablero no aparece en él y sí en los eventos posteriores a su cursor |
 | DEV-006 | Un tablero con `LIMITS.tasksPerBoard` tareas valida con `BoardSnapshotSchema` |
+| DEV-008 | Cada fila de la tabla del flujo de eventos y los dos órdenes de carga |
 | DEV-007 | Ante `version_conflict` o `stale_neighbors`, recarga el tablero y permite repetir; nunca reintenta sola |

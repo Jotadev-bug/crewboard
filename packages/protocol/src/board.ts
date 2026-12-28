@@ -4,18 +4,19 @@ import {
   IdSchema,
   LIMITS,
   multiLineText,
+  nameText,
   singleLineText,
   TimestampSchema,
+  VersionSchema,
 } from './primitives.js';
 import { TaskPrioritySchema, TaskStateSchema } from './states.js';
 import { SchemaVersionSchema } from './version.js';
 
 // Projects, columns, tasks and comments. Routes and permissions: docs/protocol/rest.md.
 
-const VersionSchema = z.int().positive();
-const ProjectNameSchema = singleLineText(LIMITS.projectName);
+const ProjectNameSchema = nameText(LIMITS.projectName);
 const ProjectDescriptionSchema = multiLineText(LIMITS.projectDescription);
-const ColumnNameSchema = singleLineText(LIMITS.columnName);
+const ColumnNameSchema = nameText(LIMITS.columnName);
 const TaskTitleSchema = singleLineText(LIMITS.taskTitle);
 /** Same limit as the instructions of a launch, which are built from it. */
 const TaskDescriptionSchema = multiLineText(LIMITS.taskInstructions);
@@ -191,7 +192,7 @@ const CommentBodySchema = multiLineText(LIMITS.comment).trim().min(1);
 export const CommentSchema = z.object({
   id: IdSchema,
   /** With the name, because the author may no longer be a member. */
-  author: z.object({ userId: IdSchema, displayName: singleLineText(LIMITS.displayName) }),
+  author: z.object({ userId: IdSchema, displayName: nameText(LIMITS.displayName) }),
   body: CommentBodySchema,
   createdAt: TimestampSchema,
 });
