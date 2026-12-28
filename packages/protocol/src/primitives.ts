@@ -18,7 +18,7 @@ export const LIMITS = {
   projectDescription: 2_000,
   columnName: 50,
   comment: 10_000,
-  /** Memberships, not only the ones they created. */
+  /** Memberships. Counted when accepting an invitation. */
   organizationsPerUser: 50,
   membersPerOrganization: 200,
   pendingInvitationsPerOrganization: 100,

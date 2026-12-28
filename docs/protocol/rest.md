@@ -64,7 +64,6 @@ La web distingue `invalid_credentials` de `unauthenticated`: solo el segundo lle
 | Ruta | Rol | Petición | Respuesta |
 |---|---|---|---|
 | `GET /organizations` | Sesión | — | 200 `OrganizationListResponse`: solo las propias, por nombre |
-| `POST /organizations` | Sesión | `CreateOrganizationRequest` | 201 `OrganizationResponse` con `role: "owner"` |
 | `GET /organizations/:orgId/members` | viewer | — | 200 `MemberListResponse`, por nombre |
 | `PATCH /organizations/:orgId/members/:userId` | admin | `UpdateMemberRequest` | 200 `MemberResponse` |
 | `POST /organizations/:orgId/members/:userId/remove` | admin, o uno mismo | `RemoveMemberRequest` | 204 |
@@ -76,7 +75,6 @@ La web distingue `invalid_credentials` de `unauthenticated`: solo el segundo lle
 
 | Caso | Código |
 |---|---|
-| `slug` en uso | 409 `slug_taken` |
 | Rol actual o nuevo fuera de `MANAGEABLE_ROLES` de quien actúa | 403 `forbidden` |
 | Subirse el propio rol | 403 `forbidden` |
 | El miembro ya no tiene `expectedRole` | 409 `version_conflict` |
@@ -90,10 +88,12 @@ La web distingue `invalid_credentials` de `unauthenticated`: solo el segundo lle
 | Token para otro correo, al aceptar | 403 `invitation_email_mismatch` |
 | Máximo de `LIMITS` alcanzado | 409 `limit_reached` |
 
+- **No hay ruta para crear organizaciones**, tampoco para un `owner`: lo hace el operador con `create-organization` (ADR-002, punto 5). `POST /organizations` da 404, como cualquier ruta que no existe.
+- Con la lista de organizaciones vacía, la web explica que hace falta un enlace de invitación y que las organizaciones las crea quien administra la instancia. No ofrece crear una.
 - `email` de un miembro es `null` salvo que lo lea un admin, un owner o esa misma persona.
 - Volver a invitar un correo revoca la invitación anterior. Si la anterior era de `owner`, un admin recibe 403. Dos a la vez van en serie: gana la segunda, sin error.
 - Bajar el rol de alguien revoca las invitaciones pendientes que creó y que ya no podría gestionar.
-- Los límites se cuentan con la fila bloqueada: `organizationsPerUser` con la del usuario, al crear y al aceptar; miembros, invitaciones y proyectos, con la de la organización.
+- Los límites se cuentan con la fila bloqueada: `organizationsPerUser` con la del usuario, al aceptar; miembros, invitaciones y proyectos, con la de la organización.
 - Expulsar, salir y pasar a `viewer` tienen los efectos descritos en ADR-002, punto 7.
 - Son POST y no DELETE porque llevan cuerpo o porque no borran la fila.
 
@@ -226,6 +226,8 @@ Con `outcome: "succeeded"`, en la misma transacción. `subject_id` es el recurso
 
 `organization.created`, `invitation.created`, `invitation.revoked`, `invitation.accepted`, `member.role_changed`, `member.removed`, `member.left`, `host.revoked`. También las invitaciones que se revocan al bajar un rol o expulsar.
 
+El comando `create-organization` escribe `organization.created` e `invitation.created` con `actor_kind = 'system'` y sin `actor_id`. Al repetirlo sobre una organización sin miembros, `invitation.revoked` por cada pendiente e `invitation.created`.
+
 Lo que no pertenece a una organización, como entrar o cambiar la contraseña, va al registro del servidor (ADR-002, punto 10).
 
 ## Aceptación
@@ -233,6 +235,7 @@ Lo que no pertenece a una organización, como entrar o cambiar la contraseña, v
 | Issue | Debe demostrar |
 |---|---|
 | DEV-005 | Lo indicado en ADR-002 y cada fila de sus tablas de errores |
+| DEV-005 | Ninguna ruta crea organizaciones: `POST /organizations` da 404 con la sesión de un `owner` |
 | DEV-006 | Cada fila de sus tablas de errores, con un viewer y con un usuario de otra organización en cada ruta |
 | DEV-006 | `orgId` de A con `projectId`, `taskId`, `columnId`, `previousTaskId`, `nextTaskId`, `before` y `assigneeUserId` de B, por alguien que pertenece a ambas: ni lee ni cambia nada |
 | DEV-006 | Borrar una columna con solo tareas archivadas las conserva, con el mismo estado y desarchivables |

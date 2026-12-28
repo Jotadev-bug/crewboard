@@ -1,5 +1,5 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
-import type { z } from 'zod';
+import { z } from 'zod';
 import {
   type BoardSnapshot,
   BoardSnapshotSchema,
@@ -13,7 +13,6 @@ import {
   CreateCommentRequestSchema,
   CreateInvitationRequestSchema,
   CreateInvitationResponseSchema,
-  CreateOrganizationRequestSchema,
   CreateProjectRequestSchema,
   CreateTaskRequestSchema,
   CursorSchema,
@@ -34,6 +33,7 @@ import {
   nameText,
   OrganizationListResponseSchema,
   OrganizationResponseSchema,
+  OrganizationSchema,
   PairRequestSchema,
   ProjectListResponseSchema,
   ProjectResponseSchema,
@@ -259,11 +259,17 @@ describe('accounts', () => {
 });
 
 describe('organizations, members and invitations', () => {
-  it('requires name and slug, and ignores a role or an owner sent by the client', () => {
-    const request = { ...v1, name: 'Acme', slug: 'acme' };
-    expect(CreateOrganizationRequestSchema.parse({ ...request, role: 'owner' })).toEqual(request);
-    expect(accepts(CreateOrganizationRequestSchema, { ...request, slug: undefined })).toBe(false);
-    expect(accepts(CreateOrganizationRequestSchema, { ...request, name: ' ' })).toBe(false);
+  it.each([
+    ['name', ' '],
+    ['name', 'Acme\nInc'],
+    ['slug', 'Acme'],
+    ['slug', 'ab'],
+  ])('rejects an organization with %s = %j, also from the operator command', (field, value) => {
+    const { name, slug } = OrganizationSchema.shape;
+    const command = z.object({ name, slug });
+    const input = { name: 'Acme', slug: 'acme' };
+    expect(accepts(command, input)).toBe(true);
+    expect(accepts(command, { ...input, [field]: value })).toBe(false);
   });
 
   it('lets an owner manage every role and an admin everyone but owners', () => {

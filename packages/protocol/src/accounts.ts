@@ -59,18 +59,13 @@ export const MeResponseSchema = z.object({
 
 // --- Organizations ---
 
+/** Only the instance operator creates one, from the command line (ADR-002). There is no route. */
 export const OrganizationSchema = z.object({
   id: IdSchema,
   name: OrganizationNameSchema,
   slug: SlugSchema,
   /** Role of whoever asks. It only helps to draw the page: the API decides on every request. */
   role: MemberRoleSchema,
-});
-
-export const CreateOrganizationRequestSchema = z.object({
-  schemaVersion: SchemaVersionSchema,
-  name: OrganizationNameSchema,
-  slug: SlugSchema,
 });
 
 export const OrganizationResponseSchema = z.object({
@@ -168,7 +163,6 @@ export type ChangePasswordRequest = z.infer<typeof ChangePasswordRequestSchema>;
 export type ResetPasswordRequest = z.infer<typeof ResetPasswordRequestSchema>;
 export type MeResponse = z.infer<typeof MeResponseSchema>;
 export type Organization = z.infer<typeof OrganizationSchema>;
-export type CreateOrganizationRequest = z.infer<typeof CreateOrganizationRequestSchema>;
 export type OrganizationResponse = z.infer<typeof OrganizationResponseSchema>;
 export type OrganizationListResponse = z.infer<typeof OrganizationListResponseSchema>;
 export type Member = z.infer<typeof MemberSchema>;

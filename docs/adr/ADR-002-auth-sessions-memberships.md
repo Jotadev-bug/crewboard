@@ -1,6 +1,6 @@
 # ADR-002: Autenticación, sesiones y membresías
 
-- **Estado:** propuesto
+- **Estado:** aceptado (decisión del usuario, 2026-12-28)
 - **Fecha:** 2026-12-28
 - **Referencias:** PROJECT.md §6.1, §8.3, §9.1, §11.1, §13, §14.2; ADR-003, ADR-004, ADR-007, ADR-009; [rutas y permisos](../protocol/rest.md)
 
@@ -11,6 +11,19 @@ DEV-005 debe permitir que dos personas se unan a una organización con invitacio
 §4 propone "Better Auth o equivalente". Se ha revisado la documentación de la línea 1.7 y el código de **`better-auth` 1.7.32** (última estable, 2026-12-23), y se ha probado contra PostgreSQL 18 con ids `uuidv7()`. Lo marcado con ✔ se observó en esa prueba.
 
 ## Decisión
+
+**Decidido por el usuario el 2026-12-28.** Cambiar cualquiera de estas filas exige otra decisión suya:
+
+| Decisión | Dónde |
+|---|---|
+| Solo el operador de la instancia crea organizaciones. Sustituye a la propuesta inicial, que lo permitía a cualquier usuario | Puntos 5 y 7 |
+| No hay servidor de correo: los enlaces se entregan a mano | Punto 5 |
+| Restablecer la contraseña no revoca los hosts | Punto 5 |
+| La sesión dura como máximo 30 días, aunque se use | Punto 2 |
+| Solo owner y admin gestionan proyectos y columnas | [rest.md](../protocol/rest.md) |
+| Un admin no modifica a ningún owner | Punto 7 |
+| Pasar a `viewer` revoca los hosts de esa persona en la organización | Punto 7 |
+| Los repositorios son `host/owner/repo`, sin subgrupos de GitLab ni puertos | `CanonicalRemoteSchema`, en `packages/protocol` |
 
 ### 1. Better Auth 1.7.32, solo identidad y solo como biblioteca
 
@@ -94,16 +107,37 @@ No se puede demostrar que alguien controla un correo sin enviar mensajes. **El e
 Consecuencias directas:
 
 - **No existe ninguna ruta que muestre invitaciones por correo.** Quien registre antes un correo ajeno no puede ver ni aceptar su invitación, porque le falta el token.
-- **Sí puede ocupar ese correo.** En `open`, cualquiera. En `invite_only`, cualquier usuario registrado: crea una organización, invita el correo ajeno y usa él mismo el enlace. El afectado recibe `email_taken` y lo resuelve el operador con un enlace de restablecimiento, que cierra las sesiones del ocupante. Lo que este creara (organizaciones, hosts) sigue en la cuenta y hay que revisarlo.
+- **En `open`, cualquiera puede ocupar un correo ajeno.** En `invite_only` solo podría un owner o admin de alguna organización, invitando ese correo y usando él mismo el enlace. El afectado recibe `email_taken` y lo resuelve el operador con un enlace de restablecimiento, que cierra las sesiones del ocupante. Las membresías y los hosts siguen en la cuenta y hay que revisarlos.
+- **Registrarse no da acceso a nada.** En `open`, quien no tenga invitación queda sin organización y no puede crear una.
 - La interfaz no debe presentar el correo como verificado.
 
-**Comandos del operador**, en el servidor y sin ruta HTTP:
+**El operador** es quien puede ejecutar comandos en el servidor con la configuración de la API. No es una cuenta ni un rol: la base de datos no lo guarda y ninguna sesión, tampoco la de un `owner`, equivale a serlo.
+
+Sus comandos no tienen ruta HTTP. DEV-005 los implementa en `apps/api/src/operator-cli.ts` y se ejecutan con `pnpm --filter @crewboard/api operator <comando>` o, en la imagen de la API, con `node dist/operator-cli.js <comando>`. Antes de tocar nada validan los argumentos con los esquemas de `protocol` (`OrganizationSchema.shape.name` y `.slug`, `EmailSchema`) y la configuración con las mismas comprobaciones que la API. Si fallan, terminan con código distinto de 0 y no imprimen ningún enlace. El enlace sale solo por la salida estándar, después de confirmar la transacción, y nunca pasa por el registro.
 
 | Comando | Qué hace |
 |---|---|
-| `create-organization --name --slug --owner-email` | Crea la organización, su cursor de eventos y una invitación de `owner` con `invited_by` nulo. Imprime el enlace. Así entra la primera persona |
+| `create-organization --name --slug --owner-email` | Crea la organización, su cursor de eventos y una invitación de `owner` con `invited_by` nulo. Imprime el enlace `/invite#<token>`. **Es la única forma de crear una organización** |
 | `reset-password --email` | Anula la contraseña, las sesiones y los enlaces anteriores de esa persona e imprime `<PUBLIC_BASE_URL>/reset#<token>`, de un solo uso y válido durante 1 hora |
 | `revoke-all-sessions` | Borra todas las sesiones y verificaciones y revoca todas las invitaciones pendientes. **Obligatorio al restaurar un backup, antes de arrancar la API** |
+
+**Arranque de una instancia nueva**, igual en `invite_only` y en `open`:
+
+1. Aplicar las migraciones y arrancar la API. Sin organizaciones ni cuentas, nadie puede registrarse en `invite_only`.
+2. El operador ejecuta `create-organization` con el correo del primer owner, que puede ser el suyo, y le entrega el enlace.
+3. Esa persona abre el enlace, se registra con ese correo y acepta. Queda como `owner` y, en `invite_only`, es la primera cuenta.
+4. Desde la web invita a los demás. El operador no vuelve a intervenir en esa organización.
+
+Las siguientes organizaciones empiezan en el paso 2. Si el futuro owner ya tiene cuenta, entra con ella y acepta. No hay contraseña inicial, cuenta por defecto ni privilegio por registrarse primero.
+
+**Repetir `create-organization` con el mismo `slug`** cubre un enlace perdido o caducado, un correo mal escrito y las invitaciones que anula `revoke-all-sessions`. En una transacción, con la organización bloqueada (`FOR NO KEY UPDATE`):
+
+| Estado de la organización | Resultado |
+|---|---|
+| Sin miembros: nadie aceptó todavía | Pone el nombre indicado, revoca todas las invitaciones pendientes, crea una para el correo indicado e imprime su enlace |
+| Con miembros | Error "slug en uso", sin cambiar nada |
+
+Distinguirlos basta con contar miembros: el último `owner` no puede irse (punto 7), así que solo está vacía la que nadie ha estrenado. Si dos ejecuciones simultáneas chocan en el `slug` (`23505`), la segunda repite la transacción una vez y entra por esta tabla. Si alguien acepta a la vez, o entra antes y el comando falla, o su enlace ya no sirve.
 
 `sendResetPassword` solo se define en la instancia del comando. La instancia web acepta el token una vez ✔ pero no puede emitirlo ✔.
 
@@ -168,7 +202,9 @@ Si ya era miembro por otra vía: 409 `already_member`. Si alcanza `membersPerOrg
 
 ### 7. Organizaciones, roles y membresías
 
-**Organización.** Cualquier usuario con sesión puede crear una y queda como `owner`. Se crean a la vez la organización, su membresía y su fila en `org_event_cursors`, tras bloquear la fila de `users` (`FOR NO KEY UPDATE`) y contar sus membresías: `organizationsPerUser` limita a cuántas pertenece, no solo las que crea. Crear un proyecto bloquea la organización de la misma forma para contar. El `slug` es único en la instancia, de 3 a 48 caracteres y no cambia en el MVP. Solo sirve para las URL de la web, que lo resuelve con `GET /organizations`. La API usa siempre `orgId`.
+**Organización.** Solo la crea el operador, con `create-organization` (punto 5). **No existe `POST /organizations`** ni otra ruta que lo haga. La organización, su fila en `org_event_cursors`, la invitación de `owner` y su auditoría, con `actor_kind = 'system'`, se crean en la misma transacción. Nace sin miembros: el primero entra al aceptar.
+
+`organizationsPerUser` limita a cuántas pertenece una persona. Se cuenta al aceptar, con su fila de `users` bloqueada (punto 6). Crear un proyecto bloquea la organización (`FOR NO KEY UPDATE`) para contar. El `slug` es único en la instancia, de 3 a 48 caracteres y no cambia en el MVP. Solo sirve para las URL de la web, que lo resuelve con `GET /organizations`. La API usa siempre `orgId`.
 
 **Autorización.** En cada petición: sesión → membresía en `:orgId` → rol → recurso de esa organización. Sin membresía, 404. Con membresía pero sin rol suficiente, 403. El detalle por ruta está en [rest.md](../protocol/rest.md).
 
@@ -215,7 +251,6 @@ Un generador de claves propio que use la IP la pasa por `normalizeIP(request.ip)
 | `auth/register`, `auth/reset-password`, `auth/change-password` | 5/min por IP |
 | `invitations/preview`, `invitations/accept` | 10/min por IP |
 | Crear invitaciones | 30/hora por organización |
-| Crear organizaciones | 10/hora por usuario |
 | Resto de mutaciones | 120/min por usuario |
 | Abrir el flujo de eventos | 30/min por usuario |
 
@@ -252,11 +287,14 @@ Cerrar es destruir la conexión, no esperar a que se vacíe lo pendiente. Al rec
 
 - §13.2 solo prohíbe a un admin quitar al **último** owner. Aquí un admin no gestiona a ningún owner: si pudiera, bastaría con dejar solo a uno.
 - §13.2 no dice quién gestiona proyectos y columnas. Se reserva a owner y admin.
+- §9.1 y §11.1 prevén crear organizaciones desde la API y la web. Aquí solo las crea el operador. En la prueba E2E de §15.1, "crear organización" se hace con el comando.
 - §6.1 no incluye las columnas que se piden abajo.
 - §14.2 no incluye `TRUSTED_PROXIES`. Hay que añadirla a `.env.example` y a Compose.
 - §9.2 no incluye los eventos `member.changed`, `project.created` y `project.updated`. Sin ellos, otra pestaña no sabría que cambió la estructura del tablero.
 
 ## Cambios de esquema para database-engineer
+
+Que solo el operador cree organizaciones **no necesita ningún cambio de esquema**: bastan `invitations.invited_by` nulo y `actor_kind = 'system'`.
 
 Una migración nueva, **sobre la rama de endurecimiento de DEV-004**, que se fusiona antes: ya aporta `commands.requested_by`, del que depende el punto 7, y los CHECK de `invitations.token_hash`, `repositories.canonical_remote` y `review_refs.url`. Cada restricción lleva su caso en `constraints.test.ts`.
 
@@ -298,6 +336,10 @@ Salvo las indicadas como nulas, todas son `NOT NULL`. `created_at` y `updated_at
 | Keycloak, Authentik u otro proveedor OIDC | Otro servicio que instalar y operar para un equipo pequeño. Podrá añadirse como proveedor externo |
 | Supabase Auth, Clerk, Auth0 | Dependencia de un servicio o de una pila ajena (§1, autoalojable) |
 | JWT sin estado | No se pueden revocar al momento |
+| Que cualquier usuario cree organizaciones | Descartada por el usuario. Además, permitiría traer gente a la instancia y ocupar correos ajenos en `invite_only` |
+| Marcar en `users` a un administrador de la instancia y darle una ruta | Exige esquema, una pantalla y proteger un rol que está por encima de las organizaciones, para algo que se hace pocas veces |
+| Lista de correos de operador en una variable de entorno | El correo no está verificado: ocuparlo daría el privilegio |
+| Que la primera cuenta registrada sea la del operador | En una instancia recién publicada se la queda quien llegue antes |
 | Exigir SMTP | Complica la primera instalación. Podrá ser opcional y entonces habilitar `email_verified` |
 | Token CSRF | `Origin` y `SameSite` cubren el caso con mismo origen y sin CORS |
 | Límite de peticiones en PostgreSQL o Redis | Hay un solo proceso de API |
@@ -306,7 +348,8 @@ Salvo las indicadas como nulas, todas son `NOT NULL`. `created_at` y `updated_at
 
 - A favor: una dependencia acotada a identidad. Las reglas de organización viven en SQL propio, con sus eventos y su auditoría.
 - En contra: sin correo, recuperar una contraseña requiere al operador.
-- En contra: en `invite_only`, cualquier usuario puede crear una organización e invitar, así que puede traer a otras personas a la instancia.
+- A favor: en `invite_only`, solo entra gente a través del operador o de un owner o admin que él haya admitido, directa o indirectamente.
+- En contra: cada organización nueva requiere al operador, con acceso al servidor.
 - En contra: el hash es scrypt con N=16384, r=16, p=1 (leído en el código), por debajo de lo que recomienda OWASP para scrypt. Lo compensan en parte los 12 caracteres mínimos y el límite de intentos. Cambiarlo es posible con `emailAndPassword.password`, pero obliga a convivir con los hashes antiguos.
 - En contra: 30 intentos por correo permiten molestar a alguien impidiéndole entrar un rato. No afecta a sus sesiones abiertas.
 - En contra: cerrar los flujos cuando no se puede comprobar el permiso significa que una caída de PostgreSQL de más de 4 s desconecta a todos. `EventSource` no se recupera solo de un 503: la web debe reabrir el flujo y cargar los datos de nuevo cuando la API responda.
@@ -320,7 +363,7 @@ Salvo las indicadas como nulas, todas son `NOT NULL`. `created_at` y `updated_at
 
 En DEV-005, con PostgreSQL real y a través de HTTP:
 
-1. **Aceptación de §17:** el operador crea la organización; Ana entra con su enlace, invita a Pablo y Pablo entra con el suyo. Repetir cualquiera de los enlaces con otra cuenta da 404.
+1. **Aceptación de §17**, desde una base de datos recién migrada y en `invite_only`: registrarse sin enlace da 403; el operador crea la organización; Ana entra con su enlace, invita a Pablo y Pablo entra con el suyo. Repetir cualquiera de los enlaces con otra cuenta da 404.
 2. Ocho canjes simultáneos crean una membresía. Si falla su `INSERT`, la invitación sigue pendiente.
 3. Token caducado, revocado o inventado: 404 idéntico. El id de la invitación en lugar del token: 400. Otro correo: 403.
 4. **Rol recuperado:** un owner crea una invitación de `owner` y otra de `member`, lo degradan a `admin` y luego a `member`. La primera se revoca en el primer paso y la segunda en el segundo; sus enlaces dan 404. También con la degradación y el canje a la vez: o entra antes de degradar, o recibe 404.
@@ -345,3 +388,7 @@ En DEV-005, con PostgreSQL real y a través de HTTP:
 23. Se fuerza un fallo SQL al crear una sesión, una cuenta y una invitación, también con un valor de varias líneas que imita un marco de `stack`. Ni los registros, incluido el de Better Auth, ni las respuestas contienen el token, el hash ni el correo.
 24. Tras `revoke-all-sessions`, ninguna sesión, enlace ni invitación anterior sirve.
 25. Con la versión instalada: el token de sesión sin firma no autentica, y las columnas de OAuth siguen vacías.
+26. **Nadie crea organizaciones por HTTP:** `POST /organizations`, con `Origin` válido y la sesión de un `owner`, da 404 y no crea nada, en `invite_only` y en `open`. Quien se registra en `open` sin invitación recibe una lista de organizaciones vacía.
+27. **`create-organization`:** deja organización, cursor, una invitación de `owner` con `invited_by` nulo y su auditoría `system`; si falla cualquiera de ellas, no queda nada. Con un nombre, `slug` o correo no válidos, o con una configuración que la API rechaza, termina con error, sin enlace y sin cambios.
+28. **Repetirlo** antes de que alguien acepte, también con otro correo, con la invitación caducada o tras `revoke-all-sessions`: solo sirve el último enlace y sigue habiendo una organización. Cuando ya hay un miembro: error y ningún cambio. Dos ejecuciones simultáneas con el mismo `slug` dejan una organización y una invitación pendiente. Una ejecución simultánea al canje deja un miembro y un error, o ningún miembro y el enlace anterior inservible.
+29. El propietario designado que ya tenía cuenta acepta con ella. El enlace no aparece en los registros.

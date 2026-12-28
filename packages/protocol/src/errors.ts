@@ -28,7 +28,6 @@ export const ERROR_STATUS = {
   /** Send a heartbeat that includes the adapter, then the same inventory again. */
   adapter_not_registered: 409,
   email_taken: 409,
-  slug_taken: 409,
   already_member: 409,
   last_owner: 409,
   /** The two cards are no longer next to each other. Load the board again. */
