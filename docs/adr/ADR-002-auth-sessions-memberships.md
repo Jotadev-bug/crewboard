@@ -113,11 +113,20 @@ Consecuencias directas:
 
 **El operador** es quien puede ejecutar comandos en el servidor con la configuración de la API. No es una cuenta ni un rol: la base de datos no lo guarda y ninguna sesión, tampoco la de un `owner`, equivale a serlo.
 
-Sus comandos no tienen ruta HTTP. DEV-005 los implementa en `apps/api/src/operator-cli.ts` y se ejecutan con `pnpm --filter @crewboard/api operator <comando>` o, en la imagen de la API, con `node dist/operator-cli.js <comando>`. Antes de tocar nada validan los argumentos con los esquemas de `protocol` (`OrganizationSchema.shape.name` y `.slug`, `EmailSchema`) y la configuración con las mismas comprobaciones que la API. Si fallan, terminan con código distinto de 0 y no imprimen ningún enlace. El enlace sale solo por la salida estándar, después de confirmar la transacción, y nunca pasa por el registro.
+Sus comandos no tienen ruta HTTP. DEV-005 los implementa en `apps/api/src/operator-cli.ts` y en desarrollo se ejecutan con `pnpm --filter @crewboard/api operator <comando>`. Antes de tocar nada validan los argumentos con los esquemas de `protocol` (`OrganizationSchema.shape.name` y `.slug`, `EmailSchema`) y la configuración con las mismas comprobaciones que la API. Si fallan, terminan con código distinto de 0 y no imprimen ningún enlace. El enlace sale solo por la salida estándar, después de confirmar la transacción, y nunca pasa por el registro. Los errores usan el serializador del punto 10.
+
+**Con Docker**, los comandos que imprimen un enlace (`create-organization` y `reset-password`) se ejecutan en el contenedor de la API ya arrancado:
+
+```text
+docker compose exec api node dist/operator-cli.js <comando>
+```
+
+La salida de `exec` va a la terminal y no al log del contenedor. Con `docker compose run`, o como servicio del Compose, el enlace quedaría en ese log. `revoke-all-sessions` se ejecuta con la API parada, así que usa `docker compose run --rm`: no imprime enlaces.
 
 | Comando | Qué hace |
 |---|---|
-| `create-organization --name --slug --owner-email` | Crea la organización, su cursor de eventos y una invitación de `owner` con `invited_by` nulo. Imprime el enlace `/invite#<token>`. **Es la única forma de crear una organización** |
+| `create-organization --name --slug --owner-email` | Crea la organización, su cursor de eventos y una invitación de `owner` con `invited_by` nulo. Imprime el enlace `/invite#<token>`. **Es la única forma de crear una organización**. Si el `slug` ya existe, error sin cambios |
+| `create-organization --reissue --slug --owner-email` | Emite otro enlace de `owner` para una organización que aún no tiene miembros. No crea ni renombra: con `--name`, error |
 | `reset-password --email` | Anula la contraseña, las sesiones y los enlaces anteriores de esa persona e imprime `<PUBLIC_BASE_URL>/reset#<token>`, de un solo uso y válido durante 1 hora |
 | `revoke-all-sessions` | Borra todas las sesiones y verificaciones y revoca todas las invitaciones pendientes. **Obligatorio al restaurar un backup, antes de arrancar la API** |
 
@@ -126,18 +135,23 @@ Sus comandos no tienen ruta HTTP. DEV-005 los implementa en `apps/api/src/operat
 1. Aplicar las migraciones y arrancar la API. Sin organizaciones ni cuentas, nadie puede registrarse en `invite_only`.
 2. El operador ejecuta `create-organization` con el correo del primer owner, que puede ser el suyo, y le entrega el enlace.
 3. Esa persona abre el enlace, se registra con ese correo y acepta. Queda como `owner` y, en `invite_only`, es la primera cuenta.
-4. Desde la web invita a los demás. El operador no vuelve a intervenir en esa organización.
+4. Desde la web invita a los demás. El operador ya no interviene en la gestión de esa organización. Sí sigue haciendo falta para restablecer contraseñas, también las de sus miembros.
 
 Las siguientes organizaciones empiezan en el paso 2. Si el futuro owner ya tiene cuenta, entra con ella y acepta. No hay contraseña inicial, cuenta por defecto ni privilegio por registrarse primero.
 
-**Repetir `create-organization` con el mismo `slug`** cubre un enlace perdido o caducado, un correo mal escrito y las invitaciones que anula `revoke-all-sessions`. En una transacción, con la organización bloqueada (`FOR NO KEY UPDATE`):
+**Reemitir el enlace exige `--reissue`.** Cubre un enlace perdido o caducado, un correo mal escrito y las invitaciones que anula `revoke-all-sessions`. Es una opción explícita para que repetir un `slug` por error no anule el enlace que otra persona está esperando. En una transacción, con la organización bloqueada (`FOR NO KEY UPDATE`):
 
 | Estado de la organización | Resultado |
 |---|---|
-| Sin miembros: nadie aceptó todavía | Pone el nombre indicado, revoca todas las invitaciones pendientes, crea una para el correo indicado e imprime su enlace |
-| Con miembros | Error "slug en uso", sin cambiar nada |
+| Sin miembros: nadie aceptó todavía | Revoca todas las invitaciones pendientes, crea una para el correo indicado e imprime su enlace. El nombre no cambia |
+| Con miembros | Error, sin cambiar nada |
+| No existe ese `slug` | Error, sin crear nada |
 
-Distinguirlos basta con contar miembros: el último `owner` no puede irse (punto 7), así que solo está vacía la que nadie ha estrenado. Si dos ejecuciones simultáneas chocan en el `slug` (`23505`), la segunda repite la transacción una vez y entra por esta tabla. Si alguien acepta a la vez, o entra antes y el comando falla, o su enlace ya no sirve.
+Distinguirlos basta con contar miembros: el último `owner` no puede irse (punto 7), así que solo está vacía la que nadie ha estrenado. Si alguien acepta a la vez, o entra antes y el comando falla, o su enlace ya no sirve.
+
+Sin `--reissue`, un `slug` en uso siempre es un error, tenga o no miembros la organización. De dos ejecuciones simultáneas, una crea la organización y la otra termina con "slug en uso" (`23505`): no reintenta ni reemite.
+
+**Si acepta la persona equivocada**, porque el enlace o el correo no eran los correctos, ya es `owner` y `--reissue` no lo deshace. El operador crea otra organización con **otro `slug`** y no usa la primera: en el MVP no hay forma de borrarla ni de liberar su `slug`. Lo mismo vale para un nombre mal escrito.
 
 `sendResetPassword` solo se define en la instancia del comando. La instancia web acepta el token una vez ✔ pero no puede emitirlo ✔.
 
@@ -276,7 +290,7 @@ Cerrar es destruir la conexión, no esperar a que se vacíe lo pendiente. Al rec
 
 `DrizzleQueryError` repite los parámetros de la consulta en `message`, `stack` y `params`, y PostgreSQL los repite en `detail` ✔. Un fallo al guardar una sesión escribiría su token, y al registrar a alguien, el hash de su contraseña.
 
-- **Un solo serializador de errores**, para Fastify y para el `logger` de Better Auth, con lista de campos permitidos: clase, `code`, `constraint`, `table`, `requestId` y los marcos de `stack`. Nunca `message`, `query`, `params`, `detail`, `where` ni `cause` sin pasar por él.
+- **Un solo serializador de errores**, para Fastify, para el `logger` de Better Auth y para los comandos del operador, que tampoco muestran el error original en la terminal, con lista de campos permitidos: clase, `code`, `constraint`, `table`, `requestId` y los marcos de `stack`. Nunca `message`, `query`, `params`, `detail`, `where` ni `cause` sin pasar por él.
 - **Los marcos** se obtienen quitando de `stack` todo hasta el final de `message`, y quedándose con las líneas siguientes que empiezan por `at`. Si `message` está vacío o no aparece en `stack`, se omite entero. Filtrar solo por la forma de la línea no sirve: un parámetro con saltos de línea puede imitarla, incluso con `:línea:columna` ✔.
 - El `logger` de Better Auth registra solo el nivel y los errores serializados. Su texto se descarta, porque incluye correos ✔.
 - No se registran cuerpos, cookies, `Authorization`, `Set-Cookie` ni la query.
@@ -390,5 +404,7 @@ En DEV-005, con PostgreSQL real y a través de HTTP:
 25. Con la versión instalada: el token de sesión sin firma no autentica, y las columnas de OAuth siguen vacías.
 26. **Nadie crea organizaciones por HTTP:** `POST /organizations`, con `Origin` válido y la sesión de un `owner`, da 404 y no crea nada, en `invite_only` y en `open`. Quien se registra en `open` sin invitación recibe una lista de organizaciones vacía.
 27. **`create-organization`:** deja organización, cursor, una invitación de `owner` con `invited_by` nulo y su auditoría `system`; si falla cualquiera de ellas, no queda nada. Con un nombre, `slug` o correo no válidos, o con una configuración que la API rechaza, termina con error, sin enlace y sin cambios.
-28. **Repetirlo** antes de que alguien acepte, también con otro correo, con la invitación caducada o tras `revoke-all-sessions`: solo sirve el último enlace y sigue habiendo una organización. Cuando ya hay un miembro: error y ningún cambio. Dos ejecuciones simultáneas con el mismo `slug` dejan una organización y una invitación pendiente. Una ejecución simultánea al canje deja un miembro y un error, o ningún miembro y el enlace anterior inservible.
-29. El propietario designado que ya tenía cuenta acepta con ella. El enlace no aparece en los registros.
+28. **Repetirlo sin `--reissue`** con un `slug` en uso, tenga o no miembros: error, sin enlace, y el enlace anterior sigue sirviendo. De dos ejecuciones simultáneas, una crea la organización e imprime su enlace, que sirve, y la otra termina con error.
+29. **Con `--reissue`**, también con otro correo, con la invitación caducada o tras `revoke-all-sessions`: solo sirve el último enlace, y la organización conserva su id y su nombre. Con miembros, con un `slug` inexistente o con `--name`: error y ningún cambio. Dos simultáneas dejan una sola invitación pendiente. Una simultánea al canje deja un miembro y un error, o ningún miembro y el enlace anterior inservible.
+30. El owner designado que ya tenía cuenta acepta con ella.
+31. Con Docker, tras ejecutar `create-organization` y `reset-password` con `docker compose exec`, `docker compose logs` no contiene los enlaces. Un fallo SQL forzado en cada comando del operador no muestra el token, el hash ni el correo, ni en la terminal ni en los registros.

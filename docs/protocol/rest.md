@@ -226,7 +226,7 @@ Con `outcome: "succeeded"`, en la misma transacción. `subject_id` es el recurso
 
 `organization.created`, `invitation.created`, `invitation.revoked`, `invitation.accepted`, `member.role_changed`, `member.removed`, `member.left`, `host.revoked`. También las invitaciones que se revocan al bajar un rol o expulsar.
 
-El comando `create-organization` escribe `organization.created` e `invitation.created` con `actor_kind = 'system'` y sin `actor_id`. Al repetirlo sobre una organización sin miembros, `invitation.revoked` por cada pendiente e `invitation.created`.
+El comando `create-organization` escribe `organization.created` e `invitation.created` con `actor_kind = 'system'` y sin `actor_id`. Con `--reissue`, `invitation.revoked` por cada pendiente e `invitation.created`; la organización no cambia.
 
 Lo que no pertenece a una organización, como entrar o cambiar la contraseña, va al registro del servidor (ADR-002, punto 10).
 
