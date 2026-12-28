@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { COMMAND_STATES, TERMINAL_RUN_STATES } from '@crewboard/protocol';
+import {
+  COMMAND_STATES,
+  LocalRefSchema,
+  RuntimeSessionSchema,
+  TERMINAL_RUN_STATES,
+} from '@crewboard/protocol';
 import { Client } from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
 import { ACTIVE_RUN_STATES, runMigrations } from '../../src/index.js';
@@ -20,6 +25,51 @@ const unavailable = {
   capabilities: null,
 };
 
+const localRefs = [
+  'my-repo',
+  'ws-0a.b_c',
+  'x'.repeat(128),
+  'x'.repeat(129),
+  '',
+  '.hidden',
+  '..',
+  'a b',
+  'a\n',
+  'ñ',
+  '/home/me/example',
+  'C:\\Users\\me\\example',
+  'C:/Users/me/example',
+  'me/example',
+];
+
+/** Values for each optional field of a session. The protocol says which ones are valid. */
+const metadataValues = {
+  kind: ['chat', 'terminal', 'unknown', 'shell', '', 1, null],
+  agentType: ['claude', 'x'.repeat(64), 'x'.repeat(65), '', 'a/b', 'me@example.test', 7, null],
+  lastTurnOutcome: ['succeeded', 'failed', 'cancelled', 'done', true, null],
+  repositoryRef: [...localRefs, 1, null, ['my-repo'], { path: 'my-repo' }],
+  workspaceRef: [...localRefs, 1, null, ['my-repo'], { path: 'my-repo' }],
+  branch: [
+    'main',
+    'feat/a-b_c',
+    'x'.repeat(255),
+    'x'.repeat(256),
+    '',
+    'refs/heads/main',
+    '/home/me/example',
+    'C:/Users/me/example',
+    'a\\b',
+    'a b',
+    'main\n',
+    1,
+    null,
+    ['main'],
+  ],
+};
+
+/** Fields of a session stored in columns of their own. */
+const SESSION_COLUMNS = ['externalId', 'state', 'observedAt'];
+
 /**
  * For every constraint, a valid row of organization A changed so that it breaks only that one.
  * B is another organization. A test below compares these names with the database catalog.
@@ -35,12 +85,17 @@ const violations: Record<string, Violation> = {
 
   invitations_org_fkey: ['invitations', () => ({ org_id: missing })],
   invitations_token_hash_key: ['invitations', (_, b) => ({ token_hash: b.tokenHash })],
+  invitations_token_hash_check: ['invitations', () => ({ token_hash: 'plain-token' })],
   invitations_role_check: ['invitations', () => ({ role: 'superadmin' })],
 
   projects_org_fkey: ['projects', () => ({ org_id: missing })],
   projects_name_check: ['projects', () => ({ name: '' })],
 
   repositories_project_fkey: ['repositories', (_, b) => ({ project_id: b.project })],
+  repositories_canonical_remote_check: [
+    'repositories',
+    () => ({ canonical_remote: 'https://user:token@github.com/example/example' }),
+  ],
   repositories_remote_key: ['repositories', (a) => ({ canonical_remote: a.remote })],
 
   board_columns_project_fkey: ['board_columns', (_, b) => ({ project_id: b.project })],
@@ -62,12 +117,17 @@ const violations: Record<string, Violation> = {
   hosts_os_check: ['hosts', () => ({ os: 'win32' })],
 
   host_credentials_host_fkey: ['host_credentials', (_, b) => ({ host_id: b.host })],
+  host_credentials_token_hash_check: ['host_credentials', () => ({ token_hash: 'plain-token' })],
   host_credentials_token_hash_key: ['host_credentials', (_, b) => ({ token_hash: b.tokenHash })],
 
   host_repo_bindings_host_fkey: ['host_repo_bindings', (_, b) => ({ host_id: b.host })],
   host_repo_bindings_repository_fkey: [
     'host_repo_bindings',
     (_, b) => ({ repository_id: b.spareRepository }),
+  ],
+  host_repo_bindings_external_repo_ref_check: [
+    'host_repo_bindings',
+    () => ({ external_repo_ref: '/home/me/example' }),
   ],
   host_repo_bindings_repository_key: [
     'host_repo_bindings',
@@ -97,6 +157,10 @@ const violations: Record<string, Violation> = {
   agent_sessions_runtime_state_check: ['agent_sessions', () => ({ runtime_state: 'blocked' })],
   agent_sessions_last_sequence_check: ['agent_sessions', () => ({ last_sequence: 0 })],
   agent_sessions_metadata_check: ['agent_sessions', () => ({ metadata: '[]' })],
+  agent_sessions_metadata_fields_check: [
+    'agent_sessions',
+    () => ({ metadata: { cwd: '/home/me/example' } }),
+  ],
 
   runs_task_fkey: ['runs', (_, b) => ({ task_id: b.spareTask })],
   runs_host_fkey: ['runs', (_, b) => ({ host_id: b.host })],
@@ -108,6 +172,8 @@ const violations: Record<string, Violation> = {
   runs_attempt_check: ['runs', () => ({ attempt: 0 })],
 
   commands_run_fkey: ['commands', (_, b) => ({ run_id: b.run })],
+  commands_requested_by_fkey: ['commands', () => ({ requested_by: missing })],
+  commands_one_launch_per_run_key: ['commands', () => ({ kind: 'launch_agent' })],
   commands_idempotency_key: ['commands', (a) => ({ idempotency_key: a.idempotencyKey })],
   commands_kind_check: ['commands', () => ({ kind: 'shell' })],
   commands_state_check: ['commands', () => ({ state: 'QUEUED', ...lease() })],
@@ -119,6 +185,7 @@ const violations: Record<string, Violation> = {
   review_refs_task_fkey: ['review_refs', (_, b) => ({ task_id: b.task })],
   review_refs_run_fkey: ['review_refs', (_, b) => ({ run_id: b.run })],
   review_refs_repository_fkey: ['review_refs', (_, b) => ({ repository_id: b.repository })],
+  review_refs_url_check: ['review_refs', () => ({ url: 'javascript:alert(1)' })],
   review_refs_external_key: ['review_refs', () => ({ external_number: 1 })],
 
   org_event_cursors_pkey: ['org_event_cursors', (a) => ({ org_id: a.org })],
@@ -185,6 +252,181 @@ describeWithDatabase('constraints', () => {
       ...indexes.filter((i) => i.unique && !i.constraint),
     ].map(({ name }) => name);
     expect(names.sort()).toEqual(Object.keys(violations).sort());
+  });
+
+  /** Whether the row is accepted. Fails if anything but that constraint rejects it. */
+  async function accepts(constraint: string, table: TableName, overrides: Row): Promise<boolean> {
+    await client.query('savepoint attempt');
+    try {
+      await add(table, overrides);
+      return true;
+    } catch (error) {
+      expect(error).toMatchObject({ constraint });
+      return false;
+    } finally {
+      await client.query('rollback to savepoint attempt');
+    }
+  }
+
+  it.each([
+    'github.com/example/example',
+    'github.com/Example/.github',
+    'git.example.com/team_a/repo.name',
+  ])('accepts the remote %j', async (canonical_remote) => {
+    await add('repositories', { canonical_remote });
+  });
+
+  it.each([
+    '',
+    'https://github.com/example/example',
+    'https://user:token@github.com/example/example',
+    'user:token@github.com/example/example',
+    'token@github.com/example/example',
+    'git@github.com:example/example',
+    'github.com/example/token@example',
+    '/home/me/example',
+    'home/me/example',
+    './me/example',
+    '../me/example',
+    'C:\\Users\\me\\example',
+    'C:/Users/example',
+    '\\\\server\\share\\example',
+    'github.com\\example\\example',
+    'github.com/example',
+    'github.com/example/example/',
+    'github.com/example/example/tree',
+    'github.com/example/..',
+    'github.com/../example',
+    'github.com/example/a b',
+    'github.com/example/example\n',
+    'github.com/example/example?token=x',
+    // Other spellings of the same repository would get around repositories_remote_key.
+    'GitHub.com/example/example',
+    'github.com/example/example.git',
+    `github.com/example/${'x'.repeat(300)}`,
+  ])('rejects the remote %j', async (canonical_remote) => {
+    await expect(add('repositories', { canonical_remote })).rejects.toMatchObject({
+      constraint: 'repositories_canonical_remote_check',
+    });
+  });
+
+  it.each([
+    'https://github.com/example/example/pull/2',
+    'https://git.example.com:8443/a/b/-/merge_requests/2?tab=x#note_1',
+  ])('accepts the review URL %j', async (url) => {
+    await add('review_refs', { url });
+  });
+
+  it.each([
+    '',
+    'javascript:alert(1)',
+    'JavaScript:alert(1)//https://github.com/',
+    'data:text/html,x',
+    'http://github.com/example/example/pull/2',
+    '//github.com/example/example/pull/2',
+    ' https://github.com/example/example/pull/2',
+    'javascript:alert(1)\nhttps://github.com/example/example/pull/2',
+    'https://github.com/example/example/pull/2\n',
+    'https://github.com/a b',
+    'https://user:token@github.com/example/example/pull/2',
+    'https://token@github.com/example/example/pull/2',
+    'https://github.com\\@evil.test/2',
+    'https:///example',
+    'https://github.com',
+    `https://github.com/${'x'.repeat(2048)}`,
+  ])('rejects the review URL %j', async (url) => {
+    await expect(add('review_refs', { url })).rejects.toMatchObject({
+      constraint: 'review_refs_url_check',
+    });
+  });
+
+  it.each(['invitations', 'host_credentials'] as const)(
+    'accepts only a lowercase hexadecimal SHA-256 as token_hash in %s',
+    async (table) => {
+      const check = (token_hash: string) =>
+        accepts(`${table}_token_hash_check`, table, { token_hash });
+      const hash = '0123456789abcdef'.repeat(4);
+      expect(await check(hash)).toBe(true);
+      for (const value of [
+        '',
+        hash.slice(1),
+        `${hash}0`,
+        `${hash}\n`,
+        hash.toUpperCase(),
+        `g${hash.slice(1)}`,
+        randomUUID(),
+        // The same 32 bytes in base64url: the usual form of a token.
+        Buffer.from(hash, 'hex').toString('base64url'),
+      ]) {
+        expect(await check(value), JSON.stringify(value)).toBe(false);
+      }
+    },
+  );
+
+  it('accepts the same repository references as the protocol', async () => {
+    for (const external_repo_ref of localRefs) {
+      expect(
+        await accepts('host_repo_bindings_external_repo_ref_check', 'host_repo_bindings', {
+          external_repo_ref,
+        }),
+        JSON.stringify(external_repo_ref),
+      ).toBe(LocalRefSchema.safeParse(external_repo_ref).success);
+    }
+  });
+
+  const acceptsMetadata = (metadata: Row) =>
+    accepts('agent_sessions_metadata_fields_check', 'agent_sessions', { metadata });
+
+  it.each(Object.entries(metadataValues))(
+    'accepts the same values as the protocol for the session field %s',
+    async (field, values) => {
+      const schema = RuntimeSessionSchema.shape[field as keyof typeof metadataValues];
+      const results = values.map((value) => schema.safeParse(value).success);
+      expect(new Set(results)).toEqual(new Set([true, false]));
+      for (const [i, value] of values.entries()) {
+        expect(await acceptsMetadata({ [field]: value }), JSON.stringify(value)).toBe(results[i]);
+      }
+    },
+  );
+
+  it('accepts only the session fields of the protocol', async () => {
+    const fields = Object.keys(RuntimeSessionSchema.shape);
+    expect(fields.sort()).toEqual([...Object.keys(metadataValues), ...SESSION_COLUMNS].sort());
+
+    const session = {
+      kind: 'terminal',
+      agentType: 'claude',
+      lastTurnOutcome: 'succeeded',
+      repositoryRef: 'my-repo',
+      workspaceRef: 'ws-1',
+      branch: 'main',
+    };
+    expect(await acceptsMetadata({})).toBe(true);
+    expect(await acceptsMetadata(session)).toBe(true);
+    for (const key of [...SESSION_COLUMNS, 'title', 'cwd', 'env', 'Kind', '']) {
+      expect(await acceptsMetadata({ ...session, [key]: 'main' }), key).toBe(false);
+    }
+  });
+
+  it('allows several messages in a run, but no second launch even after the first ended', async () => {
+    await add('commands');
+    await add('commands');
+    await client.query(
+      `update commands set state = 'failed', lease_id = $1, lease_until = now()
+       where run_id = $2 and kind = 'launch_agent'`,
+      [randomUUID(), a.run],
+    );
+    await expect(add('commands', { kind: 'launch_agent' })).rejects.toMatchObject({
+      constraint: 'commands_one_launch_per_run_key',
+    });
+  });
+
+  it('requires who requested a command', async () => {
+    // 23502: not_null_violation.
+    await expect(add('commands', { requested_by: null })).rejects.toMatchObject({
+      code: '23502',
+      column: 'requested_by',
+    });
   });
 
   it.each(ACTIVE_RUN_STATES)('blocks a second run while one is %s', async (state) => {

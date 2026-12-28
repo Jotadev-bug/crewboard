@@ -1,15 +1,19 @@
 import {
   type AdapterCapabilities,
   AdapterUnavailableReasonSchema,
+  type CommandKind,
   CommandKindSchema,
   COMMAND_STATES,
   HostOsSchema,
   InventoryOmissionSchema,
   RUN_STATES,
+  type RuntimeSession,
   RUNTIME_STATES,
+  SessionKindSchema,
   TASK_STATES,
+  TurnOutcomeSchema,
 } from '@crewboard/protocol';
-import { sql } from 'drizzle-orm';
+import { type SQL, sql } from 'drizzle-orm';
 import {
   type AnyPgColumn,
   bigint,
@@ -59,7 +63,25 @@ const optionsOf = <T extends string>(schema: { options: T[] }) => schema.options
 const COMMAND_KINDS = optionsOf(CommandKindSchema);
 const HOST_SYSTEMS = optionsOf(HostOsSchema);
 const INVENTORY_OMISSIONS = optionsOf(InventoryOmissionSchema);
+const SESSION_KINDS = optionsOf(SessionKindSchema);
+const TURN_OUTCOMES = optionsOf(TurnOutcomeSchema);
 const UNAVAILABLE_REASONS = optionsOf(AdapterUnavailableReasonSchema);
+
+// Copies of the patterns in protocol, checked against it by the integration tests.
+const LOCAL_REF = '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$';
+const AGENT_TYPE = '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$';
+const BRANCH_NAME = String.raw`^(?!refs/)(?!/)[^\s\\:]{1,255}$`;
+
+/**
+ * host/owner/repo, with a dot in the host so that a relative path does not pass for one. The host
+ * is lowercase and there is no .git suffix: one repository, one spelling.
+ */
+const CANONICAL_REMOTE = String.raw`^[a-z0-9-]+(\.[a-z0-9-]+)+/[A-Za-z0-9][A-Za-z0-9._-]*/(?!\.{1,2}$)[A-Za-z0-9._-]+(?<!\.git)$`;
+
+/** Without user or password. Printable ASCII, as URL.href returns it. */
+const HTTPS_URL = String.raw`^https://[a-z0-9.-]+(:[0-9]{1,5})?/[!-~]+$`;
+
+const SHA256_HEX = '^[0-9a-f]{64}$';
 
 // Only for constants of this repository: the values go into the DDL unescaped.
 const literals = (values: readonly string[]) =>
@@ -68,9 +90,45 @@ const literals = (values: readonly string[]) =>
 const oneOf = (column: AnyPgColumn, values: readonly string[]) =>
   sql`${column} in (${literals(values)})`;
 
+// Like literals, only for constants. PostgreSQL's $ does not match before a final line break.
+const matches = (value: AnyPgColumn | SQL, pattern: string) =>
+  sql`${value} ~ ${sql.raw(`'${pattern}'`)}`;
+
 const notBlank = (column: AnyPgColumn) => sql`btrim(${column}) <> ''`;
 
 const isObject = (column: AnyPgColumn) => sql`jsonb_typeof(${column}) = 'object'`;
+
+type SessionMetadata = Partial<
+  Pick<
+    RuntimeSession,
+    'kind' | 'agentType' | 'lastTurnOutcome' | 'repositoryRef' | 'workspaceRef' | 'branch'
+  >
+>;
+
+/**
+ * Only the keys of SessionMetadata, with the values the protocol allows. A missing key makes its
+ * condition null, which a CHECK accepts; a JSON null is not text and is rejected.
+ */
+const isSessionMetadata = (column: AnyPgColumn) => {
+  const field = (key: keyof SessionMetadata) => sql`${column}->>${literals([key])}`;
+  const rules: Record<keyof SessionMetadata, SQL> = {
+    kind: sql`${field('kind')} in (${literals(SESSION_KINDS)})`,
+    agentType: matches(field('agentType'), AGENT_TYPE),
+    lastTurnOutcome: sql`${field('lastTurnOutcome')} in (${literals(TURN_OUTCOMES)})`,
+    repositoryRef: matches(field('repositoryRef'), LOCAL_REF),
+    workspaceRef: matches(field('workspaceRef'), LOCAL_REF),
+    branch: matches(field('branch'), BRANCH_NAME),
+  };
+  const conditions = [
+    sql`${column} - array[${literals(Object.keys(rules))}] = '{}'`,
+    // strict: the default mode would look inside arrays.
+    sql`not jsonb_path_exists(${column}, 'strict $.* ? (@.type() != "string")')`,
+    ...Object.values(rules),
+  ];
+  // Anything but an object belongs to agent_sessions_metadata_check, and would fail here with an
+  // error instead of a violation.
+  return sql`case when ${isObject(column)} then ${sql.join(conditions, sql` and `)} end`;
+};
 
 const actorMatchesKind = (kind: AnyPgColumn, actor: AnyPgColumn) =>
   sql`(${kind} = 'system') = (${actor} is null)`;
@@ -134,6 +192,7 @@ export const invitations = pgTable(
     orgId: orgId(),
     email: text('email').notNull(),
     role: text('role', { enum: MEMBER_ROLES }).notNull(),
+    /** SHA-256 of the token in lowercase hexadecimal, never the token. */
     tokenHash: text('token_hash').notNull(),
     createdAt: createdAt(),
     expiresAt: timestamptz('expires_at').notNull(),
@@ -147,6 +206,7 @@ export const invitations = pgTable(
     }),
     // Global: the token is looked up before the organization is known.
     unique('invitations_token_hash_key').on(t.tokenHash),
+    check('invitations_token_hash_check', matches(t.tokenHash, SHA256_HEX)),
     index('invitations_org_idx').on(t.orgId),
     check('invitations_role_check', oneOf(t.role, MEMBER_ROLES)),
   ],
@@ -181,7 +241,7 @@ export const repositories = pgTable(
     id: id(),
     orgId: orgId(),
     projectId: uuid('project_id').notNull(),
-    /** Provider and owner/repo, never a path on disk (§12.1). */
+    /** host/owner/repo, such as github.com/example/example. Never a path on disk (§12.1). */
     canonicalRemote: text('canonical_remote').notNull(),
     defaultBranch: text('default_branch'),
   },
@@ -193,6 +253,10 @@ export const repositories = pgTable(
     }),
     unique('repositories_org_id_key').on(t.orgId, t.id),
     unique('repositories_remote_key').on(t.orgId, t.projectId, t.canonicalRemote),
+    check(
+      'repositories_canonical_remote_check',
+      sql`${matches(t.canonicalRemote, CANONICAL_REMOTE)} and char_length(${t.canonicalRemote}) <= 255`,
+    ),
   ],
 );
 
@@ -328,6 +392,7 @@ export const hostCredentials = pgTable(
     id: id(),
     orgId: orgId(),
     hostId: uuid('host_id').notNull(),
+    /** SHA-256 of the token in lowercase hexadecimal, never the token. */
     tokenHash: text('token_hash').notNull(),
     createdAt: createdAt(),
     expiresAt: timestamptz('expires_at').notNull(),
@@ -342,6 +407,7 @@ export const hostCredentials = pgTable(
     // Global: the token decides the organization and the host, not the other way round.
     unique('host_credentials_token_hash_key').on(t.tokenHash),
     index('host_credentials_host_idx').on(t.orgId, t.hostId),
+    check('host_credentials_token_hash_check', matches(t.tokenHash, SHA256_HEX)),
   ],
 );
 
@@ -352,7 +418,7 @@ export const hostRepoBindings = pgTable(
     orgId: orgId(),
     hostId: uuid('host_id').notNull(),
     repositoryId: uuid('repository_id').notNull(),
-    /** Opaque reference that only the connector can resolve. Never an absolute path (§6.5). */
+    /** LocalRefSchema: a name that only the connector can resolve, never a path (§6.5). */
     externalRepoRef: text('external_repo_ref').notNull(),
     /** Null means not approved. */
     approvedAt: timestamptz('approved_at'),
@@ -370,6 +436,7 @@ export const hostRepoBindings = pgTable(
     }),
     unique('host_repo_bindings_repository_key').on(t.orgId, t.hostId, t.repositoryId),
     index('host_repo_bindings_repository_idx').on(t.orgId, t.repositoryId),
+    check('host_repo_bindings_external_repo_ref_check', matches(t.externalRepoRef, LOCAL_REF)),
   ],
 );
 
@@ -448,7 +515,7 @@ export const agentSessions = pgTable(
     lastSequence: bigint('last_sequence', { mode: 'number' }).notNull(),
     /** Allowlisted fields only: no paths, environment, prompts or transcripts (§6.5). */
     metadata: jsonb('metadata')
-      .$type<Record<string, unknown>>()
+      .$type<SessionMetadata>()
       .notNull()
       .default(sql`'{}'::jsonb`),
   },
@@ -464,6 +531,7 @@ export const agentSessions = pgTable(
     check('agent_sessions_runtime_state_check', oneOf(t.runtimeState, RUNTIME_STATES)),
     check('agent_sessions_last_sequence_check', sql`${t.lastSequence} > 0`),
     check('agent_sessions_metadata_check', isObject(t.metadata)),
+    check('agent_sessions_metadata_fields_check', isSessionMetadata(t.metadata)),
   ],
 );
 
@@ -529,6 +597,8 @@ export const commands = pgTable(
     orgId: orgId(),
     hostId: uuid('host_id').notNull(),
     runId: uuid('run_id').notNull(),
+    /** Who asked for this order, not always who asked for the run. */
+    requestedBy: uuid('requested_by').notNull(),
     kind: text('kind', { enum: COMMAND_KINDS }).notNull(),
     payload: jsonb('payload').$type<Record<string, unknown>>().notNull(),
     state: text('state', { enum: COMMAND_STATES }).notNull().default('queued'),
@@ -548,6 +618,15 @@ export const commands = pgTable(
       columns: [t.orgId, t.hostId, t.runId],
       foreignColumns: [runs.orgId, runs.hostId, runs.id],
     }),
+    foreignKey({
+      name: 'commands_requested_by_fkey',
+      columns: [t.requestedBy],
+      foreignColumns: [users.id],
+    }),
+    // In any state: trying again is a new run, so an uncertain launch is never repeated.
+    uniqueIndex('commands_one_launch_per_run_key')
+      .on(t.orgId, t.runId)
+      .where(oneOf(t.kind, ['launch_agent'] satisfies CommandKind[])),
     unique('commands_idempotency_key').on(t.orgId, t.hostId, t.idempotencyKey),
     index('commands_run_idx').on(t.orgId, t.hostId, t.runId),
     index('commands_pending_idx')
@@ -575,6 +654,7 @@ export const reviewRefs = pgTable(
     repositoryId: uuid('repository_id').notNull(),
     provider: text('provider').notNull(),
     externalNumber: integer('external_number').notNull(),
+    /** Opened by people from the web: https only, and no credentials. */
     url: text('url').notNull(),
     /** Values to be closed by DEV-017. */
     reviewState: text('review_state').notNull(),
@@ -605,6 +685,10 @@ export const reviewRefs = pgTable(
     ),
     index('review_refs_run_idx').on(t.orgId, t.taskId, t.runId),
     index('review_refs_repository_idx').on(t.orgId, t.repositoryId),
+    check(
+      'review_refs_url_check',
+      sql`${matches(t.url, HTTPS_URL)} and char_length(${t.url}) <= 2048`,
+    ),
   ],
 );
 

@@ -5,7 +5,13 @@ import { Client } from 'pg';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import * as schema from '../../src/schema.js';
 import { runMigrations } from '../../src/migrate.js';
-import { readColumns, readConstraints, readIndexes } from './catalog.js';
+import {
+  type Column,
+  type Constraint,
+  readColumns,
+  readConstraints,
+  readIndexes,
+} from './catalog.js';
 import { createTestDatabase, describeWithDatabase, type TestDatabase } from './database.js';
 
 const tables = Object.values(schema)
@@ -15,7 +21,39 @@ const tables = Object.values(schema)
 const GLOBAL_TABLES = ['users', 'organizations'];
 
 /** Only used when deleting a user, which the MVP does not do. */
-const UNINDEXED_FOREIGN_KEYS = ['runs_requested_by_fkey', 'task_comments_author_fkey'];
+const UNINDEXED_FOREIGN_KEYS = [
+  'commands_requested_by_fkey',
+  'runs_requested_by_fkey',
+  'task_comments_author_fkey',
+];
+
+/**
+ * Tables whose org_id is guaranteed to exist in organizations, directly or through a parent that
+ * guarantees it. A foreign key with a nullable column guarantees nothing: a null disables it.
+ */
+function tablesTiedToOrganizations(constraints: Constraint[], columns: Column[]): string[] {
+  const nullable = new Set(columns.filter((c) => !c.notNull).map((c) => `${c.table}.${c.name}`));
+  const parents = constraints
+    .filter((c) => c.type === 'f' && !c.columns.some((name) => nullable.has(`${c.table}.${name}`)))
+    .map((c) => ({
+      table: c.table,
+      target: c.target,
+      targetColumn: c.targetColumns?.[c.columns.indexOf('org_id')],
+    }));
+  const tied = new Set<string>();
+  let size: number;
+  do {
+    size = tied.size;
+    for (const { table, target, targetColumn } of parents) {
+      const reaches =
+        target === 'organizations'
+          ? targetColumn === 'id'
+          : targetColumn === 'org_id' && tied.has(target);
+      if (reaches) tied.add(table);
+    }
+  } while (tied.size > size);
+  return [...tied].sort();
+}
 
 describeWithDatabase('migrations', () => {
   let database: TestDatabase;
@@ -118,6 +156,30 @@ describeWithDatabase('migrations', () => {
     for (const key of keys) {
       expect(key.columns[0], key.name).toBe('org_id');
       expect(key.targetColumns?.[0], key.name).toBe('org_id');
+    }
+  });
+
+  it('ties the org_id of every business table to organizations', async () => {
+    const readTied = async () =>
+      tablesTiedToOrganizations(await readConstraints(client), await readColumns(client));
+    const business = tables.map(({ name }) => name).filter((n) => !GLOBAL_TABLES.includes(n));
+    expect(await readTied()).toEqual(business.sort());
+
+    // The check itself notices a missing key, also in the tables that depended on it.
+    await client.query('begin');
+    try {
+      await client.query('alter table projects drop constraint projects_org_fkey');
+      const lost = [
+        'board_columns',
+        'projects',
+        'repositories',
+        'review_refs',
+        'task_comments',
+        'tasks',
+      ];
+      expect(await readTied()).toEqual(business.filter((name) => !lost.includes(name)));
+    } finally {
+      await client.query('rollback');
     }
   });
 

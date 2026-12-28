@@ -1,8 +1,11 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { ClientBase, Pool } from 'pg';
 
 export type Queryable = Pick<ClientBase, 'query'> | Pick<Pool, 'query'>;
 export type Row = Record<string, unknown>;
+
+/** Hash of a new token, as stored in the token_hash columns. */
+const tokenHash = () => createHash('sha256').update(randomUUID()).digest('hex');
 
 const inOneHour = () => new Date(Date.now() + 3_600_000);
 
@@ -41,6 +44,7 @@ export interface Org {
   host: string;
   session: string;
   externalSession: string;
+  /** Already has its launch_agent command. */
   run: string;
   idempotencyKey: string;
 }
@@ -54,7 +58,7 @@ export const validRow = {
     org_id: o.org,
     email: 'invited@example.test',
     role: 'member',
-    token_hash: randomUUID(),
+    token_hash: tokenHash(),
     expires_at: inOneHour(),
   }),
   projects: (o: Org) => ({ org_id: o.org, name: 'Test project' }),
@@ -93,7 +97,7 @@ export const validRow = {
   host_credentials: (o: Org) => ({
     org_id: o.org,
     host_id: o.host,
-    token_hash: randomUUID(),
+    token_hash: tokenHash(),
     expires_at: inOneHour(),
   }),
   host_repo_bindings: (o: Org) => ({
@@ -136,7 +140,8 @@ export const validRow = {
     org_id: o.org,
     host_id: o.host,
     run_id: o.run,
-    kind: 'launch_agent',
+    requested_by: o.user,
+    kind: 'send_message',
     payload: {},
     idempotency_key: randomUUID(),
     expires_at: inOneHour(),
@@ -177,7 +182,7 @@ export type TableName = keyof typeof validRow;
 export async function seedOrg(db: Queryable): Promise<Org> {
   const o = {
     email: `${randomUUID()}@example.test`,
-    tokenHash: randomUUID(),
+    tokenHash: tokenHash(),
     remote: `github.com/example/${randomUUID()}`,
     externalSession: randomUUID(),
     idempotencyKey: randomUUID(),
@@ -204,7 +209,7 @@ export async function seedOrg(db: Queryable): Promise<Org> {
   await add('host_adapters', { adapter_type: 'mock' });
   o.session = await add('agent_sessions', { external_session_id: o.externalSession });
   o.run = await add('runs', { task_id: o.task });
-  await add('commands', { idempotency_key: o.idempotencyKey });
+  await add('commands', { kind: 'launch_agent', idempotency_key: o.idempotencyKey });
   await add('review_refs', { external_number: 1 });
   await add('org_event_cursors', { org_id: o.org, last_cursor: 1 });
   await add('events', { cursor: 1 });

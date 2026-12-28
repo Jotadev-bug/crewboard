@@ -83,6 +83,19 @@ describeWithDatabase('concurrency', () => {
     });
   });
 
+  it('creates a single launch from two requests with different idempotency keys', async () => {
+    const run_id = await insert(pool, 'runs', validRow.runs(a));
+    const results = await Promise.allSettled(
+      [1, 2].map(() =>
+        insert(pool, 'commands', { ...validRow.commands(a), run_id, kind: 'launch_agent' }),
+      ),
+    );
+    expect(results.map(({ status }) => status).sort()).toEqual(['fulfilled', 'rejected']);
+    expect(results.find(({ status }) => status === 'rejected')).toMatchObject({
+      reason: { constraint: 'commands_one_launch_per_run_key' },
+    });
+  });
+
   it('lets only one of two edits with the same expected version win', async () => {
     const edit = (title: string) =>
       pool.query(
