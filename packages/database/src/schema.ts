@@ -148,6 +148,7 @@ export const users = pgTable(
   'users',
   {
     id: id(),
+    /** Always lowercase: Better Auth looks it up as `email = <lowercase>`, without lower(). */
     email: text('email').notNull(),
     /** Always false in the MVP: the email is a label and authorizes nothing. */
     emailVerified: boolean('email_verified').notNull().default(false),
@@ -157,7 +158,10 @@ export const users = pgTable(
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [uniqueIndex('users_email_key').on(sql`lower(${t.email})`)],
+  (t) => [
+    unique('users_email_key').on(t.email),
+    check('users_email_check', sql`${t.email} = lower(${t.email})`),
+  ],
 );
 
 export const authSessions = pgTable(

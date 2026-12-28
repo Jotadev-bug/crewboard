@@ -1,5 +1,5 @@
 {
-  "id": "5e4dda93-d116-45d6-ba5f-20d5449bef8b",
+  "id": "ea21c87d-ec59-4e37-b8ec-304a744ecdac",
   "prevId": "e2d37f3f-bf8d-4c7c-91e4-ffb7dd96aa84",
   "version": "7",
   "dialect": "postgresql",
@@ -2667,28 +2667,23 @@
           "default": "now()"
         }
       },
-      "indexes": {
-        "users_email_key": {
-          "name": "users_email_key",
-          "columns": [
-            {
-              "expression": "lower(\"email\")",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
+      "indexes": {},
       "foreignKeys": {},
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
+      "uniqueConstraints": {
+        "users_email_key": {
+          "name": "users_email_key",
+          "nullsNotDistinct": false,
+          "columns": ["email"]
+        }
+      },
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "users_email_check": {
+          "name": "users_email_check",
+          "value": "\"users\".\"email\" = lower(\"users\".\"email\")"
+        }
+      },
       "isRLSEnabled": false
     }
   },

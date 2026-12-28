@@ -143,7 +143,8 @@ const SESSION_COLUMNS = ['externalId', 'state', 'observedAt'];
  * B is another organization. A test below compares these names with the database catalog.
  */
 const violations: Record<string, Violation> = {
-  users_email_key: ['users', (a) => ({ email: a.email.toUpperCase() })],
+  users_email_key: ['users', (a) => ({ email: a.email })],
+  users_email_check: ['users', () => ({ email: 'Someone@example.test' })],
   auth_sessions_user_fkey: ['auth_sessions', () => ({ user_id: missing })],
   auth_sessions_token_key: ['auth_sessions', (a) => ({ token: a.sessionToken })],
 

@@ -20,14 +20,11 @@ const tables = Object.values(schema)
   .filter((value) => is(value, PgTable))
   .map((table) => getTableConfig(table));
 
-/** They describe a person or are the organization itself (ADR-002). */
-const GLOBAL_TABLES = [
-  'auth_accounts',
-  'auth_sessions',
-  'auth_verifications',
-  'organizations',
-  'users',
-];
+/** Global tables that business tables may refer to. */
+const SHARED_TABLES = ['organizations', 'users'];
+
+/** The rest describe a person and only matter to Better Auth (ADR-002). */
+const GLOBAL_TABLES = [...SHARED_TABLES, 'auth_accounts', 'auth_sessions', 'auth_verifications'];
 
 /** Only used when deleting a user, which the MVP does not do. */
 const UNINDEXED_FOREIGN_KEYS = [
@@ -35,6 +32,21 @@ const UNINDEXED_FOREIGN_KEYS = [
   'runs_requested_by_fkey',
   'task_comments_author_fkey',
 ];
+
+/**
+ * Foreign keys that could cross organizations: to a business table without org_id, or from a
+ * business table to a global one that is not shared.
+ */
+const unsafeForeignKeys = (constraints: Constraint[]) =>
+  constraints
+    .filter((c) => c.type === 'f')
+    .filter((c) => {
+      if (SHARED_TABLES.includes(c.target)) return false;
+      if (GLOBAL_TABLES.includes(c.target)) return !GLOBAL_TABLES.includes(c.table);
+      return c.columns[0] !== 'org_id' || c.targetColumns?.[0] !== 'org_id';
+    })
+    .map(({ name }) => name)
+    .sort();
 
 /**
  * Tables whose org_id is guaranteed to exist in organizations, directly or through a parent that
@@ -157,14 +169,22 @@ describeWithDatabase('migrations', () => {
     expect(withOrg.sort()).toEqual(business.sort());
   });
 
-  it('includes org_id in every foreign key between business tables', async () => {
-    const keys = (await readConstraints(client)).filter(
-      (c) => c.type === 'f' && !GLOBAL_TABLES.includes(c.target),
-    );
-    expect(keys.length).toBeGreaterThan(0);
-    for (const key of keys) {
-      expect(key.columns[0], key.name).toBe('org_id');
-      expect(key.targetColumns?.[0], key.name).toBe('org_id');
+  it('refers from business tables only to users, organizations or, with org_id, each other', async () => {
+    expect(unsafeForeignKeys(await readConstraints(client))).toEqual([]);
+
+    // The check itself notices both kinds of mistake.
+    await client.query('begin');
+    try {
+      await client.query(`
+        alter table hosts
+          add column bad_session uuid constraint bad_global_fkey references auth_sessions (id),
+          add column bad_project uuid constraint bad_business_fkey references projects (id)`);
+      expect(unsafeForeignKeys(await readConstraints(client))).toEqual([
+        'bad_business_fkey',
+        'bad_global_fkey',
+      ]);
+    } finally {
+      await client.query('rollback');
     }
   });
 
@@ -210,7 +230,7 @@ describeWithDatabase('migrations', () => {
     expect(unindexed.sort()).toEqual(UNINDEXED_FOREIGN_KEYS);
   });
 
-  it('gives a valid slug to the organizations that already existed', async () => {
+  it('adapts the organizations and users that already existed', async () => {
     const previous = await createTestDatabase();
     const old = new Client({ connectionString: previous.url });
     try {
@@ -220,7 +240,18 @@ describeWithDatabase('migrations', () => {
       await apply('0000_initial_schema');
       await apply('0001_schema_hardening');
       await old.query(`insert into organizations (name) values ('First'), ('Second')`);
+      await old.query(
+        `insert into users (email, display_name)
+         values ('Ana@Example.TEST', 'Ana'), ('pablo@example.test', 'Pablo')`,
+      );
+      // Referenced rows, as in a real database.
+      await old.query(
+        `insert into organization_members (org_id, user_id, role)
+         select o.id, u.id, 'member' from organizations o cross join users u`,
+      );
       await apply('0002_auth_schema');
+      const users = await old.query('select email from users order by email');
+      expect(users.rows).toEqual([{ email: 'ana@example.test' }, { email: 'pablo@example.test' }]);
       const { rows } = await old.query<{ id: string; slug: string }>(
         'select id, slug from organizations',
       );
