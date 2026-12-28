@@ -70,15 +70,20 @@ const UNAVAILABLE_REASONS = optionsOf(AdapterUnavailableReasonSchema);
 // Copies of the patterns in protocol, checked against it by the integration tests.
 const LOCAL_REF = '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$';
 const AGENT_TYPE = '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$';
-const BRANCH_NAME = String.raw`^(?!refs/)(?!/)[^\s\\:]{1,255}$`;
+// JavaScript's \s, character by character: PostgreSQL's depends on the locale.
+const BRANCH_NAME = String.raw`^(?!refs/)(?!/)[^\u0009-\u000d\u0020\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff\\:]{1,255}$`;
 
 /**
- * host/owner/repo, with a dot in the host so that a relative path does not pass for one. The host
- * is lowercase and there is no .git suffix: one repository, one spelling.
+ * host/owner/repo, with a dot in the host so that a relative path does not pass for one. It does
+ * not guarantee a single spelling: owner and repo keep their case, and .GIT passes. The API
+ * normalizes them, because the rules depend on the provider.
  */
 const CANONICAL_REMOTE = String.raw`^[a-z0-9-]+(\.[a-z0-9-]+)+/[A-Za-z0-9][A-Za-z0-9._-]*/(?!\.{1,2}$)[A-Za-z0-9._-]+(?<!\.git)$`;
 
-/** Without user or password. Printable ASCII, as URL.href returns it. */
+/**
+ * No user or password before the host. The query and the fragment are free text and could still
+ * carry a token: the API must not store them (DEV-017). Printable ASCII, as URL.href returns it.
+ */
 const HTTPS_URL = String.raw`^https://[a-z0-9.-]+(:[0-9]{1,5})?/[!-~]+$`;
 
 const SHA256_HEX = '^[0-9a-f]{64}$';
@@ -654,7 +659,7 @@ export const reviewRefs = pgTable(
     repositoryId: uuid('repository_id').notNull(),
     provider: text('provider').notNull(),
     externalNumber: integer('external_number').notNull(),
-    /** Opened by people from the web: https only, and no credentials. */
+    /** Opened by people from the web: https only. Not proof that it carries no token. */
     url: text('url').notNull(),
     /** Values to be closed by DEV-017. */
     reviewState: text('review_state').notNull(),

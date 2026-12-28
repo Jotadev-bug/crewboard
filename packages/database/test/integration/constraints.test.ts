@@ -3,7 +3,9 @@ import {
   COMMAND_STATES,
   LocalRefSchema,
   RuntimeSessionSchema,
+  SessionKindSchema,
   TERMINAL_RUN_STATES,
+  TurnOutcomeSchema,
 } from '@crewboard/protocol';
 import { Client } from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
@@ -44,9 +46,9 @@ const localRefs = [
 
 /** Values for each optional field of a session. The protocol says which ones are valid. */
 const metadataValues = {
-  kind: ['chat', 'terminal', 'unknown', 'shell', '', 1, null],
+  kind: [...SessionKindSchema.options, 'shell', '', 1, null],
   agentType: ['claude', 'x'.repeat(64), 'x'.repeat(65), '', 'a/b', 'me@example.test', 7, null],
-  lastTurnOutcome: ['succeeded', 'failed', 'cancelled', 'done', true, null],
+  lastTurnOutcome: [...TurnOutcomeSchema.options, 'done', true, null],
   repositoryRef: [...localRefs, 1, null, ['my-repo'], { path: 'my-repo' }],
   workspaceRef: [...localRefs, 1, null, ['my-repo'], { path: 'my-repo' }],
   branch: [
@@ -61,6 +63,12 @@ const metadataValues = {
     'a\\b',
     'a b',
     'main\n',
+    // Unicode spaces for JavaScript, except U+0085. PostgreSQL's \s depends on the locale.
+    'a\u0085b',
+    'a\u00a0b',
+    'a\u2003b',
+    'a\u3000b',
+    'a\ufeffb',
     1,
     null,
     ['main'],

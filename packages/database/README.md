@@ -21,13 +21,13 @@ Sin `DATABASE_URL` las pruebas se omiten con un aviso. Con `REQUIRE_DATABASE_TES
 ## Cambiar el esquema
 
 1. Edita `src/schema.ts`.
-2. Ejecuta `db:generate`, luego `pnpm format`, y revisa el SQL.
-3. Añade a `test/integration/constraints.test.ts` un caso que viole cada restricción nueva. Si falta, la suite falla.
+2. Crea la migración: el SQL, su snapshot en `migrations/meta` y la entrada en `_journal.json`. Es lo que genera `db:generate`, pero **hoy falla** con `ERR_PNPM_IGNORED_BUILDS` (ver abajo). Mientras no se decida cómo ejecutarlo, escribe los tres a mano. Después ejecuta `pnpm format` y revisa el SQL.
+3. Añade a `test/integration/constraints.test.ts` un caso que viole cada restricción nueva. Si falta, la suite falla. Otra prueba falla si un CHECK o la condición de un índice parcial de `schema.ts` no coincide con el último snapshot, también cuando el cambio viene de `protocol`.
 4. Una migración fusionada no se edita: se añade otra.
 
 Las migraciones pendientes se aplican en una sola transacción, así que no admiten `CREATE INDEX CONCURRENTLY`. Drizzle omite sin avisar una migración con fecha anterior a la última aplicada: no generes dos en ramas paralelas.
 
-`drizzle-kit` se descarga al usarlo y no está en el lockfile: depende de versiones de `esbuild` con script de instalación, que `strictDepBuilds` rechaza. Con pnpm 10.26 esa regla también detiene `db:generate` (`ERR_PNPM_IGNORED_BUILDS`). La migración 0001 se escribió sin `drizzle-kit`, con su snapshot. Falta decidir cómo ejecutarlo.
+`drizzle-kit` se descarga al usarlo y no está en el lockfile: depende de versiones de `esbuild` con script de instalación, que `strictDepBuilds` rechaza. Con pnpm 10.26 esa regla también detiene `db:generate`. La migración 0001 se escribió sin `drizzle-kit`; cuando vuelva a funcionar, comprueba que no propone cambios sobre su snapshot.
 
 ## Decisiones
 
@@ -38,9 +38,9 @@ Las migraciones pendientes se aplican en una sola transacción, así que no admi
 - **Adaptadores.** `host_adapters` guarda lo último que informó cada adaptador de un host. Una sesión exige que su adaptador exista ahí, para saber siempre si es simulada: el servidor debe procesar un heartbeat antes que el primer inventario.
 - **Un lanzamiento por run.** Un run admite un solo comando `launch_agent`, en cualquier estado. Volver a intentarlo es un run nuevo, así que un lanzamiento incierto no se repite.
 - **Quién pide un comando.** `commands.requested_by` es obligatorio y puede no ser quien pidió el run.
-- **Textos que no pueden llevar rutas ni credenciales.** Son CHECK, aunque la API valide antes:
-  - `repositories.canonical_remote`: `host/owner/repo`, con el host en minúsculas y con punto, sin `.git`. No admite puerto ni subgrupos de GitLab.
-  - `review_refs.url`: solo `https://`, sin usuario ni contraseña. Que el dominio sea el configurado lo comprueba la API (DEV-017).
+- **Textos con formato limitado.** Los CHECK cierran el paso a rutas y a las formas habituales de credencial, pero no sustituyen la validación de la API:
+  - `repositories.canonical_remote`: `host/owner/repo`, con el host en minúsculas y con punto, sin `.git`. No admite puerto ni subgrupos de GitLab. No garantiza una sola grafía (`Example/Repo` y `example/repo`, o `.GIT`): la API normaliza según el proveedor antes de guardar. El host puede ser cualquiera: la API debe limitar el dominio antes de hacerle peticiones.
+  - `review_refs.url`: solo `https://`, sin usuario ni contraseña delante del host. La query y el fragmento sí podrían llevar un token: DEV-017 construye la URL desde proveedor, repositorio y número, o descarta ambos. También comprueba que el dominio sea el configurado.
   - `host_repo_bindings.external_repo_ref`: igual que `LocalRefSchema`.
   - `agent_sessions.metadata`: solo `kind`, `agentType`, `lastTurnOutcome`, `repositoryRef`, `workspaceRef` y `branch`, con los valores de `RuntimeSessionSchema`. Una prueba compara estos dos últimos casos con `protocol`: un campo nuevo allí exige una migración aquí.
 - **Tokens.** Las columnas `token_hash` guardan el SHA-256 en hexadecimal y minúsculas. Basta un hash rápido porque el token debe ser aleatorio, de 256 bits. El CHECK no distingue un hash de un token que también sea de 64 caracteres hexadecimales: genera los tokens en otro formato, como base64url o con prefijo.
@@ -51,12 +51,21 @@ Valores elegidos aquí porque PROJECT.md no los define: prioridad (`low`, `mediu
 
 ## Pendiente de otros issues
 
-| Qué                                                                                                                                                                             | Dónde            |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
-| Credenciales, sesiones y `slug` de organización. `users` es mínima hasta el ADR-002                                                                                             | DEV-005          |
-| Crear la fila de `org_event_cursors` junto con cada organización                                                                                                                | DEV-005          |
-| Expulsar a un miembro debe revocar, en la misma transacción, sus hosts, credenciales, códigos de emparejamiento y comandos en cola. Hoy borrar la membresía no toca nada de eso | DEV-005, DEV-009 |
-| Códigos de emparejamiento                                                                                                                                                       | DEV-009          |
-| `host_control_grants`                                                                                                                                                           | DEV-013          |
-| Valores de `review_state` y `outcome`                                                                                                                                           | DEV-017, DEV-019 |
-| Roles SQL separados para migrar y para la aplicación                                                                                                                            | DEV-020          |
+| Qué                                                                                 | Dónde            |
+| ----------------------------------------------------------------------------------- | ---------------- |
+| Credenciales, sesiones y `slug` de organización. `users` es mínima hasta el ADR-002 | DEV-005          |
+| Crear la fila de `org_event_cursors` junto con cada organización                    | DEV-005          |
+| Códigos de emparejamiento                                                           | DEV-009          |
+| `host_control_grants`                                                               | DEV-013          |
+| Valores de `review_state` y `outcome`                                               | DEV-017, DEV-019 |
+| Roles SQL separados para migrar y para la aplicación                                | DEV-020          |
+
+### Reglas de acceso que debe aplicar la API
+
+La base de datos no las impone.
+
+- **Expulsar a un miembro (DEV-005, DEV-009).** En una sola transacción: borrar la membresía, revocar sus hosts y credenciales, anular sus códigos de emparejamiento y anular los comandos en cola, tanto los de sus hosts como los que él pidió en hosts ajenos (`commands.requested_by`). Hoy borrar la membresía no toca nada de eso.
+- **Emparejar (DEV-009).** Bloquea la fila de membresía (`SELECT … FOR SHARE`) en la transacción que crea el host. Si no, una expulsión simultánea no vería el host nuevo.
+- **Autenticar un dispositivo (DEV-009).** En cada llamada, comprobar `hosts.revoked_at`, `host_credentials.revoked_at` y `host_credentials.expires_at`. Revocar el host no modifica sus credenciales.
+- **Reclamar un comando (DEV-014).** Cuando el host lo reclama, la API vuelve a comprobar que quien lo pidió sigue siendo miembro y conserva el permiso.
+- **Roles (DEV-005).** Proteger al último owner e impedir que un admin invite a alguien como owner.
