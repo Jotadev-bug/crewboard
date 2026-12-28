@@ -47,8 +47,12 @@ describeWithDatabase('migrate-cli', () => {
   it('prints only the code of a server error', async () => {
     const url = new URL(process.env['DATABASE_URL'] ?? '');
     url.pathname = `/${SECRET}`;
-    // 3D000: invalid_catalog_name.
-    expect(await failingRun(url.href)).toBe('Migration failed. Error code: 3D000');
+    // 3D000: invalid_catalog_name. On Windows the server's close can reset the connection before
+    // the client reads that error, even though the server logs it.
+    const codes = process.platform === 'win32' ? '3D000|ECONNRESET' : '3D000';
+    expect(await failingRun(url.href)).toMatch(
+      new RegExp(`^Migration failed\\. Error code: (${codes})$`),
+    );
   });
 
   it('prints only the code of a connection error', async () => {
