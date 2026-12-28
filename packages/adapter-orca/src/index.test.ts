@@ -538,13 +538,56 @@ describe('repositories that are not configured', () => {
   });
 
   // Orca does not list a main worktree hidden in its sidebar.
-  it('declares a linked worktree whose repository cannot be known, if it has agents', async () => {
-    const orphan = { repoId: 'repo-3', path: 'C:/linked' };
-    expect(await list(rows([row(orphan)]))).toMatchObject({
-      sessions: [],
-      omissions: ['unidentified_sessions'],
+  describe('linked worktree whose main worktree is not listed', () => {
+    const orphan = row({ repoId: 'repo-3', path: 'C:/linked' });
+    const main = row({ isMainWorktree: true, agents: [] });
+    const other = { localRef: 'other', path: 'C:/other' };
+
+    it.each<[string, unknown[], OrcaRepository[]]>([
+      ['the only configured repository is not listed', [orphan], DEMO],
+      ['one of two configured repositories is not listed', [orphan, main], [...DEMO, other]],
+      ['the main worktree has no repository id', [orphan, { ...main, repoId: undefined }], DEMO],
+      ['only a linked worktree matches', [orphan, { ...main, isMainWorktree: false }], DEMO],
+      ['it is only listed on another host', [orphan, { ...main, hostId: 'ssh:demo' }], DEMO],
+    ])('is declared, because it may be configured: %s', async (_, worktrees, repositories) => {
+      expect(await list(rows(worktrees), repositories)).toMatchObject({
+        sessions: [],
+        omissions: ['unidentified_sessions'],
+      });
     });
-    expect((await list(rows([row({ ...orphan, agents: [] })]))).omissions).toEqual([]);
+
+    it.each<[string, unknown[], OrcaRepository[]]>([
+      ['the configured repository is listed', [orphan, main], DEMO],
+      [
+        'all of them are listed',
+        [
+          orphan,
+          main,
+          row({ repoId: 'repo-2', path: 'C:/other', isMainWorktree: true, agents: [] }),
+        ],
+        [...DEMO, other],
+      ],
+      [
+        'the configured one is a folder, which has no worktrees',
+        [orphan, row({ workspaceKind: 'folder-workspace', agents: [] })],
+        DEMO,
+      ],
+      ['it has no agents', [{ ...orphan, agents: [] }], DEMO],
+    ])('belongs to somebody else and is ignored: %s', async (_, worktrees, repositories) => {
+      expect(await list(rows(worktrees), repositories)).toMatchObject({
+        sessions: [],
+        omissions: [],
+      });
+    });
+  });
+
+  it('never declares omissions without configuration', async () => {
+    const reply = rows([null, { hostId: 'local' }, row({ path: 'C:/linked' }), foreign()], {
+      truncated: true,
+      hostScope: { hostIds: [], omittedHostIds: ['local'] },
+    });
+    expect(await list(reply, [])).toMatchObject({ sessions: [], omissions: [] });
+    await expect(list(failure('runtime_unavailable'), [])).rejects.toThrow(AdapterError);
   });
 });
 

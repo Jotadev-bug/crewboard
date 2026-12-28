@@ -5,7 +5,7 @@ import {
   type SessionInventory,
 } from '@crewboard/adapter-core';
 import { AdapterUnavailableReasonSchema, LocalRefSchema } from '@crewboard/protocol';
-import { toSessionInventory, type ResolveRepository } from './inventory.js';
+import { toSessionInventory, type ConfiguredRepositories } from './inventory.js';
 import { isLocalPath, pathKey } from './paths.js';
 import { runCommand, type RunCommand } from './process.js';
 import { InventorySchema, parseResponse, StatusSchema } from './response.js';
@@ -20,7 +20,11 @@ export interface OrcaRepository {
 export interface OrcaAdapterOptions {
   /** Absolute path chosen by the owner, on a local drive. On Windows, `orca.exe`: `orca.cmd` would need a shell. */
   executable: string;
-  /** Only their sessions are returned. Without any, the inventory is always empty. */
+  /**
+   * Only their sessions are returned. Without any, the inventory is always empty and complete. While
+   * the main worktree of one of them is not in Orca's list, sessions that might be its own are
+   * declared as an omission.
+   */
   repositories?: readonly OrcaRepository[];
 }
 
@@ -47,10 +51,10 @@ const TESTED = new Set(['1.4.313/win32']);
 const NOT_READY_STATES = ['starting', 'graph_not_ready'];
 
 /** Errors do not include the path: they may end up in a log. */
-function repositoryResolver(
+function configuredRepositories(
   repositories: readonly OrcaRepository[],
   platform: NodeJS.Platform,
-): ResolveRepository {
+): ConfiguredRepositories {
   const refs = new Map<string, string>();
   for (const { localRef, path } of repositories) {
     if (!LocalRefSchema.safeParse(localRef).success) {
@@ -64,7 +68,10 @@ function repositoryResolver(
     }
     refs.set(key, localRef);
   }
-  return (path) => refs.get(pathKey(path, platform) ?? '');
+  return {
+    refs: [...refs.values()],
+    at: (path) => refs.get(pathKey(path, platform) ?? ''),
+  };
 }
 
 /**
@@ -76,7 +83,7 @@ export class OrcaAdapter implements AgentAdapter {
   readonly simulated = false;
 
   readonly #executable: string;
-  readonly #resolve: ResolveRepository;
+  readonly #repositories: ConfiguredRepositories;
   readonly #environment: OrcaAdapterEnvironment;
   #probing: Promise<AdapterAvailability> | undefined;
   #listing: Promise<SessionInventory> | undefined;
@@ -99,7 +106,7 @@ export class OrcaAdapter implements AgentAdapter {
       throw new Error('On Windows the Orca executable must be orca.exe');
     }
     this.#executable = executable;
-    this.#resolve = repositoryResolver(repositories, platform);
+    this.#repositories = configuredRepositories(repositories, platform);
   }
 
   // Calls that overlap share one process, so a slow Orca does not accumulate them.
@@ -153,6 +160,10 @@ export class OrcaAdapter implements AgentAdapter {
     // Taken before the call, which can last seconds: the data is at least this fresh.
     const observedAt = now().toISOString();
     const output = await run(this.#executable, INVENTORY.args, INVENTORY.limits);
-    return toSessionInventory(parseResponse(InventorySchema, output), observedAt, this.#resolve);
+    return toSessionInventory(
+      parseResponse(InventorySchema, output),
+      observedAt,
+      this.#repositories,
+    );
   }
 }

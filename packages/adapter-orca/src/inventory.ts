@@ -15,8 +15,12 @@ import {
   type Placement,
 } from './response.js';
 
-/** Local reference of the configured repository at that path, if any. */
-export type ResolveRepository = (path: string) => string | undefined;
+export interface ConfiguredRepositories {
+  /** Every local reference. */
+  refs: readonly string[];
+  /** Local reference of the repository at that path, if any. */
+  at(path: string): string | undefined;
+}
 
 type Turn = Pick<RuntimeSession, 'state' | 'lastTurnOutcome'>;
 
@@ -60,25 +64,34 @@ function toBranch(branch: string | null | undefined): string | undefined {
 
 /**
  * Says which configured repository a row belongs to: its local reference, `null` if it is none of
- * them, or `undefined` if it cannot be known.
+ * them, or `undefined` if it may be one of them but it cannot be known.
  */
-function repositoryFinder(placements: Placement[], resolve: ResolveRepository) {
+function repositoryFinder(placements: Placement[], { refs, at }: ConfiguredRepositories) {
   // By repository id, according to its main worktree.
   const known = new Map<string, string | null | undefined>();
-  for (const { hostId, isMainWorktree, repoId, path } of placements) {
-    if (hostId !== 'local' || !isMainWorktree || !repoId || !path) continue;
-    const ref = resolve(path) ?? null;
-    // Two main worktrees that disagree identify nothing.
-    known.set(repoId, known.has(repoId) && known.get(repoId) !== ref ? undefined : ref);
+  const missing = new Set(refs);
+  for (const { hostId, isMainWorktree, repoId, path, workspaceKind } of placements) {
+    if (hostId !== 'local' || !path) continue;
+    const ref = at(path) ?? null;
+    if (isMainWorktree && repoId) {
+      // Two main worktrees that disagree identify nothing.
+      known.set(repoId, known.has(repoId) && known.get(repoId) !== ref ? undefined : ref);
+    } else if (workspaceKind !== 'folder-workspace') {
+      continue;
+    }
+    if (ref) missing.delete(ref);
   }
   return ({ path, repoId, isMainWorktree, workspaceKind }: Placement) => {
     if (!path) return undefined;
-    const own = resolve(path);
+    const own = at(path);
     if (own) return own;
     // Nothing but its own path can link these to a repository.
     if (isMainWorktree || workspaceKind === 'folder-workspace') return null;
-    // Orca does not list a main worktree hidden in its sidebar.
-    return repoId ? known.get(repoId) : undefined;
+    if (!repoId) return undefined;
+    if (known.has(repoId)) return known.get(repoId);
+    // Orca does not list a main worktree hidden in its sidebar. It can only be a configured one if
+    // some of those is missing from the list.
+    return missing.size === 0 ? null : undefined;
   };
 }
 
@@ -100,12 +113,18 @@ function reconcile(a: RuntimeSession, b: RuntimeSession): RuntimeSession {
 
 const isFinished = ({ state }: RuntimeSession): boolean => state === 'done' || state === 'failed';
 
-/** Only sessions of configured repositories. The others leave no trace, not even an omission. */
+/**
+ * Only sessions of configured repositories. A row known to belong to another one leaves no trace. A
+ * row that may be configured but cannot be placed is not returned either, but it is declared.
+ */
 export function toSessionInventory(
   { worktrees: rows, hostScope, truncated }: Inventory,
   observedAt: string,
-  resolve: ResolveRepository,
+  repositories: ConfiguredRepositories,
 ): SessionInventory {
+  // Nothing was asked for, so nothing can be missing.
+  if (repositories.refs.length === 0) return { observedAt, sessions: [], omissions: [] };
+
   const omissions = new Set<InventoryOmission>();
   if (!hostScope.hostIds.includes('local')) omissions.add('hosts_omitted');
   if (truncated) omissions.add('truncated');
@@ -113,7 +132,7 @@ export function toSessionInventory(
   const placements = rows.map((row) => PlacementSchema.safeParse(row).data);
   const repositoryOf = repositoryFinder(
     placements.filter((placement) => placement !== undefined),
-    resolve,
+    repositories,
   );
 
   const found = new Map<string, RuntimeSession>();
