@@ -692,6 +692,22 @@ describe('privacy', () => {
     const output = JSON.stringify(inventory);
     expect(texts.filter((text) => output.includes(JSON.stringify(text).slice(1, -1)))).toEqual([]);
     expect(output).not.toMatch(/Synthetic|Users|::/);
-    expect(inspect(failed, { depth: null, showHidden: true })).not.toMatch(/AppData|metadata/);
+
+    // The whole content of the error, so nothing from Orca fits in it. The stack frames are left out:
+    // they are not Orca's and contain the path of this checkout.
+    if (!(failed instanceof AdapterError)) throw new Error('expected an AdapterError');
+    const message = 'Adapter operation failed: runtime_unreachable';
+    const content = Object.fromEntries(
+      Reflect.ownKeys(failed).map((key) => [key, Reflect.get(failed, key)]),
+    );
+    expect(content).toEqual({
+      name: 'AdapterError',
+      message,
+      code: 'runtime_unreachable',
+      effect: 'none',
+      stack: expect.any(String),
+    });
+    const lines = (failed.stack ?? '').split('\n').filter((line) => !/^ {4}at /.test(line));
+    expect(lines).toEqual([expect.stringMatching(new RegExp(`^\\w+: ${message}$`))]);
   });
 });
