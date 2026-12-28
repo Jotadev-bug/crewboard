@@ -25,11 +25,11 @@ La fuente de verdad del diseño es `PROJECT.md` (62 KB). **No lo leas entero**: 
 | Roadmap, backlog (DEV-001…021), Definition of Done | §16, §17 |
 | Licencia y ADRs | §18 |
 
-## Estado actual (2026-12-26)
+## Estado actual (2026-12-28)
 
-Fase 0–1. Existe el esqueleto del monorepo (DEV-001) sin lógica de negocio. Decisiones en `docs/adr/`. Los comandos disponibles están al final de este archivo.
+Fases 1–2. Hecho: monorepo y CI (DEV-001), spike de Orca (DEV-002), protocolo y contrato de adaptadores (DEV-003), esquema PostgreSQL (DEV-004), ADR-002 y DTOs REST, y el adaptador Orca de solo lectura (parte de DEV-010). `apps/api`, `apps/connector` y `apps/web` siguen sin lógica. Decisiones en `docs/adr/`. Los comandos disponibles están al final de este archivo.
 
-Prioridad: cerrar la incógnita del runtime (DEV-002, spike de Orca) antes de invertir en la interfaz.
+Siguiente: DEV-005 (auth y membresías) y DEV-006/007 (tareas y Kanban). Pendiente de verificar: el adaptador contra un Orca con agentes en marcha.
 
 ## Invariantes
 
