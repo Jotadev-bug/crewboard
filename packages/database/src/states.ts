@@ -1,6 +1,6 @@
 import type { CommandState, RunState } from '@crewboard/protocol';
 
-// Task, run, command and runtime states come from @crewboard/protocol. Every list used in
+// States, roles and priorities come from @crewboard/protocol. Every list used in
 // schema.ts ends up in a CHECK or a partial index, so changing one needs a new migration.
 
 /**
@@ -25,10 +25,5 @@ export const PENDING_COMMAND_STATES = [
   'executing',
 ] as const satisfies readonly CommandState[];
 
-/** PROJECT.md §13.2. */
-export const MEMBER_ROLES = ['owner', 'admin', 'member', 'viewer'] as const;
-
-// PROJECT.md names these two fields but not their values. They are DEV-004 choices.
-export const TASK_PRIORITIES = ['low', 'medium', 'high', 'urgent'] as const;
-
+// PROJECT.md names this field but not its values. They are a DEV-004 choice.
 export const ACTOR_KINDS = ['user', 'host', 'system'] as const;

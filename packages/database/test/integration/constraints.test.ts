@@ -1,9 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import {
+  CanonicalRemoteSchema,
   COMMAND_STATES,
   LocalRefSchema,
+  ReviewUrlSchema,
   RuntimeSessionSchema,
   SessionKindSchema,
+  SlugSchema,
   TERMINAL_RUN_STATES,
   TurnOutcomeSchema,
 } from '@crewboard/protocol';
@@ -75,6 +78,63 @@ const metadataValues = {
   ],
 };
 
+/**
+ * Every value one character away from these, plus their length limits. An invalid neighbour shows
+ * where a pattern ends, so a small difference between the CHECK and the protocol is noticed.
+ */
+const patterns = [
+  {
+    constraint: 'repositories_canonical_remote_check',
+    schema: CanonicalRemoteSchema,
+    values: [
+      'github.com/example/example',
+      'git.example.com/Team_a/repo.name',
+      'a.b/c/.git',
+      'a.b/c/x.git',
+      'a.b/c/..',
+      'a.b/c/d',
+      `a.b/c/${'x'.repeat(249)}`,
+      `a.b/c/${'x'.repeat(250)}`,
+    ],
+  },
+  {
+    constraint: 'review_refs_url_check',
+    schema: ReviewUrlSchema,
+    values: [
+      'https://github.com/example/example/pull/2',
+      'https://git.example.com:8443/a/b/-/merge_requests/2?tab=x#note_1',
+      'https://git.example.com:65535/a',
+      'https://user:token@github.com/example/example/pull/2',
+      'http://github.com/a',
+      `https://a.b/${'x'.repeat(2_036)}`,
+      `https://a.b/${'x'.repeat(2_037)}`,
+    ],
+  },
+  {
+    constraint: 'organizations_slug_check',
+    schema: SlugSchema,
+    values: ['abc', 'my-team-2', 'x'.repeat(48), 'x'.repeat(49)],
+  },
+];
+
+const CHARACTERS = [
+  ...' \t\n\r\\/:@.-_~!?#%&=+$^*(){}[]|\'"<>,;`azAZ09',
+  ...'\u007f\u0085\u00a0\u0131\u017f\u212a\u2028\ufeffñé１',
+];
+
+const neighbours = (value: string) =>
+  // The long ones only test the limit.
+  value.length > 100
+    ? [value]
+    : [...value, ''].flatMap((_, i) => [
+        value,
+        value.slice(0, i) + value.slice(i + 1),
+        ...CHARACTERS.flatMap((c) => [
+          value.slice(0, i) + c + value.slice(i),
+          value.slice(0, i) + c + value.slice(i + 1),
+        ]),
+      ]);
+
 /** Fields of a session stored in columns of their own. */
 const SESSION_COLUMNS = ['externalId', 'state', 'observedAt'];
 
@@ -84,7 +144,16 @@ const SESSION_COLUMNS = ['externalId', 'state', 'observedAt'];
  */
 const violations: Record<string, Violation> = {
   users_email_key: ['users', (a) => ({ email: a.email.toUpperCase() })],
+  auth_sessions_user_fkey: ['auth_sessions', () => ({ user_id: missing })],
+  auth_sessions_token_key: ['auth_sessions', (a) => ({ token: a.sessionToken })],
+
+  auth_accounts_user_fkey: ['auth_accounts', () => ({ user_id: missing })],
+  auth_accounts_provider_key: ['auth_accounts', (a) => ({ account_id: a.user })],
+  auth_accounts_oauth_check: ['auth_accounts', () => ({ access_token: 'third-party-token' })],
+
   organizations_name_check: ['organizations', () => ({ name: '  ' })],
+  organizations_slug_key: ['organizations', (a) => ({ slug: a.slug })],
+  organizations_slug_check: ['organizations', () => ({ slug: 'My team' })],
 
   organization_members_pkey: ['organization_members', (a) => ({ user_id: a.user })],
   organization_members_org_fkey: ['organization_members', () => ({ org_id: missing })],
@@ -95,9 +164,24 @@ const violations: Record<string, Violation> = {
   invitations_token_hash_key: ['invitations', (_, b) => ({ token_hash: b.tokenHash })],
   invitations_token_hash_check: ['invitations', () => ({ token_hash: 'plain-token' })],
   invitations_role_check: ['invitations', () => ({ role: 'superadmin' })],
+  invitations_invited_by_fkey: ['invitations', () => ({ invited_by: missing })],
+  invitations_accepted_by_fkey: [
+    'invitations',
+    () => ({ accepted_at: new Date(), accepted_by: missing }),
+  ],
+  invitations_accepted_check: ['invitations', () => ({ accepted_at: new Date() })],
+  invitations_accepted_or_revoked_check: [
+    'invitations',
+    (a) => ({ accepted_at: new Date(), accepted_by: a.user, revoked_at: new Date() }),
+  ],
+  invitations_one_pending_per_email_key: [
+    'invitations',
+    (a) => ({ email: a.invitedEmail.toUpperCase() }),
+  ],
 
   projects_org_fkey: ['projects', () => ({ org_id: missing })],
   projects_name_check: ['projects', () => ({ name: '' })],
+  projects_version_check: ['projects', () => ({ version: 0 })],
 
   repositories_project_fkey: ['repositories', (_, b) => ({ project_id: b.project })],
   repositories_canonical_remote_check: [
@@ -382,6 +466,25 @@ describeWithDatabase('constraints', () => {
     }
   });
 
+  // Evaluates the CHECK as stored in the catalog: thousands of inserts would be too slow.
+  it.each(patterns)(
+    '$constraint accepts the same values as the protocol',
+    async ({ constraint, schema, values }) => {
+      const check = (await readConstraints(client)).find(({ name }) => name === constraint);
+      const candidates = [...new Set(['', ...values.flatMap(neighbours)])];
+      const { rows } = await client.query<{ value: string; accepted: boolean }>(
+        `select ${check?.columns[0]} as value, ${check?.definition.replace(/^CHECK /, '')} as accepted
+         from unnest($1::text[]) as candidate(${check?.columns[0]})`,
+        [candidates],
+      );
+      expect(rows).toHaveLength(candidates.length);
+      expect(new Set(rows.map(({ accepted }) => accepted))).toEqual(new Set([true, false]));
+      expect(
+        rows.filter(({ value, accepted }) => accepted !== schema.safeParse(value).success),
+      ).toEqual([]);
+    },
+  );
+
   const acceptsMetadata = (metadata: Row) =>
     accepts('agent_sessions_metadata_fields_check', 'agent_sessions', { metadata });
 
@@ -427,6 +530,67 @@ describeWithDatabase('constraints', () => {
     await expect(add('commands', { kind: 'launch_agent' })).rejects.toMatchObject({
       constraint: 'commands_one_launch_per_run_key',
     });
+  });
+
+  it.each([
+    'access_token',
+    'refresh_token',
+    'id_token',
+    'scope',
+    'access_token_expires_at',
+    'refresh_token_expires_at',
+  ])('stores no %s of a third party', async (column) => {
+    const value = column.endsWith('_at') ? new Date() : 'x';
+    await expect(add('auth_accounts', { [column]: value })).rejects.toMatchObject({
+      constraint: 'auth_accounts_oauth_check',
+    });
+  });
+
+  it('frees the email of an invitation once it is accepted or revoked, but not once expired', async () => {
+    const email = a.invitedEmail;
+    const update = (set: string) =>
+      client.query(`update invitations set ${set} where org_id = $1 and email = $2`, [
+        a.org,
+        email,
+      ]);
+    await update(`expires_at = now() - interval '1 day'`);
+    expect(await accepts('invitations_one_pending_per_email_key', 'invitations', { email })).toBe(
+      false,
+    );
+    await update('revoked_at = now()');
+    await add('invitations', { email, accepted_at: new Date(), accepted_by: a.outsider });
+    await add('invitations', { email });
+    // Another organization can always invite the same person.
+    await add('invitations', { org_id: b.org, email });
+  });
+
+  // ADR-002: only the operator creates organizations, and the operator is not a user.
+  it('records what the operator does without a user', async () => {
+    await add('invitations', { role: 'owner', invited_by: null });
+    await add('audit_entries', {
+      action: 'organization.created',
+      actor_kind: 'system',
+      actor_id: null,
+      subject_id: a.org,
+    });
+    await add('events', { actor_kind: 'system', actor_id: null });
+    await expect(add('audit_entries', { actor_kind: 'system' })).rejects.toMatchObject({
+      constraint: 'audit_entries_actor_check',
+    });
+  });
+
+  it('keeps an invitation when its author or whoever accepted it leaves', async () => {
+    await add('organization_members');
+    await add('invitations', {
+      invited_by: a.outsider,
+      accepted_at: new Date(),
+      accepted_by: a.outsider,
+    });
+    const { rowCount } = await client.query(
+      'delete from organization_members where org_id = $1 and user_id = $2',
+      [a.org, a.outsider],
+    );
+    expect(rowCount).toBe(1);
   });
 
   it('requires who requested a command', async () => {

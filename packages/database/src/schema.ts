@@ -6,10 +6,12 @@ import {
   COMMAND_STATES,
   HostOsSchema,
   InventoryOmissionSchema,
+  MEMBER_ROLES,
   RUN_STATES,
   type RuntimeSession,
   RUNTIME_STATES,
   SessionKindSchema,
+  TASK_PRIORITIES,
   TASK_STATES,
   TurnOutcomeSchema,
 } from '@crewboard/protocol';
@@ -32,20 +34,15 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
-import {
-  ACTIVE_RUN_STATES,
-  ACTOR_KINDS,
-  MEMBER_ROLES,
-  PENDING_COMMAND_STATES,
-  TASK_PRIORITIES,
-} from './states.js';
+import { ACTIVE_RUN_STATES, ACTOR_KINDS, PENDING_COMMAND_STATES } from './states.js';
 
 // Model rules (PROJECT.md §6.3):
 // - Every business table has a NOT NULL org_id, and foreign keys between them include it.
 // - A foreign key already implied by another one is not repeated. For example, a task reaches its
 //   project and organization through its column.
-// - users is global, so references to it cannot include org_id. Only the assignee must be a
-//   current member; authors, requesters and host owners must outlive the membership.
+// - users and the auth_ tables are global: they describe a person, not an organization. References
+//   to users cannot include org_id. Only the assignee must be a current member; authors,
+//   requesters, inviters and host owners must outlive the membership.
 // - No ON DELETE action: deleting a row that still has history fails.
 // - Closed sets are text + CHECK instead of enum types, which cannot drop values.
 
@@ -56,6 +53,7 @@ const id = () =>
 const orgId = () => uuid('org_id').notNull();
 const timestamptz = (name: string) => timestamp(name, { withTimezone: true });
 const createdAt = () => timestamptz('created_at').notNull().defaultNow();
+const updatedAt = () => timestamptz('updated_at').notNull().defaultNow();
 
 // Drizzle wants a non-empty tuple; Zod types the options of an enum as an array.
 const optionsOf = <T extends string>(schema: { options: T[] }) => schema.options as [T, ...T[]];
@@ -87,6 +85,9 @@ const CANONICAL_REMOTE = String.raw`^[a-z0-9-]+(\.[a-z0-9-]+)+/[A-Za-z0-9][A-Za-
 const HTTPS_URL = String.raw`^https://[a-z0-9.-]+(:[0-9]{1,5})?/[!-~]+$`;
 
 const SHA256_HEX = '^[0-9a-f]{64}$';
+
+/** Same rule as SlugSchema, which also limits the length. */
+const SLUG = '^[a-z0-9]+(-[a-z0-9]+)*$';
 
 // Only for constants of this repository: the values go into the DDL unescaped.
 const literals = (values: readonly string[]) =>
@@ -140,19 +141,100 @@ const actorMatchesKind = (kind: AnyPgColumn, actor: AnyPgColumn) =>
 
 // --- Identity and membership ---
 
-/**
- * Deliberately minimal until ADR-002 chooses the authentication provider. Credentials, sessions
- * and verification belong to DEV-005.
- */
+// Better Auth reads and writes users and the auth_ tables (ADR-002). It looks up every column by its
+// property name here and fails if one is missing, so do not rename or remove any.
+
 export const users = pgTable(
   'users',
   {
     id: id(),
     email: text('email').notNull(),
+    /** Always false in the MVP: the email is a label and authorizes nothing. */
+    emailVerified: boolean('email_verified').notNull().default(false),
     displayName: text('display_name').notNull(),
+    /** Required by Better Auth, not used. */
+    image: text('image'),
     createdAt: createdAt(),
+    updatedAt: updatedAt(),
   },
   (t) => [uniqueIndex('users_email_key').on(sql`lower(${t.email})`)],
+);
+
+export const authSessions = pgTable(
+  'auth_sessions',
+  {
+    id: id(),
+    userId: uuid('user_id').notNull(),
+    /** In plain text, but useless without the signature that the cookie adds with AUTH_SECRET. */
+    token: text('token').notNull(),
+    expiresAt: timestamptz('expires_at').notNull(),
+    /** The API also ends a session 30 days after this. */
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+    ipAddress: text('ip_address'),
+    userAgent: text('user_agent'),
+  },
+  (t) => [
+    foreignKey({
+      name: 'auth_sessions_user_fkey',
+      columns: [t.userId],
+      foreignColumns: [users.id],
+    }),
+    unique('auth_sessions_token_key').on(t.token),
+    index('auth_sessions_user_idx').on(t.userId),
+    index('auth_sessions_expires_idx').on(t.expiresAt),
+  ],
+);
+
+export const authAccounts = pgTable(
+  'auth_accounts',
+  {
+    id: id(),
+    userId: uuid('user_id').notNull(),
+    providerId: text('provider_id').notNull(),
+    accountId: text('account_id').notNull(),
+    /** Hash made by Better Auth. Null after the operator resets it: nobody can sign in with it. */
+    password: text('password'),
+    accessToken: text('access_token'),
+    refreshToken: text('refresh_token'),
+    idToken: text('id_token'),
+    scope: text('scope'),
+    accessTokenExpiresAt: timestamptz('access_token_expires_at'),
+    refreshTokenExpiresAt: timestamptz('refresh_token_expires_at'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    foreignKey({
+      name: 'auth_accounts_user_fkey',
+      columns: [t.userId],
+      foreignColumns: [users.id],
+    }),
+    unique('auth_accounts_provider_key').on(t.providerId, t.accountId),
+    index('auth_accounts_user_idx').on(t.userId),
+    // No third-party tokens are stored until another ADR decides how.
+    check(
+      'auth_accounts_oauth_check',
+      sql`num_nonnulls(${t.accessToken}, ${t.refreshToken}, ${t.idToken}, ${t.scope}, ${t.accessTokenExpiresAt}, ${t.refreshTokenExpiresAt}) = 0`,
+    ),
+  ],
+);
+
+/** Only password reset links in the MVP: `identifier` holds the hashed token, `value` the user id. */
+export const authVerifications = pgTable(
+  'auth_verifications',
+  {
+    id: id(),
+    identifier: text('identifier').notNull(),
+    value: text('value').notNull(),
+    expiresAt: timestamptz('expires_at').notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    index('auth_verifications_identifier_idx').on(t.identifier),
+    index('auth_verifications_expires_idx').on(t.expiresAt),
+  ],
 );
 
 export const organizations = pgTable(
@@ -160,9 +242,18 @@ export const organizations = pgTable(
   {
     id: id(),
     name: text('name').notNull(),
+    /** Only for web URLs. The API always uses the id. */
+    slug: text('slug').notNull(),
     createdAt: createdAt(),
   },
-  (t) => [check('organizations_name_check', notBlank(t.name))],
+  (t) => [
+    unique('organizations_slug_key').on(t.slug),
+    check('organizations_name_check', notBlank(t.name)),
+    check(
+      'organizations_slug_check',
+      sql`${matches(t.slug, SLUG)} and char_length(${t.slug}) between 3 and 48`,
+    ),
+  ],
 );
 
 export const organizationMembers = pgTable(
@@ -199,9 +290,13 @@ export const invitations = pgTable(
     role: text('role', { enum: MEMBER_ROLES }).notNull(),
     /** SHA-256 of the token in lowercase hexadecimal, never the token. */
     tokenHash: text('token_hash').notNull(),
+    /** Null when the operator created it from the command line. */
+    invitedBy: uuid('invited_by'),
     createdAt: createdAt(),
     expiresAt: timestamptz('expires_at').notNull(),
     acceptedAt: timestamptz('accepted_at'),
+    acceptedBy: uuid('accepted_by'),
+    revokedAt: timestamptz('revoked_at'),
   },
   (t) => [
     foreignKey({
@@ -209,11 +304,32 @@ export const invitations = pgTable(
       columns: [t.orgId],
       foreignColumns: [organizations.id],
     }),
+    foreignKey({
+      name: 'invitations_invited_by_fkey',
+      columns: [t.invitedBy],
+      foreignColumns: [users.id],
+    }),
+    foreignKey({
+      name: 'invitations_accepted_by_fkey',
+      columns: [t.acceptedBy],
+      foreignColumns: [users.id],
+    }),
     // Global: the token is looked up before the organization is known.
     unique('invitations_token_hash_key').on(t.tokenHash),
     check('invitations_token_hash_check', matches(t.tokenHash, SHA256_HEX)),
+    // An expired one still counts until it is revoked: an index cannot use now().
+    uniqueIndex('invitations_one_pending_per_email_key')
+      .on(t.orgId, sql`lower(${t.email})`)
+      .where(sql`${t.acceptedAt} is null and ${t.revokedAt} is null`),
     index('invitations_org_idx').on(t.orgId),
+    index('invitations_invited_by_idx').on(t.invitedBy),
+    index('invitations_accepted_by_idx').on(t.acceptedBy),
     check('invitations_role_check', oneOf(t.role, MEMBER_ROLES)),
+    check('invitations_accepted_check', sql`(${t.acceptedAt} is null) = (${t.acceptedBy} is null)`),
+    check(
+      'invitations_accepted_or_revoked_check',
+      sql`${t.acceptedAt} is null or ${t.revokedAt} is null`,
+    ),
   ],
 );
 
@@ -226,6 +342,8 @@ export const projects = pgTable(
     orgId: orgId(),
     name: text('name').notNull(),
     description: text('description').notNull().default(''),
+    /** Compare-and-swap, like the one of a task. Covers the project and its columns. */
+    version: integer('version').notNull().default(1),
     createdAt: createdAt(),
     archivedAt: timestamptz('archived_at'),
   },
@@ -237,6 +355,7 @@ export const projects = pgTable(
     }),
     unique('projects_org_id_key').on(t.orgId, t.id),
     check('projects_name_check', notBlank(t.name)),
+    check('projects_version_check', sql`${t.version} > 0`),
   ],
 );
 
@@ -305,7 +424,7 @@ export const tasks = pgTable(
     /** Compare-and-swap: update WHERE version = expected, SET version = version + 1. */
     version: integer('version').notNull().default(1),
     createdAt: createdAt(),
-    updatedAt: timestamptz('updated_at').notNull().defaultNow(),
+    updatedAt: updatedAt(),
     archivedAt: timestamptz('archived_at'),
   },
   (t) => [
@@ -556,7 +675,7 @@ export const runs = pgTable(
     state: text('state', { enum: RUN_STATES }).notNull().default('QUEUED'),
     branch: text('branch'),
     createdAt: createdAt(),
-    updatedAt: timestamptz('updated_at').notNull().defaultNow(),
+    updatedAt: updatedAt(),
     startedAt: timestamptz('started_at'),
     finishedAt: timestamptz('finished_at'),
   },

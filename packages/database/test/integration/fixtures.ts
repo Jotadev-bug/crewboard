@@ -29,6 +29,11 @@ export interface Org {
   email: string;
   /** Belongs to no organization. */
   outsider: string;
+  slug: string;
+  /** Session token of user. */
+  sessionToken: string;
+  /** Has a pending invitation. */
+  invitedEmail: string;
   tokenHash: string;
   project: string;
   repository: string;
@@ -52,12 +57,29 @@ export interface Org {
 /** One new valid row per table, given a seeded organization. Tests break them one field at a time. */
 export const validRow = {
   users: () => ({ email: `${randomUUID()}@example.test`, display_name: 'Test user' }),
-  organizations: () => ({ name: 'Test organization' }),
+  auth_sessions: (o: Org) => ({
+    user_id: o.user,
+    token: randomUUID(),
+    expires_at: inOneHour(),
+  }),
+  auth_accounts: (o: Org) => ({
+    user_id: o.outsider,
+    provider_id: 'credential',
+    account_id: o.outsider,
+    password: 'salt:hash',
+  }),
+  auth_verifications: (o: Org) => ({
+    identifier: randomUUID(),
+    value: o.user,
+    expires_at: inOneHour(),
+  }),
+  organizations: () => ({ name: 'Test organization', slug: `org-${randomUUID()}` }),
   organization_members: (o: Org) => ({ org_id: o.org, user_id: o.outsider, role: 'member' }),
   invitations: (o: Org) => ({
     org_id: o.org,
-    email: 'invited@example.test',
+    email: `${randomUUID()}@example.test`,
     role: 'member',
+    invited_by: o.user,
     token_hash: tokenHash(),
     expires_at: inOneHour(),
   }),
@@ -182,6 +204,9 @@ export type TableName = keyof typeof validRow;
 export async function seedOrg(db: Queryable): Promise<Org> {
   const o = {
     email: `${randomUUID()}@example.test`,
+    slug: `org-${randomUUID()}`,
+    sessionToken: randomUUID(),
+    invitedEmail: `${randomUUID()}@example.test`,
     tokenHash: tokenHash(),
     remote: `github.com/example/${randomUUID()}`,
     externalSession: randomUUID(),
@@ -192,10 +217,13 @@ export async function seedOrg(db: Queryable): Promise<Org> {
 
   o.user = await add('users', { email: o.email });
   o.outsider = await add('users');
-  o.org = await add('organizations');
+  await add('auth_sessions', { token: o.sessionToken });
+  await add('auth_accounts', { user_id: o.user, account_id: o.user });
+  await add('auth_verifications');
+  o.org = await add('organizations', { slug: o.slug });
   o.bareOrg = await add('organizations');
   await add('organization_members', { user_id: o.user, role: 'owner' });
-  await add('invitations', { token_hash: o.tokenHash });
+  await add('invitations', { email: o.invitedEmail, token_hash: o.tokenHash });
   o.project = await add('projects');
   o.repository = await add('repositories', { canonical_remote: o.remote });
   o.spareRepository = await add('repositories');

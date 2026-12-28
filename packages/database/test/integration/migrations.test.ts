@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { SlugSchema } from '@crewboard/protocol';
 import { is } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { getTableConfig, PgArray, PgTable } from 'drizzle-orm/pg-core';
@@ -18,7 +20,14 @@ const tables = Object.values(schema)
   .filter((value) => is(value, PgTable))
   .map((table) => getTableConfig(table));
 
-const GLOBAL_TABLES = ['users', 'organizations'];
+/** They describe a person or are the organization itself (ADR-002). */
+const GLOBAL_TABLES = [
+  'auth_accounts',
+  'auth_sessions',
+  'auth_verifications',
+  'organizations',
+  'users',
+];
 
 /** Only used when deleting a user, which the MVP does not do. */
 const UNINDEXED_FOREIGN_KEYS = [
@@ -201,9 +210,37 @@ describeWithDatabase('migrations', () => {
     expect(unindexed.sort()).toEqual(UNINDEXED_FOREIGN_KEYS);
   });
 
+  it('gives a valid slug to the organizations that already existed', async () => {
+    const previous = await createTestDatabase();
+    const old = new Client({ connectionString: previous.url });
+    try {
+      await old.connect();
+      const apply = (tag: string) =>
+        old.query(readFileSync(new URL(`../../migrations/${tag}.sql`, import.meta.url), 'utf8'));
+      await apply('0000_initial_schema');
+      await apply('0001_schema_hardening');
+      await old.query(`insert into organizations (name) values ('First'), ('Second')`);
+      await apply('0002_auth_schema');
+      const { rows } = await old.query<{ id: string; slug: string }>(
+        'select id, slug from organizations',
+      );
+      expect(rows).toHaveLength(2);
+      for (const { id, slug } of rows) {
+        expect(slug).toBe(`org-${id.replaceAll('-', '')}`);
+        expect(SlugSchema.safeParse(slug).success).toBe(true);
+      }
+    } finally {
+      await old.end();
+      await previous.drop();
+    }
+  });
+
   it('round-trips rows through Drizzle', async () => {
     const db = drizzle(client);
-    const [org] = await db.insert(schema.organizations).values({ name: 'Test' }).returning();
+    const [org] = await db
+      .insert(schema.organizations)
+      .values({ name: 'Test', slug: 'test' })
+      .returning();
     const orgId = org?.id ?? '';
     // Version 7: ordered by creation time.
     expect(orgId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7/);

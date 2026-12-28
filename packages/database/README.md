@@ -21,18 +21,21 @@ Sin `DATABASE_URL` las pruebas se omiten con un aviso. Con `REQUIRE_DATABASE_TES
 ## Cambiar el esquema
 
 1. Edita `src/schema.ts`.
-2. Crea la migración: el SQL, su snapshot en `migrations/meta` y la entrada en `_journal.json`. Es lo que genera `db:generate`, pero **hoy falla** con `ERR_PNPM_IGNORED_BUILDS` (ver abajo). Mientras no se decida cómo ejecutarlo, escribe los tres a mano. Después ejecuta `pnpm format` y revisa el SQL.
+2. Ejecuta `db:generate`: crea el SQL, su snapshot en `migrations/meta` y la entrada en `_journal.json`. Después ejecuta `pnpm format` y revisa el SQL. `drizzle-kit` no sabe rellenar filas existentes: si añades una columna `NOT NULL` sin valor por defecto, escribe a mano ese paso, como en `0002_auth_schema.sql`.
 3. Añade a `test/integration/constraints.test.ts` un caso que viole cada restricción nueva. Si falta, la suite falla. Otra prueba falla si un CHECK o la condición de un índice parcial de `schema.ts` no coincide con el último snapshot, también cuando el cambio viene de `protocol`.
 4. Una migración fusionada no se edita: se añade otra.
 
 Las migraciones pendientes se aplican en una sola transacción, así que no admiten `CREATE INDEX CONCURRENTLY`. Drizzle omite sin avisar una migración con fecha anterior a la última aplicada: no generes dos en ramas paralelas.
 
-`drizzle-kit` se descarga al usarlo y no está en el lockfile: depende de versiones de `esbuild` con script de instalación, que `strictDepBuilds` rechaza. Con pnpm 10.26 esa regla también detiene `db:generate`. La migración 0001 se escribió sin `drizzle-kit`; cuando vuelva a funcionar, comprueba que no propone cambios sobre su snapshot.
+`drizzle-kit` se descarga al usarlo y no está en el lockfile, porque depende de versiones de `esbuild` con script de instalación, que `strictDepBuilds` rechaza. `db:generate` permite ese script, y solo ese, con `--allow-build=esbuild` (autorizado por el usuario el 2026-12-28). Vale para esa descarga y no cambia la política del repositorio. pnpm permite además los scripts de los paquetes que se piden con `--package`; `drizzle-kit` 0.31.11 y `drizzle-orm` 0.45.4 no tienen. Compruébalo al cambiar de versión.
 
 ## Decisiones
 
-- **Organización.** Toda tabla lleva `org_id NOT NULL` salvo `users` y `organizations`, y las FK entre tablas de negocio lo incluyen. No se repite una FK que otra ya implica: una tarea llega a su proyecto por su columna.
+- **Organización.** Toda tabla lleva `org_id NOT NULL` salvo `organizations`, `users` y las tres `auth_*`, que describen a una persona, y las FK entre tablas de negocio lo incluyen. No se repite una FK que otra ya implica: una tarea llega a su proyecto por su columna.
 - **Referencias a `users`.** Es una tabla global. Solo el responsable de una tarea debe ser miembro actual, y para quitar a un miembro hay que reasignar antes sus tareas. La base de datos **no** comprueba que el dueño de un host, el autor de un comentario o quien pide un run sean miembros: lo hace la API.
+- **Tablas de Better Auth.** `users`, `auth_sessions`, `auth_accounts` y `auth_verifications` ([ADR-002](../../docs/adr/ADR-002-auth-sessions-memberships.md)). La biblioteca busca cada columna por el nombre de su propiedad en `schema.ts` y falla si falta alguna, también las que no se usan. Un CHECK impide guardar tokens de OAuth.
+- **Invitaciones.** Como máximo una pendiente por organización y correo. Una caducada sigue ocupando el sitio hasta que se revoca, porque un índice no puede usar `now()`. `invited_by` nulo significa que la creó el operador; en `events` y `audit_entries`, el operador es `actor_kind = 'system'` con `actor_id` nulo.
+- **Versión del proyecto.** `projects.version` cubre el proyecto y sus columnas.
 - **Estado de tarea.** Es el `kind` de su columna. No hay una segunda copia que pueda contradecirlo.
 - **Run activo.** Como máximo uno por tarea en `QUEUED`, `DISPATCHED`, `STARTING`, `RUNNING`, `WAITING_INPUT` o `UNKNOWN`. `UNKNOWN` bloquea porque el agente puede seguir en marcha.
 - **Adaptadores.** `host_adapters` guarda lo último que informó cada adaptador de un host. Una sesión exige que su adaptador exista ahí, para saber siempre si es simulada: el servidor debe procesar un heartbeat antes que el primer inventario.
@@ -42,23 +45,24 @@ Las migraciones pendientes se aplican en una sola transacción, así que no admi
   - `repositories.canonical_remote`: `host/owner/repo`, con el host en minúsculas y con punto, sin `.git`. No admite puerto ni subgrupos de GitLab. No garantiza una sola grafía (`Example/Repo` y `example/repo`, o `.GIT`): la API normaliza según el proveedor antes de guardar. El host puede ser cualquiera: la API debe limitar el dominio antes de hacerle peticiones.
   - `review_refs.url`: solo `https://`, sin usuario ni contraseña delante del host. La query y el fragmento sí podrían llevar un token: DEV-017 construye la URL desde proveedor, repositorio y número, o descarta ambos. También comprueba que el dominio sea el configurado.
   - `host_repo_bindings.external_repo_ref`: igual que `LocalRefSchema`.
-  - `agent_sessions.metadata`: solo `kind`, `agentType`, `lastTurnOutcome`, `repositoryRef`, `workspaceRef` y `branch`, con los valores de `RuntimeSessionSchema`. Una prueba compara estos dos últimos casos con `protocol`: un campo nuevo allí exige una migración aquí.
+  - `organizations.slug`: igual que `SlugSchema`.
+  - `agent_sessions.metadata`: solo `kind`, `agentType`, `lastTurnOutcome`, `repositoryRef`, `workspaceRef` y `branch`, con los valores de `RuntimeSessionSchema`. Un campo nuevo allí exige una migración aquí.
+  - Las pruebas de integración comparan todas estas reglas con sus esquemas de `protocol` (`CanonicalRemoteSchema`, `ReviewUrlSchema`…). Cambiar una regla en un solo lado las hace fallar.
 - **Tokens.** Las columnas `token_hash` guardan el SHA-256 en hexadecimal y minúsculas. Basta un hash rápido porque el token debe ser aleatorio, de 256 bits. El CHECK no distingue un hash de un token que también sea de 64 caracteres hexadecimales: genera los tokens en otro formato, como base64url o con prefijo.
 - **Transiciones y versión.** La base de datos limita los valores, no el paso de uno a otro. Las transiciones y el `WHERE version = …` corresponden a la API.
 - **Borrado.** Ninguna FK borra en cascada: borrar algo con historial falla.
 
-Valores elegidos aquí porque PROJECT.md no los define: prioridad (`low`, `medium`, `high`, `urgent`) y tipo de actor (`user`, `host`, `system`).
+Roles, prioridades y estados vienen de `packages/protocol`. El tipo de actor (`user`, `host`, `system`) se eligió aquí, porque PROJECT.md no lo define.
 
 ## Pendiente de otros issues
 
-| Qué                                                                                 | Dónde            |
-| ----------------------------------------------------------------------------------- | ---------------- |
-| Credenciales, sesiones y `slug` de organización. `users` es mínima hasta el ADR-002 | DEV-005          |
-| Crear la fila de `org_event_cursors` junto con cada organización                    | DEV-005          |
-| Códigos de emparejamiento                                                           | DEV-009          |
-| `host_control_grants`                                                               | DEV-013          |
-| Valores de `review_state` y `outcome`                                               | DEV-017, DEV-019 |
-| Roles SQL separados para migrar y para la aplicación                                | DEV-020          |
+| Qué                                                              | Dónde            |
+| ---------------------------------------------------------------- | ---------------- |
+| Crear la fila de `org_event_cursors` junto con cada organización | DEV-005          |
+| Códigos de emparejamiento                                        | DEV-009          |
+| `host_control_grants`                                            | DEV-013          |
+| Valores de `review_state` y `outcome`                            | DEV-017, DEV-019 |
+| Roles SQL separados para migrar y para la aplicación             | DEV-020          |
 
 ### Reglas de acceso que debe aplicar la API
 
