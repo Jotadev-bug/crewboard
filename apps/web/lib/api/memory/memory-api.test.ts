@@ -1,0 +1,91 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { ApiError, NoResponseError } from '../errors';
+import { createDemoData, DEMO_PROJECT_ID } from './demo-data';
+import { MemoryApi } from './memory-api';
+
+const data = createDemoData();
+const org = data.organization.id;
+const v1 = { schemaVersion: 1 } as const;
+let api: MemoryApi;
+
+beforeEach(() => {
+  api = new MemoryApi({ data, latencyMs: 0 });
+});
+
+const board = () => api.getBoard(org, DEMO_PROJECT_ID);
+const code = (promise: Promise<unknown>) =>
+  promise.then(
+    () => 'ok',
+    (error: unknown) => (error instanceof ApiError ? error.code : error),
+  );
+
+describe('MemoryApi follows rest.md', () => {
+  it('creates at the end of the first Todo column', async () => {
+    const { task } = await api.createTask(org, DEMO_PROJECT_ID, { ...v1, title: '  Nueva ' });
+    const { columns, tasks } = await board();
+    expect(task).toMatchObject({ title: 'Nueva', version: 1, columnId: columns[0]!.id });
+    expect(tasks.filter(({ columnId }) => columnId === columns[0]!.id).at(-1)?.id).toBe(task.id);
+    expect(
+      await code(
+        api.createTask(org, DEMO_PROJECT_ID, { ...v1, title: 'x', columnId: columns[1]!.id }),
+      ),
+    ).toBe('invalid_transition');
+  });
+
+  it('refuses bodies the schema refuses', async () => {
+    expect(await code(api.createTask(org, DEMO_PROJECT_ID, { ...v1, title: ' ' }))).toBe(
+      'validation_failed',
+    );
+    expect(await code(api.updateTask(org, data.tasks[0]!.id, { ...v1, expectedVersion: 1 }))).toBe(
+      'validation_failed',
+    );
+  });
+
+  it('checks the version and does not raise it when nothing changes', async () => {
+    const { id, title } = data.tasks[0]!;
+    const same = await api.updateTask(org, id, { ...v1, expectedVersion: 1, title });
+    expect(same.task.version).toBe(1);
+    const changed = await api.updateTask(org, id, { ...v1, expectedVersion: 1, title: 'Otra' });
+    expect(changed.task.version).toBe(2);
+    expect(await code(api.updateTask(org, id, { ...v1, expectedVersion: 1, title: 'z' }))).toBe(
+      'version_conflict',
+    );
+  });
+
+  it('moves between neighbours and refuses the ones that are not contiguous', async () => {
+    const { columns, tasks } = await board();
+    const moved = tasks.find(({ columnId }) => columnId === columns[0]!.id)!;
+    const [first, second] = tasks.filter(({ columnId }) => columnId === columns[1]!.id);
+    const move = (previousTaskId: string | null, nextTaskId: string | null, columnId: string) =>
+      api.moveTask(org, moved.id, {
+        ...v1,
+        expectedVersion: 1,
+        columnId,
+        previousTaskId,
+        nextTaskId,
+      });
+    expect(await code(move(null, null, columns[1]!.id))).toBe('stale_neighbors');
+    expect(await code(move(second!.id, first!.id, columns[1]!.id))).toBe('stale_neighbors');
+    expect(await code(move(null, null, columns[4]!.id))).toBe('invalid_transition');
+    await move(first!.id, second!.id, columns[1]!.id);
+    const after = (await board()).tasks.filter(({ columnId }) => columnId === columns[1]!.id);
+    expect(after.map(({ id }) => id)).toEqual([first!.id, moved.id, second!.id]);
+  });
+
+  it('refuses changes of a viewer, in another organization and in an archived project', async () => {
+    const archived = data.tasks.at(-1)!;
+    const change = { ...v1, expectedVersion: 1, title: 'x' };
+    expect(await code(api.updateTask(org, archived.id, change))).toBe('resource_archived');
+    expect(await code(api.getBoard(crypto.randomUUID(), DEMO_PROJECT_ID))).toBe('not_found');
+    api.scenario = 'viewer';
+    expect(await code(api.updateTask(org, data.tasks[0]!.id, change))).toBe('forbidden');
+  });
+
+  it('applies the change even when the answer is lost', async () => {
+    api.scenario = 'lost';
+    const { id } = data.tasks[0]!;
+    const lost = api.updateTask(org, id, { ...v1, expectedVersion: 1, title: 'Perdida' });
+    expect(await code(lost)).toBeInstanceOf(NoResponseError);
+    expect((await api.getTask(org, id)).task).toMatchObject({ title: 'Perdida', version: 2 });
+  });
+});

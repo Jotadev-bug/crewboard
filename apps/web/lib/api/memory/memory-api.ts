@@ -1,0 +1,290 @@
+import {
+  type BoardColumn,
+  BoardSnapshotSchema,
+  canTransitionTask,
+  CreateTaskRequestSchema,
+  LIMITS,
+  MemberListResponseSchema,
+  type MemberRole,
+  MoveTaskRequestSchema,
+  OrganizationListResponseSchema,
+  PROTOCOL_VERSION,
+  ProjectListResponseSchema,
+  type Task,
+  TaskCardSchema,
+  TaskResponseSchema,
+  UpdateTaskRequestSchema,
+} from '@crewboard/protocol';
+import type { CrewboardApi } from '../client';
+import { ApiError, NoResponseError } from '../errors';
+import { createDemoData, type DemoData, type DemoProject } from './demo-data';
+
+/** Situations that are hard to provoke by hand. `collision` and `lost` affect only one change. */
+export const SCENARIOS = [
+  'normal',
+  'slow',
+  'offline',
+  'failing',
+  'collision',
+  'lost',
+  'viewer',
+  'no-organizations',
+] as const;
+export type Scenario = (typeof SCENARIOS)[number];
+
+interface Schema<T> {
+  safeParse(value: unknown): { success: true; data: T } | { success: false };
+}
+
+/**
+ * Development stand-in for the API of DEV-005/006, in the memory of this tab. It follows the order of
+ * checks and the error codes of docs/protocol/rest.md, but it is not the reference: no persistence,
+ * no session and no events. Never part of a production build (see app/providers.tsx).
+ */
+export class MemoryApi implements CrewboardApi {
+  scenario: Scenario = 'normal';
+  /** Called when a scenario that happens once has happened. */
+  onScenarioSpent: () => void = () => undefined;
+  #data: DemoData;
+  #latencyMs: number;
+  #cursor = 1;
+
+  constructor({ data = createDemoData(), latencyMs = 120 } = {}) {
+    this.#data = structuredClone(data);
+    this.#latencyMs = latencyMs;
+  }
+
+  listOrganizations(signal?: AbortSignal) {
+    return this.#read(signal, OrganizationListResponseSchema, () => ({
+      organizations:
+        this.scenario === 'no-organizations'
+          ? []
+          : [{ ...this.#data.organization, role: this.#role() }],
+    }));
+  }
+
+  listProjects(orgId: string, signal?: AbortSignal) {
+    return this.#read(signal, ProjectListResponseSchema, () => {
+      this.#authorize(orgId, 'viewer');
+      return { projects: this.#data.projects.map(({ project }) => project) };
+    });
+  }
+
+  listMembers(orgId: string, signal?: AbortSignal) {
+    return this.#read(signal, MemberListResponseSchema, () => {
+      this.#authorize(orgId, 'viewer');
+      return { members: this.#data.members };
+    });
+  }
+
+  getBoard(orgId: string, projectId: string, signal?: AbortSignal) {
+    return this.#read(signal, BoardSnapshotSchema, () => {
+      this.#authorize(orgId, 'viewer');
+      const { project, columns } = this.#project(projectId);
+      const tasks = columns.flatMap(({ id }) => this.#cards(id));
+      return {
+        cursor: String(this.#cursor),
+        project,
+        columns,
+        tasks: tasks.map((task) => TaskCardSchema.parse(task)),
+      };
+    });
+  }
+
+  getTask(orgId: string, taskId: string, signal?: AbortSignal) {
+    return this.#read(signal, TaskResponseSchema, () => {
+      this.#authorize(orgId, 'viewer');
+      return { task: this.#task(taskId) };
+    });
+  }
+
+  createTask(orgId: string, projectId: string, input: unknown) {
+    return this.#write(null, () => {
+      this.#authorize(orgId, 'member');
+      const body = valid(CreateTaskRequestSchema, input);
+      const { project, columns } = this.#project(projectId);
+      const column = body.columnId
+        ? this.#column(columns, body.columnId)
+        : columns.find(({ kind }) => kind === 'Todo');
+      if (project.archivedAt) throw new ApiError('resource_archived');
+      const cards = columns.flatMap(({ id }) => this.#cards(id));
+      if (cards.length >= LIMITS.tasksPerBoard) throw new ApiError('limit_reached');
+      if (column?.kind !== 'Todo') throw new ApiError('invalid_transition');
+      this.#checkAssignee(body.assigneeUserId);
+      const now = new Date().toISOString();
+      const task: Task = {
+        id: crypto.randomUUID(),
+        projectId,
+        columnId: column.id,
+        title: body.title,
+        description: body.description,
+        priority: body.priority,
+        assigneeUserId: body.assigneeUserId,
+        version: 1,
+        createdAt: now,
+        updatedAt: now,
+        archivedAt: null,
+      };
+      this.#data.tasks.push(task);
+      return task;
+    });
+  }
+
+  updateTask(orgId: string, taskId: string, input: unknown) {
+    return this.#write(taskId, () => {
+      this.#authorize(orgId, 'member');
+      const { expectedVersion, schemaVersion, archived, ...body } = valid(
+        UpdateTaskRequestSchema,
+        input,
+      );
+      void schemaVersion;
+      const task = this.#writable(taskId, expectedVersion);
+      // Not offered by the page yet. Failing is better than pretending.
+      if (archived !== undefined) throw new ApiError('validation_failed');
+      if (body.assigneeUserId !== undefined) this.#checkAssignee(body.assigneeUserId);
+      const changes = Object.entries(body).filter(
+        ([key, value]) => value !== undefined && value !== task[key as keyof Task],
+      );
+      if (changes.length > 0) touch(Object.assign(task, Object.fromEntries(changes)));
+      return task;
+    });
+  }
+
+  moveTask(orgId: string, taskId: string, input: unknown) {
+    return this.#write(taskId, () => {
+      this.#authorize(orgId, 'member');
+      const body = valid(MoveTaskRequestSchema, input);
+      const { columns } = this.#project(this.#task(taskId).projectId);
+      const target = this.#column(columns, body.columnId);
+      const task = this.#writable(taskId, body.expectedVersion);
+      const source = this.#column(columns, task.columnId);
+      if (source.kind !== target.kind && !canTransitionTask(source.kind, target.kind)) {
+        throw new ApiError('invalid_transition');
+      }
+      const others = this.#cards(target.id).filter(({ id }) => id !== taskId);
+      const index = body.previousTaskId
+        ? others.findIndex(({ id }) => id === body.previousTaskId) + 1
+        : 0;
+      if (
+        (body.previousTaskId !== null && index === 0) ||
+        (others[index]?.id ?? null) !== body.nextTaskId
+      ) {
+        throw new ApiError('stale_neighbors');
+      }
+      const { tasks } = this.#data;
+      tasks.splice(tasks.indexOf(task), 1);
+      const next = others[index];
+      tasks.splice(next ? tasks.indexOf(next) : tasks.length, 0, task);
+      task.columnId = target.id;
+      return touch(task);
+    });
+  }
+
+  /** What another person would do in another browser. */
+  changeAsSomeoneElse(taskId: string) {
+    const task = this.#task(taskId);
+    task.title = `${task.title} (revisado)`.slice(0, LIMITS.taskTitle);
+    touch(task);
+    this.#cursor++;
+  }
+
+  async #read<T>(signal: AbortSignal | undefined, schema: Schema<T>, body: () => object) {
+    await this.#travel();
+    signal?.throwIfAborted();
+    return answer(schema, body());
+  }
+
+  async #write(taskId: string | null, change: () => Task) {
+    await this.#travel();
+    if (this.scenario === 'collision' && taskId !== null) {
+      this.#spendScenario();
+      this.changeAsSomeoneElse(taskId);
+    }
+    const task = change();
+    this.#cursor++;
+    if (this.scenario === 'lost') {
+      this.#spendScenario();
+      throw new NoResponseError();
+    }
+    return answer(TaskResponseSchema, { task });
+  }
+
+  async #travel() {
+    const ms = this.scenario === 'slow' ? 2_500 : this.#latencyMs;
+    await new Promise((resolve) => setTimeout(resolve, ms));
+    if (this.scenario === 'offline') throw new NoResponseError();
+    if (this.scenario === 'failing') throw new ApiError('unavailable', 'demo-request');
+  }
+
+  #spendScenario() {
+    this.scenario = 'normal';
+    this.onScenarioSpent();
+  }
+
+  #role(): MemberRole {
+    return this.scenario === 'viewer' ? 'viewer' : this.#data.organization.role;
+  }
+
+  #authorize(orgId: string, minimum: 'viewer' | 'member') {
+    if (this.scenario === 'no-organizations' || orgId !== this.#data.organization.id) {
+      throw new ApiError('not_found');
+    }
+    if (minimum === 'member' && this.#role() === 'viewer') throw new ApiError('forbidden');
+  }
+
+  #project(projectId: string): DemoProject {
+    const found = this.#data.projects.find(({ project }) => project.id === projectId);
+    if (!found) throw new ApiError('not_found');
+    return found;
+  }
+
+  #column(columns: BoardColumn[], columnId: string): BoardColumn {
+    const column = columns.find(({ id }) => id === columnId);
+    if (!column) throw new ApiError('not_found');
+    return column;
+  }
+
+  #task(taskId: string): Task {
+    const task = this.#data.tasks.find(({ id }) => id === taskId);
+    if (!task) throw new ApiError('not_found');
+    return task;
+  }
+
+  #writable(taskId: string, expectedVersion: number): Task {
+    const task = this.#task(taskId);
+    if (task.archivedAt || this.#project(task.projectId).project.archivedAt) {
+      throw new ApiError('resource_archived');
+    }
+    if (task.version !== expectedVersion) throw new ApiError('version_conflict');
+    return task;
+  }
+
+  #checkAssignee(userId: string | null) {
+    if (userId !== null && !this.#data.members.some((member) => member.userId === userId)) {
+      throw new ApiError('assignee_not_member');
+    }
+  }
+
+  #cards(columnId: string): Task[] {
+    return this.#data.tasks.filter((task) => task.columnId === columnId && !task.archivedAt);
+  }
+}
+
+function touch(task: Task): Task {
+  task.version++;
+  task.updatedAt = new Date().toISOString();
+  return task;
+}
+
+function valid<T>(schema: Schema<T>, input: unknown): T {
+  const result = schema.safeParse(input);
+  if (!result.success) throw new ApiError('validation_failed');
+  return result.data;
+}
+
+/** Copied, so that nobody holds a reference to the stored object. */
+function answer<T>(schema: Schema<T>, body: object): T {
+  const result = schema.safeParse(structuredClone({ schemaVersion: PROTOCOL_VERSION, ...body }));
+  if (!result.success) throw new Error('The simulated API broke the contract');
+  return result.data;
+}

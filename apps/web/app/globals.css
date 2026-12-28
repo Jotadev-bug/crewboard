@@ -1,0 +1,5 @@
+@import 'tailwindcss';
+@import '@crewboard/ui/theme.css';
+
+/* The classes of the shared components. */
+@source '../../../packages/ui/src';

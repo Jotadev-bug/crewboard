@@ -1,0 +1,123 @@
+import type { BoardColumn, Member, Organization, Project, Task } from '@crewboard/protocol';
+
+// Invented people and work, only for development and tests.
+
+/** Valid UUIDs that are easy to recognise: the first digit says what they name. */
+const id = (kind: number, n: number) =>
+  `${kind}0000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+
+export const DEMO_ORG_SLUG = 'faro-norte';
+export const DEMO_PROJECT_ID = id(2, 1);
+
+export interface DemoProject {
+  project: Project;
+  columns: BoardColumn[];
+}
+
+export interface DemoData {
+  organization: Organization;
+  members: Member[];
+  projects: DemoProject[];
+  /** In board order. */
+  tasks: Task[];
+}
+
+const PEOPLE = ['Irene Salvatierra', 'Mateo Quiroga', 'Nadia Benali', 'Tomás Arrieta'];
+
+const COLUMNS: [string, BoardColumn['kind']][] = [
+  ['Por hacer', 'Todo'],
+  ['Lista para empezar', 'Ready'],
+  ['En curso', 'InProgress'],
+  ['Espera respuesta', 'NeedsInput'],
+  ['Bloqueada', 'Blocked'],
+  ['En revisión', 'InReview'],
+  ['Hecha', 'Done'],
+];
+
+/** [column, title, priority, person or null, description] */
+const TASKS: [number, string, Task['priority'], number | null, string?][] = [
+  [0, 'Avisar cuando una lectura de marea llega con más de 10 minutos de retraso', 'high', null],
+  [0, 'Exportar el parte diario en CSV', 'low', 1],
+  [0, 'Unificar los nombres de las boyas entre el mapa y los informes', 'medium', 2],
+  [
+    1,
+    'Rechazar coordenadas fuera del puerto',
+    'medium',
+    0,
+    'Hoy se aceptan puntos en tierra.\n\nCriterios:\n- El formulario indica qué coordenada falla.\n- La API responde 400 con el campo.',
+  ],
+  [1, 'Documentar cómo restaurar una copia de seguridad', 'low', null],
+  [2, 'Migrar las lecturas históricas a la tabla particionada', 'urgent', 2],
+  [2, 'Mostrar el viento en nudos y en km/h', 'low', 3],
+  [3, 'Elegir qué umbral de oleaje cierra la bocana', 'high', 0],
+  [4, 'Leer el sensor nuevo del dique sur', 'medium', 3],
+  [5, 'Reintentar el envío del parte si falla el correo', 'medium', 1],
+  [5, 'Quitar la dependencia de la hora local del servidor', 'high', 2],
+  [6, 'Paginar el histórico de alertas', 'medium', 0],
+];
+
+export function createDemoData(now = Date.now()): DemoData {
+  const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
+  const project = (n: number, name: string, archived = false): DemoProject => ({
+    project: {
+      id: id(2, n),
+      name,
+      description: '',
+      version: 1,
+      createdAt: ago(60 * 24 * 40),
+      archivedAt: archived ? ago(60 * 24 * 5) : null,
+    },
+    columns: COLUMNS.map(([columnName, kind], index) => ({
+      id: id(3, n * 100 + index),
+      name: columnName,
+      kind,
+    })),
+  });
+  const members = PEOPLE.map((displayName, index) => ({
+    userId: id(4, index + 1),
+    displayName,
+    email: null,
+    role: index === 0 ? ('owner' as const) : ('member' as const),
+    joinedAt: ago(60 * 24 * 39),
+  }));
+  const projects = [
+    project(1, 'Partes de marea'),
+    project(2, 'Web pública del puerto'),
+    project(3, 'Migración a sensores LoRa', true),
+  ];
+  const task = (
+    n: number,
+    projectId: string,
+    columnId: string,
+    title: string,
+    rest: Partial<Task> = {},
+  ): Task => ({
+    id: id(5, n),
+    projectId,
+    columnId,
+    title,
+    description: '',
+    priority: 'medium',
+    assigneeUserId: null,
+    version: 1,
+    createdAt: ago(60 * 24 * 10),
+    updatedAt: ago(n * 47),
+    archivedAt: null,
+    ...rest,
+  });
+  return {
+    organization: { id: id(1, 1), name: 'Faro Norte', slug: DEMO_ORG_SLUG, role: 'owner' },
+    members,
+    projects,
+    tasks: [
+      ...TASKS.map(([column, title, priority, person, description = ''], index) =>
+        task(index + 1, id(2, 1), id(3, 100 + column), title, {
+          priority,
+          description,
+          assigneeUserId: person === null ? null : id(4, person + 1),
+        }),
+      ),
+      task(90, id(2, 3), id(3, 306), 'Retirar las pasarelas antiguas'),
+    ],
+  };
+}

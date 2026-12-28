@@ -1,8 +1,9 @@
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
-import { SITE_NAME } from '../lib/site';
+import { text } from '../lib/text';
+import './globals.css';
 
-export const metadata: Metadata = { title: SITE_NAME };
+export const metadata: Metadata = { title: text.site.name };
 
 export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
   return (

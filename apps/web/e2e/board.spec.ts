@@ -1,0 +1,414 @@
+import { expect, type Locator, type Page, test } from '@playwright/test';
+import { DEMO_ORG_SLUG, DEMO_PROJECT_ID } from '../lib/api/memory/demo-data';
+import { boardPath } from '../lib/routes';
+import { text } from '../lib/text';
+
+const BOARD = boardPath(DEMO_ORG_SLUG, DEMO_PROJECT_ID);
+const CSV = 'Exportar el parte diario en CSV';
+const BUOYS = 'Unificar los nombres de las boyas entre el mapa y los informes';
+const TIDE = 'Avisar cuando una lectura de marea llega con más de 10 minutos de retraso';
+const COORDS = 'Rechazar coordenadas fuera del puerto';
+const BACKUP = 'Documentar cómo restaurar una copia de seguridad';
+
+const column = (page: Page, name: string) =>
+  page.getByRole('region', { name: new RegExp(`^${name}`) });
+const titles = (scope: Locator) => scope.locator('[data-card] [data-control="open"]');
+const card = (page: Page, title: string) =>
+  page
+    .locator('[data-card]')
+    .filter({ has: page.getByRole('button', { name: title, exact: true }) });
+const grip = (page: Page, title: string) =>
+  page.getByRole('button', { name: text.card.drag(title), exact: true });
+const menu = (page: Page, title: string) =>
+  page.getByRole('button', { name: text.card.actions(title), exact: true });
+const simulate = (page: Page, name: string) =>
+  page.getByLabel(text.simulated.scenario).selectOption({ label: name });
+
+/** Moves the mouse in steps, as a person does. */
+async function dragTo(page: Page, from: Locator, x: number, y: number) {
+  const box = (await from.boundingBox())!;
+  await page.mouse.move(box.x + 40, box.y + 12);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 60, box.y + 20, { steps: 3 });
+  await page.mouse.move(x, y, { steps: 8 });
+}
+
+let pageErrors: string[];
+
+test.beforeEach(async ({ page }) => {
+  pageErrors = [];
+  page.on('pageerror', (error) => pageErrors.push(error.message));
+  page.on('console', (message) => {
+    if (message.type() === 'error') pageErrors.push(message.text());
+  });
+  await page.goto(BOARD);
+  await expect(titles(column(page, 'Por hacer'))).toHaveText([TIDE, CSV, BUOYS]);
+});
+
+test.afterEach(() => {
+  expect(pageErrors).toEqual([]);
+});
+
+test('labels the simulated data', async ({ page }) => {
+  await expect(page.getByRole('complementary', { name: 'Datos simulados' })).toContainText(
+    'Nada se guarda',
+  );
+});
+
+test.describe('create', () => {
+  test('with the keyboard only', async ({ page }) => {
+    await page.getByRole('button', { name: 'Nueva tarea' }).focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByLabel('Título', { exact: true })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.getByText('Escribe un título.')).toBeVisible();
+    await page.keyboard.type('Calibrar el mareógrafo');
+    await page.keyboard.press('Tab');
+    await page.keyboard.type('Alta');
+    await page.keyboard.press('Tab');
+    await page.keyboard.type('Nadia');
+    await page.getByLabel('Título', { exact: true }).focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('dialog')).toBeHidden();
+    const created = card(page, 'Calibrar el mareógrafo');
+    await expect(created).toContainText('Alta');
+    await expect(created).toContainText('Nadia Benali');
+    await expect(titles(column(page, 'Por hacer')).last()).toHaveText('Calibrar el mareógrafo');
+    await expect(page.getByRole('button', { name: 'Nueva tarea' })).toBeFocused();
+  });
+
+  test('with the mouse, and says so when the filters hide it', async ({ page }) => {
+    await page.getByLabel('Prioridad').selectOption('Urgente');
+    await page.getByRole('button', { name: 'Nueva tarea' }).click();
+    await page.getByLabel('Título', { exact: true }).fill('Oculta');
+    await page.getByRole('button', { name: 'Crear tarea' }).click();
+    await expect(page.getByText('se ha creado, pero los filtros la ocultan')).toBeVisible();
+    await page.getByRole('button', { name: 'Quitar filtros' }).first().click();
+    await expect(card(page, 'Oculta')).toBeVisible();
+  });
+
+  test('asks before losing what was written', async ({ page }) => {
+    await page.getByRole('button', { name: 'Nueva tarea' }).click();
+    await page.keyboard.type('A medias');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Seguir editando' }).click();
+    await expect(page.getByLabel('Título', { exact: true })).toHaveValue('A medias');
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Descartar' }).click();
+    await expect(page.getByRole('dialog')).toBeHidden();
+  });
+
+  test('does not repeat it when the answer is lost', async ({ page }) => {
+    await simulate(page, 'Se pierde la respuesta (1 vez)');
+    await page.getByRole('button', { name: 'Nueva tarea' }).click();
+    await page.keyboard.type('Quizá creada');
+    await page.keyboard.press('Enter');
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('Requiere reconciliación');
+    await expect(dialog).toContainText('hay una tarea con este título');
+    await expect(titles(column(page, 'Por hacer')).filter({ hasText: 'Quizá creada' })).toHaveCount(
+      1,
+    );
+  });
+});
+
+test.describe('move with the keyboard', () => {
+  test('inside its column, keeping the focus', async ({ page }) => {
+    await grip(page, TIDE).focus();
+    await page.keyboard.press('Space');
+    await expect(page.locator('[data-announcer]')).toContainText('posición 1 de 3');
+    await page.keyboard.press('ArrowDown');
+    await expect(page.locator('[data-announcer]')).toContainText('posición 2 de 3');
+    await page.keyboard.press('Space');
+    await expect(titles(column(page, 'Por hacer'))).toHaveText([CSV, TIDE, BUOYS]);
+    await expect(card(page, TIDE)).not.toHaveAttribute('aria-busy');
+    await expect(grip(page, TIDE)).toBeFocused();
+  });
+
+  test('to another column, skipping the ones it cannot reach', async ({ page }) => {
+    const review = 'Reintentar el envío del parte si falla el correo';
+    await grip(page, review).focus();
+    await page.keyboard.press('Enter');
+    // From review: back to "En curso", over "Bloqueada" and "Espera respuesta".
+    await page.keyboard.press('ArrowLeft');
+    await expect(page.locator('[data-announcer]')).toContainText('En curso, posición 1 de 3');
+    await page.keyboard.press('Enter');
+    await expect(titles(column(page, 'En curso')).first()).toHaveText(review);
+    await expect(card(page, review)).not.toHaveAttribute('aria-busy');
+    await expect(grip(page, review)).toBeFocused();
+  });
+
+  test('and Escape leaves everything as it was', async ({ page }) => {
+    await grip(page, CSV).focus();
+    await page.keyboard.press('Space');
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('[data-announcer]')).toContainText('Movimiento cancelado');
+    await expect(titles(column(page, 'Por hacer'))).toHaveText([TIDE, CSV, BUOYS]);
+    await expect(grip(page, CSV)).toBeFocused();
+  });
+
+  test('from the menu, saying what is not possible', async ({ page }) => {
+    await menu(page, CSV).focus();
+    await page.keyboard.press('Enter');
+    const items = page.getByRole('menuitem');
+    await expect(items.filter({ hasText: 'Hecha' })).toHaveAttribute('aria-disabled', 'true');
+    await expect(
+      page.getByText('No se puede pasar directamente desde «Por hacer» a:'),
+    ).toBeVisible();
+    await page.keyboard.press('l');
+    await page.keyboard.press('l');
+    await page.keyboard.press('l');
+    await expect(items.filter({ hasText: 'Lista para empezar' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(titles(column(page, 'Lista para empezar'))).toHaveText([COORDS, BACKUP, CSV]);
+    await expect(card(page, CSV)).not.toHaveAttribute('aria-busy');
+    await expect(menu(page, CSV)).toBeFocused();
+  });
+});
+
+test.describe('move with the mouse', () => {
+  test('between two cards of another column', async ({ page }) => {
+    const below = (await card(page, BACKUP).boundingBox())!;
+    await dragTo(page, card(page, CSV), below.x + 60, below.y + 10);
+    await expect(column(page, 'Lista para empezar').locator('[data-drop-line]')).toHaveCount(1);
+    await page.mouse.up();
+    await expect(titles(column(page, 'Lista para empezar'))).toHaveText([COORDS, CSV, BACKUP]);
+    await expect(titles(column(page, 'Por hacer'))).toHaveText([TIDE, BUOYS]);
+    await expect(page.getByRole('dialog')).toBeHidden();
+  });
+
+  test('refuses a state it cannot reach and says why', async ({ page }) => {
+    const target = (await column(page, 'En curso').boundingBox())!;
+    await dragTo(page, card(page, CSV), target.x + 60, target.y + 200);
+    await expect(page.getByText('No se puede pasar de «Por hacer» a «En curso».')).toBeVisible();
+    await page.mouse.up();
+    await expect(titles(column(page, 'Por hacer'))).toHaveText([TIDE, CSV, BUOYS]);
+  });
+
+  test('from the menu', async ({ page }) => {
+    await menu(page, BUOYS).click();
+    await page.getByRole('menuitem', { name: 'Llevar al principio' }).click();
+    await expect(titles(column(page, 'Por hacer'))).toHaveText([BUOYS, TIDE, CSV]);
+  });
+
+  test('several in a row, without waiting for the answers', async ({ page }) => {
+    for (const title of [BUOYS, CSV]) {
+      await menu(page, title).click();
+      await page.getByRole('menuitem', { name: 'Llevar al principio' }).click();
+    }
+    await expect(titles(column(page, 'Por hacer'))).toHaveText([CSV, BUOYS, TIDE]);
+    await expect(page.locator('[data-card][aria-busy]')).toHaveCount(0);
+    await expect(titles(column(page, 'Por hacer'))).toHaveText([CSV, BUOYS, TIDE]);
+    await expect(page.getByRole('alert').filter({ hasText: 'No se ha movido' })).toHaveCount(0);
+  });
+});
+
+test.describe('filter', () => {
+  test('with the keyboard, and keeps it in the address', async ({ page }) => {
+    await page.getByLabel('Buscar por título').focus();
+    await page.keyboard.type('PARTE');
+    await expect(page.getByText('2 de 12 tareas')).toBeVisible();
+    await page.keyboard.press('Tab');
+    await page.keyboard.type('Mateo');
+    await expect(page).toHaveURL(/q=PARTE&assignee=/);
+    await page.reload();
+    await expect(page.getByText('2 de 12 tareas')).toBeVisible();
+    await page.getByRole('button', { name: 'Quitar filtros' }).focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByText('12 tareas', { exact: true })).toBeVisible();
+    expect(new URL(page.url()).search).toBe('');
+  });
+
+  test('with the mouse, by state, and says when nothing matches', async ({ page }) => {
+    await page.getByLabel('Estado').selectOption('Bloqueada');
+    await expect(column(page, 'Bloqueada')).toBeVisible();
+    await expect(column(page, 'Por hacer')).toBeHidden();
+    await page.getByLabel('Prioridad').selectOption('Urgente');
+    await expect(page.getByText('Ninguna tarea coincide con los filtros.')).toBeVisible();
+  });
+
+  test('and moving keeps the hidden cards in order', async ({ page }) => {
+    // CSV does not match and stays hidden between the other two.
+    await page.getByLabel('Buscar por título').fill('re');
+    await expect(titles(column(page, 'Por hacer'))).toHaveText([TIDE, BUOYS]);
+    await menu(page, BUOYS).click();
+    await page.getByRole('menuitem', { name: 'Subir una posición' }).click();
+    await expect(titles(column(page, 'Por hacer'))).toHaveText([BUOYS, TIDE]);
+    await page.getByRole('button', { name: 'Quitar filtros' }).click();
+    await expect(titles(column(page, 'Por hacer'))).toHaveText([BUOYS, TIDE, CSV]);
+  });
+});
+
+test.describe('edit', () => {
+  test('saves and returns the focus to the card', async ({ page }) => {
+    await page.getByRole('button', { name: COORDS, exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByLabel('Descripción')).toHaveValue(/Criterios/);
+    await dialog.getByLabel('Título', { exact: true }).fill('Validar coordenadas');
+    await dialog.getByLabel('Responsable').selectOption('Sin responsable');
+    await dialog.getByRole('button', { name: 'Guardar cambios' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(card(page, 'Validar coordenadas')).toContainText('Sin responsable');
+    await expect(
+      page.getByRole('button', { name: 'Validar coordenadas', exact: true }),
+    ).toBeFocused();
+  });
+
+  test('shows the other version on a conflict and lets the person decide', async ({ page }) => {
+    await page.getByRole('button', { name: CSV, exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByLabel('Prioridad').selectOption('Urgente');
+    // The panel is modal, so the scenario is set as the bar would do before opening it.
+    await page.evaluate(() => {
+      const select = document.querySelector<HTMLSelectElement>('aside select')!;
+      select.value = 'collision';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await dialog.getByRole('button', { name: 'Guardar cambios' }).click();
+    await expect(dialog).toContainText('Alguien cambió esta tarea mientras la editabas');
+    await expect(dialog).toContainText(`${CSV} (revisado)`);
+    await dialog.getByRole('button', { name: 'Guardar mis cambios encima' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(card(page, `${CSV} (revisado)`)).toContainText('Urgente');
+  });
+});
+
+test.describe('when something fails', () => {
+  test('a collision reloads the board, explains it and does not repeat the move', async ({
+    page,
+  }) => {
+    await simulate(page, 'Otra persona se adelanta (1 vez)');
+    await menu(page, CSV).click();
+    await page.getByRole('menuitem', { name: 'Lista para empezar' }).click();
+    const alert = page.getByRole('alert').filter({ hasText: 'No se ha movido' });
+    await expect(alert).toContainText('Hemos vuelto a cargar el tablero');
+    const changed = `${CSV} (revisado)`;
+    await expect(titles(column(page, 'Por hacer'))).toHaveText([TIDE, changed, BUOYS]);
+    await menu(page, changed).click();
+    await page.getByRole('menuitem', { name: 'Lista para empezar' }).click();
+    await expect(titles(column(page, 'Lista para empezar')).last()).toHaveText(changed);
+    await alert.getByRole('button', { name: 'Entendido' }).click();
+    await expect(alert).toBeHidden();
+  });
+
+  test('a lost answer requires reconciliation until the board loads', async ({ page }) => {
+    await simulate(page, 'Se pierde la respuesta (1 vez)');
+    await menu(page, CSV).click();
+    await page.getByRole('menuitem', { name: 'Lista para empezar' }).click();
+    await expect(
+      page.getByRole('alert').filter({ hasText: 'requiere reconciliación' }),
+    ).toContainText('Hemos vuelto a cargar el tablero');
+    // It had been applied: the reload shows it.
+    await expect(titles(column(page, 'Lista para empezar')).last()).toHaveText(CSV);
+  });
+
+  test('without connection keeps the data, marks it as old and recovers', async ({ page }) => {
+    await simulate(page, 'Sin conexión');
+    const notice = page.getByRole('status').filter({ hasText: 'Sin conexión con el servidor' });
+    await expect(notice).toContainText('pueden estar anticuados');
+    await expect(titles(column(page, 'Por hacer'))).toHaveText([TIDE, CSV, BUOYS]);
+    await menu(page, CSV).click();
+    await page.getByRole('menuitem', { name: 'Lista para empezar' }).click();
+    await expect(card(page, CSV)).toContainText('Requiere reconciliación');
+    await notice.getByRole('button', { name: 'Reintentar ahora' }).click();
+    await expect(notice).toBeVisible();
+    await simulate(page, 'Normal');
+    await expect(notice).toBeHidden();
+    await expect(card(page, CSV)).not.toContainText('Requiere reconciliación');
+    await expect(titles(column(page, 'Por hacer'))).toHaveText([TIDE, CSV, BUOYS]);
+  });
+
+  test('a first load that fails is not an empty board', async ({ page }) => {
+    await simulate(page, 'Servidor caído');
+    await page.reload();
+    await expect(page.getByRole('main').getByRole('alert')).toContainText(
+      'No se ha podido cargar el tablero',
+    );
+    await expect(page.getByText('aún no tiene tareas')).toBeHidden();
+    await simulate(page, 'Normal');
+    await expect(titles(column(page, 'Por hacer'))).toHaveCount(3);
+  });
+
+  test('shows that it is loading', async ({ page }) => {
+    await simulate(page, 'Red lenta');
+    await page.reload();
+    await expect(page.getByRole('status').filter({ hasText: 'Cargando' })).toBeVisible();
+  });
+});
+
+test.describe('access', () => {
+  test('a viewer reads but is not offered changes', async ({ page }) => {
+    await simulate(page, 'Rol de solo lectura');
+    await expect(page.getByText('Tu rol en esta organización no permite')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Nueva tarea' })).toBeHidden();
+    await expect(grip(page, CSV)).toHaveCount(0);
+    await page.getByRole('button', { name: CSV, exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByLabel('Título', { exact: true })).toHaveAttribute('readonly', '');
+    await expect(dialog.getByRole('button', { name: 'Guardar cambios' })).toHaveCount(0);
+  });
+
+  test('without organizations explains that an invitation is needed', async ({ page }) => {
+    await simulate(page, 'Sin organizaciones');
+    await expect(page.getByText('necesitas un enlace de invitación')).toBeVisible();
+    await expect(page.getByRole('main').getByRole('button')).toHaveCount(0);
+  });
+
+  test('projects: another one, empty, archived and missing', async ({ page }) => {
+    const projects = page.getByRole('navigation', { name: 'Proyectos' });
+    await projects.getByRole('link', { name: 'Web pública del puerto' }).click();
+    await expect(page.getByText('Este proyecto aún no tiene tareas')).toBeVisible();
+    await projects.getByText('Archivados (1)').click();
+    await projects.getByRole('link', { name: 'Migración a sensores LoRa' }).click();
+    await expect(page.getByText('Este proyecto está archivado')).toBeVisible();
+    await page.goto(boardPath(DEMO_ORG_SLUG, 'otro'));
+    await expect(page.getByText('No encontramos este proyecto')).toBeVisible();
+    await page.goto(boardPath('otra', DEMO_PROJECT_ID));
+    await expect(page.getByText('No encontramos esta organización')).toBeVisible();
+  });
+});
+
+test.describe('narrow screen', () => {
+  test.use({ viewport: { width: 360, height: 740 }, hasTouch: true });
+
+  test('projects, filters and moving fit without scrolling the page sideways', async ({ page }) => {
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+    await page.getByRole('button', { name: 'Filtros' }).click();
+    await page.getByLabel('Prioridad').selectOption('Baja');
+    await expect(page.getByRole('button', { name: 'Filtros (1)' })).toBeVisible();
+    await menu(page, CSV).tap();
+    await page.getByRole('menuitem', { name: 'Lista para empezar' }).tap();
+    await expect(titles(column(page, 'Lista para empezar'))).toHaveText([BACKUP, CSV]);
+    await page.getByRole('button', { name: 'Proyectos' }).click();
+    await page.getByRole('dialog').getByRole('link', { name: 'Web pública del puerto' }).click();
+    await expect(page.getByRole('dialog')).toBeHidden();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Web pública del puerto');
+  });
+
+  test('a long press picks up the card, and a short one does not', async ({ page }) => {
+    const box = (await card(page, CSV).boundingBox())!;
+    const touch = await page.context().newCDPSession(page);
+    const send = (type: 'touchStart' | 'touchMove' | 'touchEnd', y: number) =>
+      touch.send('Input.dispatchTouchEvent', {
+        type,
+        touchPoints: type === 'touchEnd' ? [] : [{ x: box.x + 60, y }],
+      });
+    const from = box.y + 20;
+    const to = box.y - 60;
+
+    await send('touchStart', from);
+    await send('touchMove', to);
+    await send('touchEnd', to);
+    await expect(titles(column(page, 'Por hacer'))).toHaveText([TIDE, CSV, BUOYS]);
+
+    await send('touchStart', from);
+    await expect(page.locator('[data-dragging]')).toBeVisible();
+    await send('touchMove', from - 20);
+    await send('touchMove', to);
+    await expect(column(page, 'Por hacer').locator('[data-drop-line]')).toHaveCount(1);
+    await send('touchEnd', to);
+    await expect(titles(column(page, 'Por hacer'))).toHaveText([CSV, TIDE, BUOYS]);
+  });
+});
