@@ -66,6 +66,8 @@ La API no arranca si el entorno tiene alguna variable `BETTER_AUTH_*`: la biblio
   2. Cambiar o restablecer: cuando la biblioteca termina y su transacción está confirmada, borrar **otra vez** las sesiones del usuario, salvo la nueva si es un cambio.
 
   Con ambas, cualquier sesión antigua es anterior al segundo borrado o detecta el cambio ✔.
+
+  **Si falla el segundo borrado**, se reintenta tres veces, a los 100, 300 y 900 ms. Si persiste, la API registra `auth.session_sweep_failed` con el `userId`, **no responde 204** sino 503 `unavailable`, y no envía cookie. La contraseña ya es la nueva, pero puede quedar una sesión antigua: la web lo dice y pide entrar y usar "cerrar todas las sesiones". Si falla el borrado de la parte 1, también 503 y sin cookie; esa sesión no llega a nadie.
 - No se guarda organización activa. La web la toma de la URL.
 
 ### 3. CSRF
@@ -100,10 +102,18 @@ Consecuencias directas:
 | Comando | Qué hace |
 |---|---|
 | `create-organization --name --slug --owner-email` | Crea la organización, su cursor de eventos y una invitación de `owner` con `invited_by` nulo. Imprime el enlace. Así entra la primera persona |
-| `reset-password --email` | Borra las sesiones y los enlaces anteriores de esa persona e imprime `<PUBLIC_BASE_URL>/reset#<token>`, de un solo uso y válido durante 1 hora |
-| `revoke-all-sessions` | Borra todas las sesiones y verificaciones y revoca todas las invitaciones pendientes. **Obligatorio al restaurar un backup**: la copia devuelve la vida a lo que se revocó después de hacerla |
+| `reset-password --email` | Anula la contraseña, las sesiones y los enlaces anteriores de esa persona e imprime `<PUBLIC_BASE_URL>/reset#<token>`, de un solo uso y válido durante 1 hora |
+| `revoke-all-sessions` | Borra todas las sesiones y verificaciones y revoca todas las invitaciones pendientes. **Obligatorio al restaurar un backup, antes de arrancar la API** |
 
 `sendResetPassword` solo se define en la instancia del comando. La instancia web acepta el token una vez ✔ pero no puede emitirlo ✔.
+
+`reset-password` hace, en este orden:
+
+1. En una transacción: `auth_accounts.password = NULL` y borrar las sesiones y verificaciones del usuario. Si solo cerrara las sesiones, quien conozca la contraseña antigua podría volver a entrar y cambiarla, lo que anula el enlace recién emitido.
+2. Confirmada, espera 2 s a que acaben las peticiones en curso. Si la contraseña ya no es nula, porque un cambio se cruzó, vuelve al paso 1. Si lo es, borra otra vez las sesiones, con los mismos reintentos del punto 2.
+3. Emite el enlace y lo imprime. Si algo falla antes, no imprime nada y termina con error.
+
+Con la contraseña nula, entrar responde igual que una contraseña incorrecta, y el enlace sigue sirviendo ✔. Cambiarla con una sesión abierta da `CREDENTIAL_ACCOUNT_NOT_FOUND` en la biblioteca ✔, que la API convierte en 401 `invalid_credentials`. Hasta que se use el enlace, esa persona no puede entrar.
 
 Sobre los enlaces de restablecimiento:
 
@@ -111,7 +121,15 @@ Sobre los enlaces de restablecimiento:
 - La biblioteca deja vivos los enlaces anteriores, incluso después de usar uno más nuevo ✔. Por eso emitir uno, restablecer y cambiar la contraseña borran `auth_verifications` con `value = <id del usuario>`. En el MVP esa tabla no guarda nada más.
 - Restablecer **no** revoca los hosts de esa persona: un conector tiene su propia credencial. Si la cuenta estuvo en otras manos, hay que revisarlos. DEV-009 lo muestra en la página de hosts y lo incluye en la guía del operador.
 
-Tras restaurar un backup también reviven los hosts revocados después de la copia. DEV-009 añade su revocación al procedimiento.
+**Restaurar un backup** devuelve todo al momento de la copia, también lo que se retiró después. Con la API parada, se restaura, se ejecuta `revoke-all-sessions` y solo entonces se arranca: si no, una sesión revocada serviría durante ese rato. El comando no puede saber qué más cambió, así que el operador revisa:
+
+| Revive | Qué hacer |
+|---|---|
+| Miembros expulsados y roles rebajados | Repasar miembros y roles de cada organización y repetir los cambios |
+| Contraseñas antiguas, quizá cambiadas porque alguien las conocía | `reset-password` a quien la cambiara después de la copia o, en la duda, a todos |
+| Hosts revocados y sus credenciales | Volver a revocarlos (DEV-009 lo añade al procedimiento) |
+
+DEV-020 incluye esta tabla en la guía de restauración.
 
 ### 6. Invitaciones
 
@@ -213,21 +231,22 @@ Un generador de claves propio que use la IP la pasa por `normalizeIP(request.ip)
 El proceso guarda, por cada flujo abierto, el id de la sesión, el usuario, la organización y la hora de la última comprobación correcta. "Permiso" significa que la sesión existe, no ha caducado, no pasa de 30 días y la membresía sigue. No se usa `getSession`, porque renovaría sesiones abandonadas en una pestaña.
 
 1. **Leer eventos y comprobar el permiso es la misma consulta**: parte de `auth_sessions`, une `organization_members` y añade `events` con `LEFT JOIN`. Ninguna fila significa que no hay permiso, y el flujo se cierra; una fila sin evento, que no hay novedades. Así, ningún evento leído después de una revocación llega a emitirse.
-2. **Cada 2 s**, una consulta comprueba todos los flujos y cierra los que ya no tienen permiso.
+2. **Cada 1,5 s**, una consulta comprueba todos los flujos y cierra los que ya no tienen permiso. Si falla o agota su tiempo, se repite a los 250 ms. Así, un fallo aislado no corta nada: hay tiempo para un segundo intento completo antes del límite del paso 4.
 3. **Tiempo máximo de 1 s** en ambas, contando la espera de una conexión del pool.
 4. **Un temporizador independiente**, cada 500 ms, cierra todo flujo cuya última comprobación correcta tenga más de 4 s, contados desde que **empezó** esa consulta. No depende de que ninguna consulta termine. Peor caso: 4,5 s.
 
-Cerrar es destruir la conexión, no esperar a que se vacíe lo pendiente. Al reconectar, el navegador recibe 401 o 404, y `EventSource` deja de intentarlo.
+Cerrar es destruir la conexión, no esperar a que se vacíe lo pendiente. Al reconectar tras una revocación, el navegador recibe 401 o 404, y `EventSource` deja de intentarlo. También se cierra para siempre ante un 500 o un 503, así que la web vuelve a abrirlo ella misma (rest.md, flujo de eventos).
 
 ### 10. Registros sin secretos
 
 `DrizzleQueryError` repite los parámetros de la consulta en `message`, `stack` y `params`, y PostgreSQL los repite en `detail` ✔. Un fallo al guardar una sesión escribiría su token, y al registrar a alguien, el hash de su contraseña.
 
-- **Un solo serializador de errores**, para Fastify y para el `logger` de Better Auth, con lista de campos permitidos: clase, `code`, `constraint`, `table`, `requestId` y las líneas de `stack` que empiezan por `at`. Nunca `message`, `query`, `params`, `detail`, `where` ni `cause` sin pasar por él.
+- **Un solo serializador de errores**, para Fastify y para el `logger` de Better Auth, con lista de campos permitidos: clase, `code`, `constraint`, `table`, `requestId` y los marcos de `stack`. Nunca `message`, `query`, `params`, `detail`, `where` ni `cause` sin pasar por él.
+- **Los marcos** se obtienen quitando de `stack` todo hasta el final de `message`, y quedándose con las líneas siguientes que empiezan por `at`. Si `message` está vacío o no aparece en `stack`, se omite entero. Filtrar solo por la forma de la línea no sirve: un parámetro con saltos de línea puede imitarla, incluso con `:línea:columna` ✔.
 - El `logger` de Better Auth registra solo el nivel y los errores serializados. Su texto se descarta, porque incluye correos ✔.
 - No se registran cuerpos, cookies, `Authorization`, `Set-Cookie` ni la query.
 
-**Lo que no pertenece a una organización** no cabe en `audit_entries`, que exige `org_id`. Va al registro estructurado con `event`, `userId` si se conoce, `requestId` e IP, y **sin correo**: `auth.registered`, `auth.signed_in`, `auth.sign_in_failed`, `auth.signed_out`, `auth.password_changed`, `auth.password_reset`, `auth.reset_link_issued`, `auth.sessions_revoked`, `auth.rate_limited`.
+**Lo que no pertenece a una organización** no cabe en `audit_entries`, que exige `org_id`. Va al registro estructurado con `event`, `userId` si se conoce, `requestId` e IP, y **sin correo**: `auth.registered`, `auth.signed_in`, `auth.sign_in_failed`, `auth.signed_out`, `auth.password_changed`, `auth.password_reset`, `auth.reset_link_issued`, `auth.sessions_revoked`, `auth.session_sweep_failed`, `auth.rate_limited`.
 
 ### Diferencias con PROJECT.md
 
@@ -290,7 +309,7 @@ Salvo las indicadas como nulas, todas son `NOT NULL`. `created_at` y `updated_at
 - En contra: en `invite_only`, cualquier usuario puede crear una organización e invitar, así que puede traer a otras personas a la instancia.
 - En contra: el hash es scrypt con N=16384, r=16, p=1 (leído en el código), por debajo de lo que recomienda OWASP para scrypt. Lo compensan en parte los 12 caracteres mínimos y el límite de intentos. Cambiarlo es posible con `emailAndPassword.password`, pero obliga a convivir con los hashes antiguos.
 - En contra: 30 intentos por correo permiten molestar a alguien impidiéndole entrar un rato. No afecta a sus sesiones abiertas.
-- En contra: cerrar los flujos cuando no se puede comprobar el permiso significa que una caída de PostgreSQL de más de 4 s desconecta a todos. Reconectan solos.
+- En contra: cerrar los flujos cuando no se puede comprobar el permiso significa que una caída de PostgreSQL de más de 4 s desconecta a todos. `EventSource` no se recupera solo de un 503: la web debe reabrir el flujo y cargar los datos de nuevo cuando la API responda.
 - El contador de peticiones se reinicia con la API y no se comparte entre procesos.
 - Better Auth publica parches a menudo. Cada actualización repite las pruebas de abajo, porque parte del diseño depende de su comportamiento interno.
 - Las licencias de sus dependencias en la prueba son MIT, ISC, BSD-3-Clause y Apache-2.0, admitidas por ADR-007. Ninguna trae scripts de instalación.
@@ -316,12 +335,13 @@ En DEV-005, con PostgreSQL real y a través de HTTP:
 13. Un token de dispositivo no sirve en rutas humanas, ni una cookie en `/connector/*`.
 14. Sesión cerrada, contraseña restablecida, expulsión y sesión de más de 30 días: la petición siguiente falla.
 15. **Entrar durante un cambio o restablecimiento de contraseña**, deteniendo la ejecución en dos puntos: entre la verificación y la creación de la sesión, y entre el borrado de sesiones y la escritura del hash. No queda ninguna sesión obtenida con la contraseña antigua.
-16. Emitir un enlace de restablecimiento cierra las sesiones y anula los anteriores. Restablecer o cambiar la contraseña anula los que queden.
-17. En DEV-008, el flujo SSE se corta en ≤ 5 s tras una revocación: con la base de datos normal, con consultas bloqueadas y con el pool agotado. Un evento creado justo después de la expulsión no se emite.
-18. Pasado `updateAge`, la respuesta incluye `Set-Cookie`.
-19. Con `https`, la cookie se llama `__Host-crewboard.session_token` y lleva `Secure`, `Path=/` y ningún `Domain`, al entrar, al renovarse, al cambiar la contraseña y al salir.
-20. A través de un proxy, dos clientes tienen contadores distintos, y `X-Forwarded-For` o `X-Crewboard-Client-Ip` enviados por el cliente no cambian el suyo. Dos direcciones del mismo /64 comparten contador.
-21. La API no arranca con cada configuración que prohíben los puntos 1, 2 y 4, también con `NODE_ENV=development`.
-22. Se fuerza un fallo SQL al crear una sesión, una cuenta y una invitación. Ni los registros, incluido el de Better Auth, ni las respuestas contienen el token, el hash ni el correo.
-23. Tras `revoke-all-sessions`, ninguna sesión, enlace ni invitación anterior sirve.
-24. Con la versión instalada: el token de sesión sin firma no autentica, y las columnas de OAuth siguen vacías.
+16. **Emitido un enlace de restablecimiento**, la contraseña antigua no entra, ninguna sesión anterior puede cambiarla y el enlace sigue sirviendo. También si un cambio de contraseña o una entrada estaban en curso al ejecutar el comando. Los enlaces anteriores no sirven. Restablecer o cambiar la contraseña anula los que queden.
+17. Si el segundo borrado de sesiones falla una vez, se completa y responde 204. Si falla siempre: 503, sin cookie y con `auth.session_sweep_failed`.
+18. En DEV-008, el flujo SSE se corta en ≤ 5 s tras una revocación: con la base de datos normal, con consultas bloqueadas y con el pool agotado. Una sola comprobación fallida no corta ningún flujo. Un evento creado justo después de la expulsión no se emite.
+19. Pasado `updateAge`, la respuesta incluye `Set-Cookie`.
+20. Con `https`, la cookie se llama `__Host-crewboard.session_token` y lleva `Secure`, `Path=/` y ningún `Domain`, al entrar, al renovarse, al cambiar la contraseña y al salir.
+21. A través de un proxy, dos clientes tienen contadores distintos, y `X-Forwarded-For` o `X-Crewboard-Client-Ip` enviados por el cliente no cambian el suyo. Dos direcciones del mismo /64 comparten contador.
+22. La API no arranca con cada configuración que prohíben los puntos 1, 2 y 4, también con `NODE_ENV=development`.
+23. Se fuerza un fallo SQL al crear una sesión, una cuenta y una invitación, también con un valor de varias líneas que imita un marco de `stack`. Ni los registros, incluido el de Better Auth, ni las respuestas contienen el token, el hash ni el correo.
+24. Tras `revoke-all-sessions`, ninguna sesión, enlace ni invitación anterior sirve.
+25. Con la versión instalada: el token de sesión sin firma no autentica, y las columnas de OAuth siguen vacías.

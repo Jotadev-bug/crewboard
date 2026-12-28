@@ -43,6 +43,8 @@ PostgreSQL no disponible: 503 `unavailable`. Cualquier otro fallo: 500 `internal
 | `POST /auth/reset-password` | Token del operador | `ResetPasswordRequest` | 204. Cierra todas y anula otros enlaces; no inicia sesión |
 | `GET /me` | Sesión | — | 200 `MeResponse` |
 
+`GET /me` responde 200 o 401 solo si pudo comprobar la sesión. Si no, 503 `unavailable` o 500 `internal_error`, y **no significa que la sesión haya terminado**: la web conserva la página con un aviso de datos antiguos, no lleva a la pantalla de entrada y vuelve a preguntar con espera creciente.
+
 | Caso | Código |
 |---|---|
 | Correo o contraseña incorrectos, o contraseña actual incorrecta | 401 `invalid_credentials`. Igual para un correo inexistente |
@@ -51,6 +53,7 @@ PostgreSQL no disponible: 503 `unavailable`. Cualquier otro fallo: 500 `internal
 | Registro con un token para otro correo | 403 `invitation_email_mismatch` |
 | Correo ya registrado | 409 `email_taken` |
 | Token de restablecimiento usado, caducado o inventado | 404 `reset_token_invalid` |
+| Contraseña cambiada, pero no se pudieron cerrar todas las sesiones | 503 `unavailable`, sin cookie. La contraseña nueva ya vale (ADR-002, punto 2) |
 
 El token de invitación se comprueba siempre que venga, también en `open`, y antes que el correo. Registrarse no consume la invitación: la web llama después a `/invitations/accept`.
 
@@ -177,13 +180,21 @@ Del más nuevo al más antiguo, por `(created_at, id)`. `before` es el id del ú
 
 | Caso | Respuesta |
 |---|---|
-| Sin `after` ni `Last-Event-ID` | Empieza en el presente. Lo primero que envía es un bloque `id:` con el cursor actual |
+| Sin `after` ni `Last-Event-ID` | Empieza en el presente. El servidor lee el cursor actual **antes de enviar las cabeceras** y lo envía en un primer bloque `id:`. Así, todo cambio posterior al aviso de apertura llega por el flujo |
 | `after` mal formado y sin `Last-Event-ID` | 400 `validation_failed` |
 | `Last-Event-ID` presente | Manda sobre `after`. Si está mal formado, `resync` |
 | Cursor purgado o posterior al último | 200 con `resync` y cierre (ADR-004) |
 | Sin sesión, sin membresía o demasiadas aperturas | 401, 404 o 429 |
+| No se puede leer la base de datos u otro fallo al abrir | 503 `unavailable` o 500 `internal_error` |
 
-Ante un 400, 401, 404 o 429, `EventSource` se cierra para siempre y no dice el motivo. La web lo averigua con `GET /me` y `GET /organizations` y, si sigue teniendo acceso, vuelve a empezar tras una espera creciente.
+Si se corta la red, `EventSource` reconecta solo. Ante **cualquier** respuesta que no sea 200, incluidos el 500, el 503 y los errores del proxy, se cierra para siempre (`readyState` `CLOSED`) y no dice el motivo. Entonces la web pregunta a `GET /me`:
+
+| `GET /me` | La web |
+|---|---|
+| 5xx o sin respuesta | Mantiene los datos con el aviso y repite: 1 s, luego el doble hasta 30 s, con variación aleatoria |
+| 401 | Lleva a la pantalla de entrada |
+| 200, y `GET /organizations` ya no incluye esta | Sale de la organización |
+| 200, y la incluye | Repite el orden de carga completo y abre un flujo nuevo. Si vuelve a cerrarse, sigue con la misma espera creciente, que solo se reinicia tras un minuto abierto |
 
 **Orden de carga.** El cursor solo cubre lo que se lee **después** de obtenerlo:
 
