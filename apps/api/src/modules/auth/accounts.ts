@@ -11,6 +11,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type { RegistrationMode } from '../../config.js';
 import type { Db } from '../../database.js';
 import { ApiError } from '../../errors.js';
+import { createQueue } from '../../one-at-a-time.js';
 import { findRedeemable } from '../organizations/invitations.js';
 import { type Auth, createAuth } from './better-auth.js';
 import { isTooOld, sweepSessions } from './sessions.js';
@@ -55,6 +56,11 @@ export function createAccountService(options: AccountOptions) {
   const { db } = options;
   // The library reports whose password a link reset only through its callback.
   const resetOf = new AsyncLocalStorage<{ userId?: string }>();
+  // Registering, it replaces the cause of a failure with its own error and only logs the cause.
+  const failureOf = new AsyncLocalStorage<{ cause?: Error }>();
+  // The library checks the session and the old password before it writes. Without a queue, a change
+  // that had passed both would undo another change, or outlive the closing of every session.
+  const inOrder = createQueue();
 
   const sweep = async (userId: string, keepToken?: string) => {
     try {
@@ -69,7 +75,11 @@ export function createAccountService(options: AccountOptions) {
     db,
     publicBaseUrl: options.publicOrigin,
     authSecret: options.authSecret,
-    log: options.logLibraryErrors,
+    log: (level, errors) => {
+      const failure = failureOf.getStore();
+      if (failure && errors[0]) failure.cause = errors[0];
+      options.logLibraryErrors(level, errors);
+    },
     onPasswordReset: async (userId) => {
       const reset = resetOf.getStore();
       if (reset) reset.userId = userId;
@@ -96,6 +106,41 @@ export function createAccountService(options: AccountOptions) {
     return sent.getSetCookie();
   };
 
+  /** Why the library refused the session: it answers 401 also when it could not read it. */
+  const refusalOf = async (headers: Headers): Promise<ApiError> => {
+    try {
+      const alive = await auth.api.getSession({ headers, query: { disableRefresh: true } });
+      return new ApiError(alive ? 'unavailable' : 'unauthenticated');
+    } catch (cause) {
+      return new ApiError('unavailable', { cause });
+    }
+  };
+
+  const changePassword = async (
+    userId: string,
+    { currentPassword, newPassword }: ChangePasswordRequest,
+    headers: Headers,
+  ): Promise<string[]> => {
+    let result;
+    try {
+      result = await auth.api.changePassword({
+        body: { currentPassword, newPassword, revokeOtherSessions: true },
+        headers,
+        returnHeaders: true,
+      });
+    } catch (error) {
+      const code = libraryCodeOf(error);
+      // The second one: the operator has just cleared the password.
+      if (code === 'INVALID_PASSWORD' || code === 'CREDENTIAL_ACCOUNT_NOT_FOUND') {
+        throw new ApiError('invalid_credentials');
+      }
+      if (isAPIError(error) && error.statusCode === 401) throw await refusalOf(headers);
+      throw error;
+    }
+    await sweep(userId, result.response.token ?? undefined);
+    return result.headers.getSetCookie();
+  };
+
   return {
     async register(input: RegisterRequest, headers: Headers): Promise<SignedIn> {
       const { email, displayName, password, invitationToken } = input;
@@ -109,21 +154,23 @@ export function createAccountService(options: AccountOptions) {
         throw new ApiError('registration_closed');
       }
       if (await emailExists(email)) throw new ApiError('email_taken');
+      const failure: { cause?: Error } = {};
       try {
-        const result = await auth.api.signUpEmail({
-          body: { email, password, name: displayName },
-          headers,
-          returnHeaders: true,
-        });
+        const result = await failureOf.run(failure, () =>
+          auth.api.signUpEmail({
+            body: { email, password, name: displayName },
+            headers,
+            returnHeaders: true,
+          }),
+        );
         return {
           person: toPerson(result.response.user),
           cookies: result.headers.getSetCookie(),
         };
       } catch (error) {
-        // The library hides the reason: either two registrations at once or a database failure,
-        // in which case this query fails as well.
+        // Two registrations at once.
         if (isAPIError(error) && (await emailExists(email))) throw new ApiError('email_taken');
-        throw error;
+        throw failure.cause ?? error;
       }
     },
 
@@ -186,35 +233,17 @@ export function createAccountService(options: AccountOptions) {
       return current ? { userId: current.user.id, cookies } : { cookies };
     },
 
-    async revokeSessions(userId: string, headers: Headers): Promise<string[]> {
-      await db.delete(authSessions).where(eq(authSessions.userId, userId));
-      return clearedCookies(headers);
-    },
+    revokeSessions: (userId: string, headers: Headers): Promise<string[]> =>
+      inOrder(userId, async () => {
+        await db.delete(authSessions).where(eq(authSessions.userId, userId));
+        return clearedCookies(headers);
+      }),
 
-    async changePassword(
+    changePassword: (
       userId: string,
-      { currentPassword, newPassword }: ChangePasswordRequest,
+      input: ChangePasswordRequest,
       headers: Headers,
-    ): Promise<string[]> {
-      let result;
-      try {
-        result = await auth.api.changePassword({
-          body: { currentPassword, newPassword, revokeOtherSessions: true },
-          headers,
-          returnHeaders: true,
-        });
-      } catch (error) {
-        const code = libraryCodeOf(error);
-        // The second one: the operator has just cleared the password.
-        if (code === 'INVALID_PASSWORD' || code === 'CREDENTIAL_ACCOUNT_NOT_FOUND') {
-          throw new ApiError('invalid_credentials');
-        }
-        if (isAPIError(error) && error.statusCode === 401) throw new ApiError('unauthenticated');
-        throw error;
-      }
-      await sweep(userId, result.response.token ?? undefined);
-      return result.headers.getSetCookie();
-    },
+    ): Promise<string[]> => inOrder(userId, () => changePassword(userId, input, headers)),
 
     /** Closes every session and does not open one. Returns whose password it was. */
     async resetPassword({ token, newPassword }: ResetPasswordRequest): Promise<string | undefined> {

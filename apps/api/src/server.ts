@@ -4,6 +4,8 @@ import { connect } from './database.js';
 import { serializeError } from './logging.js';
 import { deleteExpired } from './modules/auth/sessions.js';
 
+/** Docker kills the process after 10 seconds. */
+const EXIT_DEADLINE_MS = 9_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 async function main(): Promise<void> {
@@ -19,9 +21,12 @@ async function main(): Promise<void> {
   const timer = setInterval(cleanUp, DAY_MS);
   app.addHook('onClose', () => clearInterval(timer));
 
-  for (const signal of ['SIGINT', 'SIGTERM'] as const) {
-    process.once(signal, () => void app.close());
-  }
+  const stop = () => {
+    // A query may outlive the request that started it. PostgreSQL undoes what was not committed.
+    setTimeout(() => process.exit(1), EXIT_DEADLINE_MS).unref();
+    void app.close();
+  };
+  for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, stop);
   try {
     await app.listen({ host: config.host, port: config.port });
   } catch (error) {

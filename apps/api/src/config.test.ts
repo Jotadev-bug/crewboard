@@ -11,7 +11,7 @@ const local = {
 const published = {
   ...local,
   PUBLIC_BASE_URL: 'https://crewboard.example.test',
-  TRUSTED_PROXIES: '10.0.0.5, 172.16.0.0/12,fd00::/8',
+  TRUSTED_PROXIES: '10.0.0.5, 172.16.0.0/12,fd00::/16',
 };
 
 describe('loadConfig', () => {
@@ -31,7 +31,7 @@ describe('loadConfig', () => {
   it('accepts a published instance behind a proxy', () => {
     expect(loadConfig(published)).toMatchObject({
       publicOrigin: 'https://crewboard.example.test',
-      trustedProxies: ['10.0.0.5', '172.16.0.0/12', 'fd00::/8'],
+      trustedProxies: ['10.0.0.5', '172.16.0.0/12', 'fd00::/16'],
     });
   });
 
@@ -79,6 +79,13 @@ describe('loadConfig', () => {
       'proxy.example.test',
       '10.0.0.1,',
       '10.0.0.1/8/8',
+      '0.0.0.0/1,128.0.0.0/1',
+      '10.0.0.0/7',
+      '::/1,8000::/1',
+      '2000::/15',
+      // It includes ::ffff:0:0/96, which is every IPv4 address.
+      '::/16',
+      '::1/80',
       '2',
     ].flatMap((value): [string, Record<string, string>][] => [
       [`TRUSTED_PROXIES=${value}`, { ...published, TRUSTED_PROXIES: value }],

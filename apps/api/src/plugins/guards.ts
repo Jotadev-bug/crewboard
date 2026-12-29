@@ -17,6 +17,9 @@ declare module 'fastify' {
   }
 }
 
+/** Clients that each limit remembers. Past them, it forgets the one that came longest ago. */
+const REMEMBERED_CLIENTS = 20_000;
+
 export type Guard = (request: FastifyRequest, reply: FastifyReply) => Promise<void>;
 
 /** From least to most. */
@@ -28,10 +31,11 @@ export function personOf(request: FastifyRequest): Person {
   return request.person;
 }
 
+/** In lower case, as PostgreSQL returns them: they are compared and used as keys. */
 export function paramOf(request: FastifyRequest, name: string): string {
   const parsed = IdSchema.safeParse((request.params as Record<string, unknown>)[name]);
   if (!parsed.success) throw new ApiError('not_found');
-  return parsed.data;
+  return parsed.data.toLowerCase();
 }
 
 /** Only what Better Auth needs. A client address sent by the client never gets here. */
@@ -63,7 +67,14 @@ export function createGuards(app: FastifyInstance, db: Db, accounts: AccountServ
     timeWindow: string,
     keyGenerator: NonNullable<CreateRateLimitOptions['keyGenerator']>,
   ): Guard => {
-    const count = app.createRateLimit({ max, timeWindow, keyGenerator });
+    // Each limit has its own store, which ignores the `cache` of the plugin. Its type omits it.
+    const options: CreateRateLimitOptions & { cache: number } = {
+      max,
+      timeWindow,
+      keyGenerator,
+      cache: REMEMBERED_CLIENTS,
+    };
+    const count = app.createRateLimit(options);
     return async (request, reply) => {
       const result = await count(request);
       if (result.isAllowed || !result.isExceeded) return;
@@ -95,8 +106,7 @@ export function createGuards(app: FastifyInstance, db: Db, accounts: AccountServ
           and(eq(organizationMembers.orgId, orgId), eq(organizationMembers.userId, person.id)),
         );
       if (!row) throw new ApiError('not_found');
-      const { userId } = request.params as { userId?: string };
-      const isSelf = orSelf && userId?.toLowerCase() === person.id;
+      const isSelf = orSelf && paramOf(request, 'userId') === person.id;
       if (!isAtLeast(row.role, minimum) && !isSelf) throw new ApiError('forbidden');
       request.memberRole = row.role;
     };
@@ -106,6 +116,9 @@ export function createGuards(app: FastifyInstance, db: Db, accounts: AccountServ
     member,
     /** One counter per call, so each route that needs its own must call it. */
     perIp: (max: number, timeWindow: string) => limit(max, timeWindow, ipOf),
+    /** After `session`. */
+    perPerson: (max: number, timeWindow: string) =>
+      limit(max, timeWindow, (request) => personOf(request).id),
     /** After validating the body. */
     perEmail: (max: number, timeWindow: string) =>
       limit(max, timeWindow, (request) => (request.body as { email: string }).email),

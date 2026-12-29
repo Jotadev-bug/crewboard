@@ -254,6 +254,21 @@ describeWithDatabase('members and roles', () => {
     ]);
   });
 
+  it('accepts the same identifiers in upper case', async () => {
+    const { orgId, owner, member, viewer } = await team();
+    const upper = (id: string) => id.toUpperCase();
+    const base = `/organizations/${upper(orgId)}/members/${upper(member.userId)}`;
+    const patched = await owner.patch(base, { expectedRole: 'member', role: 'viewer' });
+    expect(patched.status).toBe(200);
+    const itself = { reassignTasksTo: upper(member.userId) };
+    expect(codeOf(await owner.post(`${base}/remove`, itself))).toBe('assignee_not_member');
+    const removed = await owner.post(`${base}/remove`, { reassignTasksTo: upper(viewer.userId) });
+    expect(removed.status).toBe(204);
+    expect(await roleOf(orgId, member)).toBeUndefined();
+    const leaving = `/organizations/${orgId}/members/${upper(viewer.userId)}/remove`;
+    expect((await viewer.post(leaving, { reassignTasksTo: null })).status).toBe(204);
+  });
+
   it('refuses to give the tasks to whoever leaves or is not a member', async () => {
     const { orgId, owner, member } = await team();
     const outsider = await h.register();

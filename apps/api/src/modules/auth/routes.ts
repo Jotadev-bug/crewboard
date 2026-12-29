@@ -58,7 +58,14 @@ export function authRoutes(app: FastifyInstance, accounts: AccountService, guard
 
   app.post(
     '/auth/change-password',
-    { onRequest: [guards.session, guards.perIp(5, '1 minute')] },
+    {
+      onRequest: [
+        guards.session,
+        guards.perIp(5, '1 minute'),
+        // Whoever steals a session could try passwords from many addresses.
+        guards.perPerson(10, '15 minutes'),
+      ],
+    },
     async (request, reply) => {
       const input = parseBody(ChangePasswordRequestSchema, request.body);
       const { id } = personOf(request);

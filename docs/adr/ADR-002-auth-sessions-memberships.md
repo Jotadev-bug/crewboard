@@ -259,10 +259,13 @@ Lo aplica Fastify, con contador en memoria. Se fija `@fastify/rate-limit` 11.3.1
 
 Un generador de claves propio que use la IP la pasa por `normalizeIP(request.ip)`, que exporta el paquete. El que trae por defecto ya lo hace; uno propio con `request.ip` daría a cada dirección IPv6 de un mismo cliente su propio contador.
 
+`change-password` se cuenta además por usuario porque comprueba la contraseña actual: quien robe una sesión podría probar contraseñas desde muchas IP. Si agota ese límite, el dueño aún puede echarlo con `revoke-sessions`, que tiene otro contador.
+
 | Ruta | Límite inicial |
 |---|---|
 | `auth/sign-in` | 10/min por IP y 30 cada 15 min por correo |
-| `auth/register`, `auth/reset-password`, `auth/change-password` | 5/min por IP |
+| `auth/register`, `auth/reset-password` | 5/min por IP |
+| `auth/change-password` | 5/min por IP y 10 cada 15 min por usuario |
 | `invitations/preview`, `invitations/accept` | 10/min por IP |
 | Crear invitaciones | 30/hora por organización |
 | Resto de mutaciones | 120/min por usuario |

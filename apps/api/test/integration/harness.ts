@@ -243,6 +243,7 @@ export async function pauseOn(
   table: string,
   event: 'insert' | 'update' | 'delete',
   when = 'true',
+  level: 'row' | 'statement' = 'row',
 ): Promise<{ reached: () => Promise<void>; release: () => Promise<void> }> {
   const key = randomInt(1, 2 ** 31 - 1);
   const name = `pause_${key}`;
@@ -254,7 +255,7 @@ export async function pauseOn(
       return case when tg_op = 'DELETE' then old else new end;
     end $$`);
   await client.query(
-    `create trigger ${name} before ${event} on ${table} for each row execute function ${name}()`,
+    `create trigger ${name} before ${event} on ${table} for each ${level} execute function ${name}()`,
   );
   return {
     async reached() {
@@ -282,12 +283,16 @@ export async function failOn(
   pool: Pool,
   table: string,
   event: 'insert' | 'update' | 'delete',
-  { when = 'true', level = 'row' }: { when?: string; level?: 'row' | 'statement' } = {},
+  {
+    when = 'true',
+    level = 'row',
+    code = 'P0001',
+  }: { when?: string; level?: 'row' | 'statement'; code?: string } = {},
 ): Promise<() => Promise<void>> {
   const name = `fail_${randomInt(1, 2 ** 31 - 1)}`;
   await pool.query(`create function ${name}() returns trigger language plpgsql as $$
     begin
-      if ${when} then raise exception 'forced failure'; end if;
+      if ${when} then raise exception 'forced failure' using errcode = '${code}'; end if;
       return case when tg_op = 'DELETE' then old else new end;
     end $$`);
   await pool.query(

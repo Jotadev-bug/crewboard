@@ -1,4 +1,6 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { setTimeout as sleep } from 'node:timers/promises';
+import type { Pool } from 'pg';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   type App,
   Browser,
@@ -8,6 +10,7 @@ import {
   type Harness,
   PASSWORD,
   pauseOn,
+  type Reply,
   rowsOf,
   tokenOf,
   uniqueEmail,
@@ -355,6 +358,105 @@ describeWithDatabase('accounts and sessions', () => {
       expect(JSON.parse(line ?? '{}')).toMatchObject({ userId: person.userId });
       expect((await signIn(h.app, person.email, NEW_PASSWORD)).reply.status).toBe(200);
     });
+  });
+
+  describe('someone else is changing the password with a stolen session', () => {
+    /** Stops the thief once their session and the old password have been accepted. */
+    const thiefChanging = async (person: Browser) => {
+      const sequence = `first_deletion_${person.userId.replaceAll('-', '')}`;
+      await h.pool.query(`create sequence ${sequence}`);
+      const pause = await pauseOn(
+        h.pool,
+        'auth_sessions',
+        'delete',
+        `nextval('${sequence}') = 1`,
+        'statement',
+      );
+      const thief = person.moved();
+      const reply = thief.post('/auth/change-password', {
+        currentPassword: PASSWORD,
+        newPassword: 'the thief chose this one',
+      });
+      await pause.reached();
+      return {
+        thief,
+        /** Lets the thief go on once `request` has finished, or is waiting for them. */
+        finishAfter: async (request: Promise<Reply<unknown>>) => {
+          await Promise.race([request, sleep(700)]);
+          await pause.release();
+          return Promise.all([reply, request]);
+        },
+      };
+    };
+
+    it('and the person changes it: a change that answered 204 is not undone', async () => {
+      const person = await h.register();
+      const { finishAfter } = await thiefChanging(person);
+      const [first, second] = await finishAfter(
+        person.post('/auth/change-password', {
+          currentPassword: PASSWORD,
+          newPassword: NEW_PASSWORD,
+        }),
+      );
+      // One at a time, in order of arrival: whoever comes second finds their session closed.
+      expect(first.status).toBe(204);
+      expect(second).toMatchObject({ status: 401, body: { error: { code: 'unauthenticated' } } });
+      expect((await signIn(h.app, person.email, NEW_PASSWORD)).reply.status).toBe(401);
+      expect(await sessionsOf(person.userId)).toHaveLength(1);
+    });
+
+    it('and the person closes every session: none survives', async () => {
+      const person = await h.register();
+      const { thief, finishAfter } = await thiefChanging(person);
+      const [, revoked] = await finishAfter(person.post('/auth/revoke-sessions'));
+      expect(revoked.status).toBe(204);
+      expect(await sessionsOf(person.userId)).toEqual([]);
+      expect((await thief.get('/me')).status).toBe(401);
+    });
+  });
+
+  // The library reads the session again and hides why it could not: it always answers 401.
+  describe('change-password when the session cannot be read again', () => {
+    const changeFailing = async (person: Browser, failing: number[]) => {
+      const { $client } = h.app.database.db as unknown as { $client: Pool };
+      const query = $client.query.bind($client) as (...args: unknown[]) => unknown;
+      let reads = 0;
+      const spy = vi.spyOn($client, 'query').mockImplementation(((...args: unknown[]) => {
+        const { text = '' } = args[0] as { text?: string };
+        if (/^select .* from "auth_sessions"/.test(text) && failing.includes((reads += 1))) {
+          return Promise.reject(Object.assign(new Error('lost'), { code: 'ECONNRESET' }));
+        }
+        return query(...args);
+      }) as never);
+      const reply = await person.post('/auth/change-password', {
+        currentPassword: PASSWORD,
+        newPassword: NEW_PASSWORD,
+      });
+      spy.mockRestore();
+      return reply;
+    };
+
+    it.each([
+      ['once', [2]],
+      ['from then on', [2, 3, 4, 5]],
+    ])('answers 503 if the database fails %s', async (_name, failing) => {
+      const person = await h.register();
+      const reply = await changeFailing(person, failing);
+      expect(reply).toMatchObject({ status: 503, body: { error: { code: 'unavailable' } } });
+      expect((await person.get('/me')).status).toBe(200);
+      expect((await signIn(h.app, person.email)).reply.status).toBe(200);
+    });
+  });
+
+  it('answers 503 if creating the user runs out of time', async () => {
+    const restore = await failOn(h.pool, 'users', 'insert', { code: '57014' });
+    const reply = await new Browser(h.app).post('/auth/register', {
+      email: uniqueEmail(),
+      displayName: 'Ana',
+      password: PASSWORD,
+    });
+    await restore();
+    expect(reply).toMatchObject({ status: 503, body: { error: { code: 'unavailable' } } });
   });
 
   it('uses a __Host- cookie with https at every step', async () => {

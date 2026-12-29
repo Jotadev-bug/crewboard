@@ -1,4 +1,4 @@
-import { isIP } from 'node:net';
+import { BlockList, isIP } from 'node:net';
 
 export type RegistrationMode = 'invite_only' | 'open';
 
@@ -35,15 +35,28 @@ function parseOrigin(value: string | undefined): URL | undefined {
   return isOrigin && ['http:', 'https:'].includes(url.protocol) ? url : undefined;
 }
 
+/** Whole /8 (IPv4) and /16 (IPv6) at most. Two halves of the Internet would add up to all of it. */
+const MIN_PREFIX = { 4: 8, 6: 16 };
+
+/** ::ffff:0:0/96 is every IPv4 address, so a range of IPv6 must not include it. */
+function includesIPv4(address: string, prefix: number): boolean {
+  const range = new BlockList();
+  range.addSubnet(address, prefix, 'ipv6');
+  return range.check('::ffff:0:0', 'ipv6');
+}
+
 /** False for anything that would trust every client, not only a proxy. */
 function isProxyRange(entry: string): boolean {
   const [address = '', prefix, ...rest] = entry.split('/');
   const version = isIP(address);
   if (version === 0 || rest.length > 0 || address.includes('%')) return false;
-  // ::ffff:0:0/96 is every IPv4 address. A proxy seen that way matches its plain IPv4 form.
+  // A proxy seen that way matches its plain IPv4 form.
   if (version === 6 && new URL(`http://[${address}]`).hostname.startsWith('[::ffff:')) return false;
   if (prefix === undefined) return true;
-  return /^[1-9]\d{0,2}$/.test(prefix) && Number(prefix) <= (version === 4 ? 32 : 128);
+  if (!/^[1-9]\d{0,2}$/.test(prefix)) return false;
+  const bits = Number(prefix);
+  if (version === 4) return bits >= MIN_PREFIX[4] && bits <= 32;
+  return bits >= MIN_PREFIX[6] && bits <= 128 && !includesIPv4(address, bits);
 }
 
 /**
@@ -83,7 +96,9 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   const proxies = env['TRUSTED_PROXIES']?.trim() ?? '';
   const trustedProxies = proxies === '' ? [] : proxies.split(',').map((entry) => entry.trim());
   if (!trustedProxies.every(isProxyRange)) {
-    problems.push('TRUSTED_PROXIES must be a comma-separated list of IPs or CIDR ranges, not all.');
+    problems.push(
+      'TRUSTED_PROXIES must be a comma-separated list of IPs or CIDR ranges, /8 or smaller (/16 in IPv6).',
+    );
   } else if (trustedProxies.length === 0 && !isLocal) {
     problems.push('TRUSTED_PROXIES is required unless PUBLIC_BASE_URL is localhost.');
   }

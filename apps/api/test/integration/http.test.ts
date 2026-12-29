@@ -219,6 +219,47 @@ describeWithDatabase('the rules every route follows', () => {
       expect(limited(replies)).toEqual(onlyLast(30));
     });
 
+    it('10 changes of password per person, from any address', async () => {
+      const person = await h.register();
+      const replies = await attempts(11, () =>
+        person.moved().post('/auth/change-password', {
+          currentPassword: 'not this one',
+          newPassword: 'another long password',
+        }),
+      );
+      expect(limited(replies)).toEqual(onlyLast(10));
+      expect((await person.post('/auth/revoke-sessions')).status).toBe(204);
+    });
+
+    it('does not count the same organization twice for writing its id differently', async () => {
+      const owner = await h.register();
+      const orgId = await h.createOrg({ owner });
+      let i = 0;
+      const replies = await attempts(31, () =>
+        owner.post(`/organizations/${(i += 1) % 2 ? orgId : orgId.toUpperCase()}/invitations`, {
+          email: uniqueEmail(),
+          role: 'member',
+        }),
+      );
+      expect(limited(replies)).toEqual(onlyLast(30));
+    });
+
+    it('remembers a client after thousands of others', async () => {
+      const statusOf = async (remoteAddress: string) => {
+        const { statusCode } = await h.app.inject({
+          method: 'POST',
+          url: '/api/v1/auth/reset-password',
+          remoteAddress,
+          headers: { origin: ORIGIN },
+        });
+        return statusCode;
+      };
+      for (let i = 0; i < 5; i += 1) await statusOf('198.51.100.77');
+      // The store of the plugin keeps 5000 clients unless told otherwise.
+      for (let i = 0; i < 6_000; i += 1) await statusOf(`172.16.${i >> 8}.${i & 255}`);
+      expect(await statusOf('198.51.100.77')).toBe(429);
+    }, 60_000);
+
     it('30 invitations per organization, that an outsider or a viewer cannot use up', async () => {
       const [owner, viewer, stranger] = await Promise.all([
         h.register(),

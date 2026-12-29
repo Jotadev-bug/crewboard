@@ -63,12 +63,12 @@ export function organizationRoutes(
     '/organizations/:orgId/members/:userId/remove',
     { onRequest: [session, mutation, member('admin', { orSelf: true })] },
     async (request, reply) => {
-      const input = parseBody(RemoveMemberRequestSchema, request.body);
+      const { reassignTasksTo } = parseBody(RemoveMemberRequestSchema, request.body);
       await members.remove(
         paramOf(request, 'orgId'),
         personOf(request).id,
         paramOf(request, 'userId'),
-        input,
+        reassignTasksTo?.toLowerCase() ?? null,
       );
       return reply.status(204).send();
     },

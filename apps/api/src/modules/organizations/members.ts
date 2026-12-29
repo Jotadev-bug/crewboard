@@ -15,7 +15,6 @@ import {
   MEMBER_ROLES,
   type MemberRole,
   type Organization,
-  type RemoveMemberRequest,
   type RunState,
   type UpdateMemberRequest,
 } from '@crewboard/protocol';
@@ -286,7 +285,7 @@ export function createMemberService(db: Db) {
       orgId: string,
       actorId: string,
       userId: string,
-      { reassignTasksTo }: RemoveMemberRequest,
+      reassignTasksTo: string | null,
     ): Promise<void> {
       const actor: Actor = { kind: 'user', id: actorId };
       const isLeaving = actorId === userId;

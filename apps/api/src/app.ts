@@ -16,6 +16,7 @@ import { createInvitationService } from './modules/organizations/invitations.js'
 import { createMemberService } from './modules/organizations/members.js';
 import { organizationRoutes } from './modules/organizations/routes.js';
 import { createGuards } from './plugins/guards.js';
+import { closePromptly } from './plugins/close.js';
 import { configureHttp } from './plugins/http.js';
 
 export interface AppOptions {
@@ -42,7 +43,8 @@ export async function buildApp({ config, db, logStream, onRoute }: AppOptions) {
   app.decorateRequest('person', null);
   app.decorateRequest('memberRole', null);
   configureHttp(app, config.publicOrigin);
-  await app.register(rateLimit, { global: false, cache: 20_000 });
+  closePromptly(app);
+  await app.register(rateLimit, { global: false });
 
   const accounts = createAccountService({
     db,
