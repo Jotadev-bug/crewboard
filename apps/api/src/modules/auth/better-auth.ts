@@ -4,12 +4,17 @@ import { betterAuth } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
+/** Set by the API with `request.ip`. The one a client may send is never passed on. */
+export const CLIENT_IP_HEADER = 'x-crewboard-client-ip';
+
 export interface AuthOptions {
   db: NodePgDatabase;
   publicBaseUrl: string;
   authSecret: string;
-  /** Receives the level only: the library's own text includes emails and SQL parameters. */
-  log: (level: string) => void;
+  /** Without the library's text, which includes emails. Serialize the errors before writing them. */
+  log: (level: string, errors: Error[]) => void;
+  /** Runs once the new password is committed. If it fails, so does the request. */
+  onPasswordReset?: (userId: string) => Promise<void>;
   /** Only the operator command defines it, so the web instance cannot issue reset links. */
   sendResetToken?: (token: string) => void;
 }
@@ -18,7 +23,14 @@ export interface AuthOptions {
  * Better Auth with the mandatory configuration of ADR-002, point 1. It is only a library here:
  * `auth.api.*` skips its origin check and rate limit, so every route that calls it needs ours.
  */
-export function createAuth({ db, publicBaseUrl, authSecret, log, sendResetToken }: AuthOptions) {
+export function createAuth({
+  db,
+  publicBaseUrl,
+  authSecret,
+  log,
+  onPasswordReset,
+  sendResetToken,
+}: AuthOptions) {
   const secure = new URL(publicBaseUrl).protocol === 'https:';
   return betterAuth({
     baseURL: publicBaseUrl,
@@ -44,6 +56,9 @@ export function createAuth({ db, publicBaseUrl, authSecret, log, sendResetToken 
       maxPasswordLength: LIMITS.passwordMax,
       revokeSessionsOnPasswordReset: true,
       resetPasswordTokenExpiresIn: 60 * 60,
+      ...(onPasswordReset && {
+        onPasswordReset: ({ user }: { user: { id: string } }) => onPasswordReset(user.id),
+      }),
       ...(sendResetToken && {
         sendResetPassword: async ({ token }: { token: string }) => sendResetToken(token),
       }),
@@ -54,9 +69,18 @@ export function createAuth({ db, publicBaseUrl, authSecret, log, sendResetToken 
       useSecureCookies: false,
       cookiePrefix: secure ? '__Host-crewboard' : 'crewboard',
       defaultCookieAttributes: { secure },
-      ipAddress: { ipAddressHeaders: ['x-crewboard-client-ip'] },
+      ipAddress: { ipAddressHeaders: [CLIENT_IP_HEADER] },
     },
-    logger: { log: (level) => log(level) },
+    logger: {
+      level: 'error',
+      log: (level, _message, ...args: unknown[]) =>
+        log(
+          level,
+          args.filter((arg) => arg instanceof Error),
+        ),
+    },
     telemetry: { enabled: false },
   });
 }
+
+export type Auth = ReturnType<typeof createAuth>;

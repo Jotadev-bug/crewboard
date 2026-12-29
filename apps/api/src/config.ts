@@ -1,0 +1,112 @@
+import { isIP } from 'node:net';
+
+export type RegistrationMode = 'invite_only' | 'open';
+
+const LOG_LEVELS = ['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'] as const;
+export type LogLevel = (typeof LOG_LEVELS)[number];
+
+export interface Config {
+  /** Origin of PUBLIC_BASE_URL, without a trailing slash. */
+  publicOrigin: string;
+  authSecret: string;
+  databaseUrl: string;
+  registrationMode: RegistrationMode;
+  /** IPs or CIDR ranges whose X-Forwarded-For is believed. */
+  trustedProxies: string[];
+  host: string;
+  port: number;
+  logLevel: LogLevel;
+}
+
+/** Its message names variables and never repeats their values, so it can be shown and logged. */
+export class ConfigError extends Error {
+  constructor(readonly problems: readonly string[]) {
+    super(`Invalid configuration:\n${problems.map((problem) => `- ${problem}`).join('\n')}`);
+  }
+}
+
+const EXAMPLE_SECRET = 'replace-with-random-secret';
+const LOCAL_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
+
+function parseOrigin(value: string | undefined): URL | undefined {
+  if (!value || !URL.canParse(value)) return undefined;
+  const url = new URL(value);
+  const isOrigin = url.href === `${url.origin}/`;
+  return isOrigin && ['http:', 'https:'].includes(url.protocol) ? url : undefined;
+}
+
+/** False for anything that would trust every client, not only a proxy. */
+function isProxyRange(entry: string): boolean {
+  const [address = '', prefix, ...rest] = entry.split('/');
+  const version = isIP(address);
+  if (version === 0 || rest.length > 0 || address.includes('%')) return false;
+  // ::ffff:0:0/96 is every IPv4 address. A proxy seen that way matches its plain IPv4 form.
+  if (version === 6 && new URL(`http://[${address}]`).hostname.startsWith('[::ffff:')) return false;
+  if (prefix === undefined) return true;
+  return /^[1-9]\d{0,2}$/.test(prefix) && Number(prefix) <= (version === 4 ? 32 : 128);
+}
+
+/**
+ * The checks do not depend on NODE_ENV: a deployment that forgets it must not become less strict
+ * (ADR-002, points 1, 2 and 4).
+ */
+export function loadConfig(env: NodeJS.ProcessEnv): Config {
+  const problems: string[] = [];
+
+  if (Object.keys(env).some((name) => /^BETTER_AUTH_/i.test(name))) {
+    problems.push('Remove every BETTER_AUTH_* variable: the library would read them on its own.');
+  }
+
+  const url = parseOrigin(env['PUBLIC_BASE_URL']);
+  const isLocal = url !== undefined && LOCAL_HOSTS.includes(url.hostname);
+  if (!url) {
+    problems.push('PUBLIC_BASE_URL must be an http(s) origin without path, such as https://host.');
+  } else if (url.protocol !== 'https:' && !isLocal) {
+    problems.push('PUBLIC_BASE_URL must use https unless it is localhost.');
+  }
+
+  const authSecret = env['AUTH_SECRET'] ?? '';
+  if (authSecret.length < 32 || authSecret.includes(EXAMPLE_SECRET)) {
+    problems.push('AUTH_SECRET must be a random value of at least 32 characters.');
+  }
+
+  const databaseUrl = env['DATABASE_URL'] ?? '';
+  if (!/^postgres(ql)?:\/\//i.test(databaseUrl)) {
+    problems.push('DATABASE_URL must start with postgresql:// or postgres://.');
+  }
+
+  const registrationMode = env['REGISTRATION_MODE'] || 'invite_only';
+  if (registrationMode !== 'invite_only' && registrationMode !== 'open') {
+    problems.push('REGISTRATION_MODE must be invite_only or open.');
+  }
+
+  const proxies = env['TRUSTED_PROXIES']?.trim() ?? '';
+  const trustedProxies = proxies === '' ? [] : proxies.split(',').map((entry) => entry.trim());
+  if (!trustedProxies.every(isProxyRange)) {
+    problems.push('TRUSTED_PROXIES must be a comma-separated list of IPs or CIDR ranges, not all.');
+  } else if (trustedProxies.length === 0 && !isLocal) {
+    problems.push('TRUSTED_PROXIES is required unless PUBLIC_BASE_URL is localhost.');
+  }
+
+  const port = Number(env['API_PORT'] || 3001);
+  if (!Number.isInteger(port) || port < 1 || port > 65_535) {
+    problems.push('API_PORT must be a port number.');
+  }
+
+  const logLevel = (env['LOG_LEVEL'] || 'info') as LogLevel;
+  if (!LOG_LEVELS.includes(logLevel)) {
+    problems.push(`LOG_LEVEL must be one of ${LOG_LEVELS.join(', ')}.`);
+  }
+
+  if (problems.length > 0 || !url) throw new ConfigError(problems);
+  return {
+    publicOrigin: url.origin,
+    authSecret,
+    databaseUrl,
+    registrationMode: registrationMode as RegistrationMode,
+    trustedProxies,
+    host: env['API_HOST'] || '127.0.0.1',
+    port,
+    logLevel,
+  };
+}

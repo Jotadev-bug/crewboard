@@ -1,0 +1,71 @@
+import rateLimit from '@fastify/rate-limit';
+import Fastify, {
+  LogController,
+  type FastifyInstance,
+  type FastifyReply,
+  type RouteOptions,
+} from 'fastify';
+import { randomUUID } from 'node:crypto';
+import type { Config } from './config.js';
+import type { Db } from './database.js';
+import { publicCodeOf, sendError } from './errors.js';
+import { loggerOptions } from './logging.js';
+import { createAccountService } from './modules/auth/accounts.js';
+import { authRoutes } from './modules/auth/routes.js';
+import { createInvitationService } from './modules/organizations/invitations.js';
+import { createMemberService } from './modules/organizations/members.js';
+import { organizationRoutes } from './modules/organizations/routes.js';
+import { createGuards } from './plugins/guards.js';
+import { configureHttp } from './plugins/http.js';
+
+export interface AppOptions {
+  config: Config;
+  db: Db;
+  logStream?: { write(line: string): void };
+  /** Lets a test see every route that exists, including those added later. */
+  onRoute?: (route: RouteOptions) => void;
+}
+
+export async function buildApp({ config, db, logStream, onRoute }: AppOptions) {
+  const app: FastifyInstance = Fastify({
+    logger: loggerOptions(config.logLevel, logStream),
+    genReqId: () => randomUUID(),
+    logController: new LogController({ requestIdLogLabel: 'requestId' }),
+    // It decides request.ip and, with it, the rate limits.
+    trustProxy: config.trustedProxies.length > 0 ? config.trustedProxies : false,
+    // Such as a URL that cannot be decoded. They happen before any hook.
+    frameworkErrors: (error, request, reply) => {
+      sendError(reply as FastifyReply, publicCodeOf(error), request.id);
+    },
+  });
+  if (onRoute) app.addHook('onRoute', onRoute);
+  app.decorateRequest('person', null);
+  app.decorateRequest('memberRole', null);
+  configureHttp(app, config.publicOrigin);
+  await app.register(rateLimit, { global: false, cache: 20_000 });
+
+  const accounts = createAccountService({
+    db,
+    publicOrigin: config.publicOrigin,
+    authSecret: config.authSecret,
+    registrationMode: config.registrationMode,
+    logLibraryErrors: (level, errors) => {
+      const [err] = errors;
+      app.log.error({ event: 'auth.library', libraryLevel: level, err }, 'better-auth');
+    },
+    onSweepFailed: (userId, err) =>
+      app.log.error({ event: 'auth.session_sweep_failed', userId, err }, 'sessions left open'),
+  });
+  const guards = createGuards(app, db, accounts);
+  const members = createMemberService(db);
+  const invitations = createInvitationService(db, config.publicOrigin);
+
+  await app.register(
+    async (api) => {
+      authRoutes(api, accounts, guards);
+      organizationRoutes(api, members, invitations, guards);
+    },
+    { prefix: '/api/v1' },
+  );
+  return app;
+}

@@ -1,6 +1,12 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
+    // better-auth brings kysely, an optional peer of drizzle-orm, so pnpm installs a second copy of
+    // the same version for this app. For TypeScript, its types are not those of packages/database.
+    "paths": {
+      "drizzle-orm": ["./node_modules/drizzle-orm/index.d.ts"],
+      "drizzle-orm/*": ["./node_modules/drizzle-orm/*/index.d.ts"]
+    },
     "noEmit": true
   },
   "include": ["src", "test"]
