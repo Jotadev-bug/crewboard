@@ -22,6 +22,10 @@ export const isTemporary = (error: unknown): boolean =>
   (error instanceof ApiError &&
     ['unavailable', 'internal_error', 'rate_limited'].includes(error.code));
 
+/** What is on screen stays, so that nobody loses what they were writing. */
+export const isSignedOut = (error: unknown): boolean =>
+  error instanceof ApiError && error.code === 'unauthenticated';
+
 /** What was on screen was out of date. */
 export const isConflict = (error: unknown): boolean =>
   error instanceof ApiError &&

@@ -4,7 +4,7 @@ import { DndContext, type DragMoveEvent, DragOverlay } from '@dnd-kit/core';
 import type { BoardSnapshot, Member, Organization, TaskCard } from '@crewboard/protocol';
 import { Button, type MenuGroup, Notice, PlusIcon } from '@crewboard/ui';
 import { useSearchParams } from 'next/navigation';
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { text } from '../../lib/text';
 import { type Arrow, detectSlot, type Slot, useBoardSensors } from './board-dnd';
 import { Card, CardGhost, type CardHandlers } from './card';
@@ -16,7 +16,6 @@ import {
   countFilters,
   type Filters,
   groupByColumn,
-  isInPlace,
   matcher,
   moveToIndex,
   NO_FILTERS,
@@ -25,6 +24,7 @@ import {
 } from './model';
 import { CreateTaskSheet, EditTaskSheet } from './task-sheet';
 import { useBoardChanges } from './use-board-changes';
+import { useNow } from './use-now';
 
 export interface BoardProps {
   organization: Organization;
@@ -36,9 +36,19 @@ export interface BoardProps {
 }
 
 interface Drag {
-  taskId: string;
-  slot: Slot | null;
+  /** As the person saw it on picking it up. The board may bring a newer one meanwhile. */
+  picked: TaskCard;
+  /** Undefined until the person moves it: wherever it is. Null: over nothing. */
+  slot: Slot | null | undefined;
   keyboard: boolean;
+}
+
+/** The moved card, whose focus the browser loses when it is drawn in another column. */
+interface Following {
+  taskId: string;
+  control: CardControl;
+  /** Null if nothing was sent; otherwise, the last load of the board before the answer. */
+  since: number | null;
 }
 
 type OpenSheet = { taskId: string } | 'create' | null;
@@ -47,11 +57,14 @@ export function Board({ organization, board, loadedAt, members, membersFailed }:
   const changes = useBoardChanges(organization.id, board, loadedAt);
   const params = useSearchParams();
   const [filters, setFilters] = useState(() => parseFilters(params));
+  const now = Math.max(useNow(30_000), loadedAt);
   const [drag, setDrag] = useState<Drag | null>(null);
   const [sheet, setSheet] = useState<OpenSheet>(null);
   const [spoken, setSpoken] = useState({ text: '', id: 0 });
   const [created, setCreated] = useState<{ id: string; title: string } | null>(null);
-  const following = useRef<{ taskId: string; control: CardControl } | null>(null);
+  const following = useRef<Following>(null);
+  /** Filters written in the address that `params` may still have to go through. */
+  const written = useRef(new Set<string>());
 
   const say = (message: string) => setSpoken(({ id }) => ({ text: message, id: id + 1 }));
 
@@ -91,14 +104,35 @@ export function Board({ organization, board, loadedAt, members, membersFailed }:
   const changeFilters = (next: Filters) => {
     setFilters(next);
     setCreated(null);
+    written.current.add(writeFilters('', next));
     const query = writeFilters(window.location.search, next);
     window.history.replaceState(null, '', query ? `?${query}` : window.location.pathname);
   };
 
+  // The address also changes from outside: a link to this same project, or going back. `params` lags
+  // behind what is typed, so our own steps are not news.
+  const address = writeFilters('', parseFilters(params));
+  useEffect(() => {
+    if (address === writeFilters('', filters)) written.current.clear();
+    else if (!written.current.has(address)) setFilters(parseFilters(params));
+  }, [address]);
+
+  // Until the board loads after the answer, which may draw the card elsewhere once more. Later, or
+  // if the person goes somewhere else, taking the focus back would be stealing it.
   useLayoutEffect(() => {
     const target = following.current;
-    if (target && !restoreCardFocus(target.taskId, target.control)) following.current = null;
+    if (!target) return;
+    const kept = restoreCardFocus(target.taskId, target.control);
+    if (kept && target.since !== null && changes.saving.has(target.taskId)) target.since = loadedAt;
+    else if (!kept || target.since === null || loadedAt > target.since) following.current = null;
   });
+  useEffect(() => {
+    const stop = () => {
+      following.current = null;
+    };
+    document.addEventListener('pointerdown', stop, true);
+    return () => document.removeEventListener('pointerdown', stop, true);
+  }, []);
 
   // --- Moving ---
 
@@ -111,6 +145,11 @@ export function Board({ organization, board, loadedAt, members, membersFailed }:
     index: Math.max((shown.get(task.columnId) ?? []).indexOf(task), 0),
   });
 
+  const isAt = (task: TaskCard, { columnId, index }: Slot) => {
+    const current = slotOf(task);
+    return columnId === current.columnId && index === current.index;
+  };
+
   const allows = (task: TaskCard, columnId: string) => {
     const from = columnOf(task.columnId);
     const to = columnOf(columnId);
@@ -122,7 +161,17 @@ export function Board({ organization, board, loadedAt, members, membersFailed }:
     return [columnOf(columnId)?.name ?? '', index + 1, total] as const;
   };
 
+  const dragged = drag ? taskOf(drag.picked.id) : undefined;
+  const draggedFrom = dragged && columnOf(dragged.columnId);
+  const heldSlot = drag && dragged ? (drag.slot === undefined ? slotOf(dragged) : drag.slot) : null;
+
   const moveTo = (task: TaskCard, slot: Slot, control: CardControl) => {
+    // Compared with what is seen: next to a hidden card, the same place has other neighbours.
+    if (isAt(task, slot)) {
+      following.current = { taskId: task.id, control, since: null };
+      say(text.drag.unchanged(task.title));
+      return;
+    }
     const move = moveToIndex(
       task.id,
       slot.columnId,
@@ -130,19 +179,15 @@ export function Board({ organization, board, loadedAt, members, membersFailed }:
       shown.get(slot.columnId) ?? [],
       slot.index,
     );
-    following.current = { taskId: task.id, control };
-    if (isInPlace(tasks, move)) {
-      say(text.drag.unchanged(task.title));
-      return;
-    }
+    following.current = { taskId: task.id, control, since: loadedAt };
     changes.move({ ...move, title: task.title, expectedVersion: task.version });
     say(text.drag.dropped(task.title, ...place(task, slot)));
   };
 
   const onArrow = (arrow: Arrow) => {
-    const task = drag && taskOf(drag.taskId);
-    if (!task || !drag.slot) return;
-    const { columnId, index } = drag.slot;
+    const task = dragged;
+    if (!drag || !task || !heldSlot) return;
+    const { columnId, index } = heldSlot;
     let next: Slot | undefined;
     if (arrow === 'up' || arrow === 'down') {
       const last = othersIn(columnId, task.id).length;
@@ -165,27 +210,34 @@ export function Board({ organization, board, loadedAt, members, membersFailed }:
   const followPointer = ({ collisions }: Pick<DragMoveEvent, 'collisions'>) => {
     if (!drag || drag.keyboard) return;
     const slot = (collisions?.[0]?.data as { slot: Slot } | undefined)?.slot ?? null;
-    if (slot?.columnId === drag.slot?.columnId && slot?.index === drag.slot?.index) return;
+    if (slot?.columnId === heldSlot?.columnId && slot?.index === heldSlot?.index) return;
     setDrag({ ...drag, slot });
   };
 
   const drop = () => {
-    const task = drag && taskOf(drag.taskId);
     setDrag(null);
-    if (!task) return;
-    if (!drag.slot) {
+    if (!drag) return;
+    const { picked } = drag;
+    const task = dragged;
+    if (!task) {
+      changes.refuseMove(picked.title, text.error.byCode('not_found'));
+    } else if (!heldSlot) {
       say(text.drag.cancelled(task.title));
-    } else if (!allows(task, drag.slot.columnId)) {
-      const [from, to] = [columnOf(task.columnId), columnOf(drag.slot.columnId)];
+    } else if (
+      !isAt(task, heldSlot) &&
+      (task.version !== picked.version || task.columnId !== picked.columnId)
+    ) {
+      // Sending the version of now would hide from the person that someone else got in between.
+      changes.refuseMove(picked.title, text.change.changedWhileMoving);
+    } else if (!allows(task, heldSlot.columnId)) {
+      const [from, to] = [columnOf(task.columnId), columnOf(heldSlot.columnId)];
       if (from && to) say(text.board.cannotReach(from.name, to.name));
     } else {
-      moveTo(task, drag.slot, 'grip');
+      moveTo(task, heldSlot, 'grip');
     }
   };
 
   const sensors = useBoardSensors(onArrow);
-  const dragged = drag ? taskOf(drag.taskId) : undefined;
-  const draggedFrom = dragged && columnOf(dragged.columnId);
 
   const menuOf = (task: TaskCard): MenuGroup[] => {
     const open = {
@@ -293,26 +345,6 @@ export function Board({ organization, board, loadedAt, members, membersFailed }:
       />
 
       <div className="grid gap-2 px-4 empty:hidden">
-        {changes.problems.map((problem) => (
-          <Notice
-            key={problem.id}
-            tone="error"
-            role="alert"
-            title={problem.title}
-            actions={
-              <Button onClick={() => changes.dismiss(problem.id)}>{text.error.dismiss}</Button>
-            }
-          >
-            <p>
-              {problem.detail}{' '}
-              {problem.needsReload
-                ? loadedAt > problem.loadedAt
-                  ? text.change.reloaded
-                  : text.change.reloading
-                : null}
-            </p>
-          </Notice>
-        ))}
         {hiddenCreated ? (
           <Notice
             actions={
@@ -341,17 +373,16 @@ export function Board({ organization, board, loadedAt, members, membersFailed }:
         onDragStart={({ active, activatorEvent }) => {
           const task = taskOf(String(active.id));
           if (!task) return;
-          const slot = slotOf(task);
           const keyboard = activatorEvent instanceof KeyboardEvent;
-          setDrag({ taskId: task.id, slot, keyboard });
-          if (keyboard) say(text.drag.picked(task.title, ...place(task, slot)));
+          setDrag({ picked: task, slot: undefined, keyboard });
+          if (keyboard) say(text.drag.picked(task.title, ...place(task, slotOf(task))));
         }}
         onDragMove={followPointer}
         onDragOver={followPointer}
         onDragEnd={drop}
         onDragCancel={() => {
           if (dragged) {
-            following.current = { taskId: dragged.id, control: 'grip' };
+            following.current = { taskId: dragged.id, control: 'grip', since: null };
             say(text.drag.cancelled(dragged.title));
           }
           setDrag(null);
@@ -378,19 +409,19 @@ export function Board({ organization, board, loadedAt, members, membersFailed }:
               key={column.id}
               column={column}
               total={all.get(column.id)?.length ?? 0}
-              draggedId={drag?.taskId ?? null}
+              draggedId={drag?.picked.id ?? null}
               followDrop={drag?.keyboard ?? false}
               reach={draggedFrom ? { allowed: canReach(draggedFrom.kind, column.kind) } : null}
               refusal={
                 draggedFrom &&
-                drag?.slot?.columnId === column.id &&
+                heldSlot?.columnId === column.id &&
                 !canReach(draggedFrom.kind, column.kind)
                   ? text.board.cannotReach(draggedFrom.name, column.name)
                   : null
               }
               dropIndex={
-                dragged && drag?.slot?.columnId === column.id && allows(dragged, column.id)
-                  ? drag.slot.index
+                dragged && heldSlot?.columnId === column.id && allows(dragged, column.id)
+                  ? heldSlot.index
                   : null
               }
               cards={(shown.get(column.id) ?? []).map((task) => ({
@@ -402,7 +433,8 @@ export function Board({ organization, board, loadedAt, members, membersFailed }:
                     saving={changes.saving.has(task.id)}
                     uncertain={changes.isUncertain(task.id)}
                     readOnly={readOnly}
-                    dragging={task.id === drag?.taskId}
+                    dragging={task.id === drag?.picked.id}
+                    updatedAgo={text.card.ago(task.updatedAt, now)}
                     handlers={cardHandlers}
                   />
                 ),

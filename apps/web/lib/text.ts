@@ -44,12 +44,26 @@ const SCENARIOS: Record<Scenario, string> = {
   failing: 'Servidor caído',
   collision: 'Otra persona se adelanta (1 vez)',
   lost: 'Se pierde la respuesta (1 vez)',
+  'signed-out': 'La sesión termina',
   viewer: 'Rol de solo lectura',
   'no-organizations': 'Sin organizaciones',
 };
 
 const time = new Intl.DateTimeFormat('es', { hour: '2-digit', minute: '2-digit' });
 const dateTime = new Intl.DateTimeFormat('es', { dateStyle: 'medium', timeStyle: 'short' });
+
+const day = new Intl.DateTimeFormat('es', { dateStyle: 'medium' });
+const relative = new Intl.RelativeTimeFormat('es', { style: 'narrow' });
+
+/** Clocks differ: what seems to come from the future has just happened. */
+function ago(iso: string, now: number): string {
+  const minutes = Math.floor((now - Date.parse(iso)) / 60_000);
+  if (minutes < 1) return 'ahora mismo';
+  if (minutes < 60) return relative.format(-minutes, 'minute');
+  if (minutes < 60 * 24) return relative.format(-Math.floor(minutes / 60), 'hour');
+  if (minutes < 60 * 24 * 30) return relative.format(-Math.floor(minutes / 60 / 24), 'day');
+  return day.format(Date.parse(iso));
+}
 
 const tasks = (count: number) => (count === 1 ? '1 tarea' : `${count} tareas`);
 
@@ -89,6 +103,8 @@ export const text = {
     retrying: 'Se vuelve a intentar automáticamente.',
     signedOutTitle: 'Tu sesión ha terminado',
     signedOutBody: 'Vuelve a entrar para ver el tablero.',
+    signedOutStale: (loadedAt: number) =>
+      `Ves los datos de las ${time.format(loadedAt)} y no se guarda nada. Vuelve a entrar en otra pestaña y reinténtalo: lo que estés escribiendo sigue aquí.`,
     noOrganizationsTitle: 'Todavía no perteneces a ninguna organización',
     noOrganizationsBody:
       'Para entrar en una necesitas un enlace de invitación. Las organizaciones las crea quien administra esta instancia de Crewboard: pídele el enlace a esa persona o a alguien que administre tu equipo.',
@@ -150,6 +166,8 @@ export const text = {
     unknownPerson: 'Persona no disponible',
     assignee: (name: string) => `Responsable: ${name}`,
     saving: 'Guardando…',
+    updated: 'Actualizada',
+    ago,
     uncertain: 'Requiere reconciliación',
     uncertainDetail:
       'No llegó la respuesta del servidor y no sabemos si el cambio se guardó. Se comprobará al cargar de nuevo el tablero.',
@@ -185,7 +203,11 @@ export const text = {
     moveFailed: (title: string) => `No se ha movido «${title}»`,
     reloaded:
       'Hemos vuelto a cargar el tablero. Comprueba cómo ha quedado y repite el cambio si hace falta.',
-    reloading: 'Se está cargando de nuevo el tablero.',
+    reloading: 'Hay que cargar de nuevo el tablero para saber cómo ha quedado.',
+    changedWhileMoving:
+      'Alguien la cambió mientras la movías. Comprueba cómo ha quedado y repite el movimiento si hace falta.',
+    elsewhere: (project: string) =>
+      `Fue en el proyecto «${project}». Ábrelo para comprobar cómo ha quedado.`,
     uncertainTitle: (title: string) => `«${title}» requiere reconciliación`,
     created: (title: string) => `Tarea creada: «${title}».`,
     hidden: (title: string) => `«${title}» se ha creado, pero los filtros la ocultan.`,
@@ -231,6 +253,8 @@ export const text = {
     createUncertainFound:
       'El tablero ya está al día y hay una tarea con este título: seguramente se creó. Compruébalo antes de repetir.',
     createAgain: 'Crear de todas formas',
+    signedOut:
+      'Tu sesión ha terminado y no se ha guardado. Vuelve a entrar en otra pestaña y repítelo aquí: lo que has escrito sigue en su sitio.',
     saveUncertain:
       'No sabemos si los cambios se guardaron: no llegó la respuesta. Guardar otra vez es seguro: si ya se aplicaron, te avisaremos.',
   },

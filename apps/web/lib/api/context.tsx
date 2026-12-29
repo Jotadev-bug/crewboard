@@ -1,7 +1,7 @@
 'use client';
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { createContext, type ReactNode, use, useState } from 'react';
+import { createContext, type ReactNode, use, useCallback, useState } from 'react';
 import type { CrewboardApi } from './client';
 import { isTemporary, retryDelay } from './errors';
 
@@ -11,6 +11,18 @@ export function useApi(): CrewboardApi {
   const api = use(ApiContext);
   if (!api) throw new Error('useApi needs an ApiProvider');
   return api;
+}
+
+const SessionContext = createContext<(() => void) | null>(null);
+
+/**
+ * For when someone signs in or out (DEV-005): forgets what the previous person had loaded, written
+ * or pending. The end of a session is not that: whoever comes back finds their draft.
+ */
+export function useResetSession(): () => void {
+  const reset = use(SessionContext);
+  if (!reset) throw new Error('useResetSession needs an ApiProvider');
+  return reset;
 }
 
 export const createQueryClient = () =>
@@ -28,10 +40,23 @@ export const createQueryClient = () =>
   });
 
 export function ApiProvider({ api, children }: { api: CrewboardApi; children: ReactNode }) {
-  const [queryClient] = useState(createQueryClient);
+  const [{ id, queryClient }, setSession] = useState(() => ({
+    id: 0,
+    queryClient: createQueryClient(),
+  }));
+  // A new client besides emptying the old one: an answer still on its way would write in it.
+  const reset = useCallback(() => {
+    queryClient.clear();
+    setSession({ id: id + 1, queryClient: createQueryClient() });
+  }, [id, queryClient]);
   return (
     <ApiContext value={api}>
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      <SessionContext value={reset}>
+        {/* The key also forgets the state of what is below. */}
+        <QueryClientProvider key={id} client={queryClient}>
+          {children}
+        </QueryClientProvider>
+      </SessionContext>
     </ApiContext>
   );
 }

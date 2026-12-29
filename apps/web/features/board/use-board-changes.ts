@@ -2,27 +2,17 @@
 
 import { type BoardSnapshot, PROTOCOL_VERSION, type Task } from '@crewboard/protocol';
 import { useMutation, useMutationState, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
 import { useApi } from '../../lib/api/context';
 import { ApiError, isConflict, NoResponseError } from '../../lib/api/errors';
 import { queryKeys } from '../../lib/api/queries';
 import { text } from '../../lib/text';
 import { applyMove, type Move, withTask } from './model';
+import { useBoardNotices } from './notices';
 
 interface MoveVariables extends Move {
   title: string;
   /** The version the person saw. */
   expectedVersion: number;
-}
-
-export interface Problem {
-  id: number;
-  title: string;
-  detail: string;
-  /** The board has to be loaded again to know how things are. */
-  needsReload: boolean;
-  /** `dataUpdatedAt` of the board when it happened. */
-  loadedAt: number;
 }
 
 export const describeError = (error: unknown): string =>
@@ -35,12 +25,11 @@ export const describeError = (error: unknown): string =>
 export function useBoardChanges(orgId: string, board: BoardSnapshot, loadedAt: number) {
   const api = useApi();
   const queryClient = useQueryClient();
-  const projectId = board.project.id;
+  const { report, uncertain, markUncertain } = useBoardNotices();
+  const { id: projectId, name: projectName } = board.project;
+  const project = { id: projectId, name: projectName };
   const boardKey = queryKeys.board(orgId, projectId);
   const moveKey = ['move', projectId];
-  const [problems, setProblems] = useState<Problem[]>([]);
-  /** Task id -> `loadedAt` when the answer to its change was lost. */
-  const [uncertain, setUncertain] = useState<ReadonlyMap<string, number>>(new Map());
 
   const lastLoad = () => queryClient.getQueryState(boardKey)?.dataUpdatedAt ?? 0;
 
@@ -88,21 +77,18 @@ export function useBoardChanges(orgId: string, board: BoardSnapshot, loadedAt: n
     onError: (error, { taskId, title }) => {
       const lost = error instanceof NoResponseError;
       const failedAt = lastLoad();
-      if (lost) setUncertain((current) => new Map(current).set(taskId, failedAt));
+      if (lost) markUncertain(taskId, failedAt);
       // The role shown may be out of date.
       if (error instanceof ApiError && error.code === 'forbidden') {
         void queryClient.invalidateQueries({ queryKey: queryKeys.organizations });
       }
-      setProblems((current) => [
-        ...current.slice(-2),
-        {
-          id: (current.at(-1)?.id ?? 0) + 1,
-          title: lost ? text.change.uncertainTitle(title) : text.change.moveFailed(title),
-          detail: lost ? text.error.noResponse : describeError(error),
-          needsReload: lost || isConflict(error),
-          loadedAt: failedAt,
-        },
-      ]);
+      report({
+        project,
+        title: lost ? text.change.uncertainTitle(title) : text.change.moveFailed(title),
+        detail: describeError(error),
+        needsReload: lost || isConflict(error),
+        loadedAt: failedAt,
+      });
       reload();
     },
   });
@@ -118,11 +104,17 @@ export function useBoardChanges(orgId: string, board: BoardSnapshot, loadedAt: n
     saving: new Set(pendingMoves.map(({ taskId }) => taskId)) as ReadonlySet<string>,
     isUncertain: (taskId: string) => uncertain.get(taskId) === loadedAt,
     move: moveMutation.mutate,
+    /** The card is not as it was when the person picked it up: nothing is sent. */
+    refuseMove: (title: string, detail: string) =>
+      report({
+        project,
+        title: text.change.moveFailed(title),
+        detail,
+        needsReload: false,
+        loadedAt,
+      }),
     applyAnswer,
     reload,
-    problems,
-    dismiss: (id: number) =>
-      setProblems((current) => current.filter((problem) => problem.id !== id)),
   };
 }
 

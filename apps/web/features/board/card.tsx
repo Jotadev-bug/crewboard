@@ -15,33 +15,34 @@ import {
 import { memo } from 'react';
 import { text } from '../../lib/text';
 
-interface CardFaceProps {
-  priority: TaskPriority;
-  name: string | null;
-  known: boolean;
+function Priority({ level }: { level: TaskPriority }) {
+  return (
+    <span className="inline-flex items-center gap-1">
+      <FlagIcon level={level} />
+      <span aria-hidden="true">{text.priority(level)}</span>
+      <span className="sr-only">{text.priorityLabel(level)}</span>
+    </span>
+  );
 }
 
-function CardFace({ priority, name, known }: CardFaceProps) {
+function Assignee({ name, known }: { name: string | null; known: boolean }) {
   const shown = name ?? text.card.nobody;
   return (
-    <span className="flex min-w-0 flex-1 items-center gap-3 text-xs text-muted">
-      <span className="inline-flex shrink-0 items-center gap-1">
-        <FlagIcon level={priority} />
-        <span aria-hidden="true">{text.priority(priority)}</span>
-        <span className="sr-only">{text.priorityLabel(priority)}</span>
-      </span>
-      <span className="inline-flex min-w-0 items-center gap-1.5" title={shown}>
-        <Avatar name={known ? name : null} />
-        <span className="truncate">
-          <span className="sr-only">{name === null ? '' : text.card.assignee('')}</span>
-          {shown}
-        </span>
+    <span
+      className="inline-flex min-w-0 flex-1 items-center gap-1.5 text-xs text-muted"
+      title={shown}
+    >
+      <Avatar name={known ? name : null} />
+      <span className="truncate">
+        <span className="sr-only">{name === null ? '' : text.card.assignee('')}</span>
+        {shown}
       </span>
     </span>
   );
 }
 
-const SURFACE = 'rounded-sm border bg-white px-2.5 pt-2 pb-1';
+// Relative: it holds the texts for screen readers, which would otherwise widen the page.
+const SURFACE = 'relative rounded-sm border bg-white px-2.5 pt-2 pb-1';
 
 /** The same object in every render, so that a board with many cards only draws the ones that change. */
 export interface CardHandlers {
@@ -54,6 +55,8 @@ export interface CardProps {
   task: TaskCard;
   /** Null: nobody. */
   assigneeName: string | null;
+  /** How long ago it changed. A text, so that a new minute only draws the cards it affects. */
+  updatedAgo: string;
   /** False if `assigneeName` is a text that says why there is no name. */
   assigneeKnown: boolean;
   saving: boolean;
@@ -102,6 +105,7 @@ const CardContent = memo(function CardContent({
   task,
   assigneeName,
   assigneeKnown,
+  updatedAgo,
   saving,
   uncertain,
   readOnly,
@@ -125,9 +129,19 @@ const CardContent = memo(function CardContent({
           {text.card.uncertainDetail}
         </p>
       ) : null}
-      <div className="relative mt-1.5 flex min-h-6 items-center">
-        <CardFace priority={task.priority} name={assigneeName} known={assigneeKnown} />
-        {saving ? <span className="px-1 text-xs text-muted">{text.card.saving}</span> : null}
+      <p className="mt-1.5 flex justify-between gap-2 text-xs text-muted">
+        <Priority level={task.priority} />
+        {saving ? (
+          <span>{text.card.saving}</span>
+        ) : (
+          <time dateTime={task.updatedAt}>
+            <span className="sr-only">{text.card.updated} </span>
+            {updatedAgo}
+          </time>
+        )}
+      </p>
+      <div className="flex min-h-7 items-center">
+        <Assignee name={assigneeName} known={assigneeKnown} />
         {readOnly ? null : (
           <IconButton
             ref={gripRef}
@@ -135,7 +149,7 @@ const CardContent = memo(function CardContent({
             aria-label={text.card.drag(task.title)}
             aria-describedby={gripHelpId}
             aria-disabled={saving || uncertain || undefined}
-            className="absolute right-6 bg-white opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:hidden"
+            className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:hidden"
           >
             <GripIcon />
           </IconButton>
@@ -173,8 +187,11 @@ export function CardGhost({
       )}
     >
       <p className="font-medium [overflow-wrap:anywhere]">{task.title}</p>
-      <div className="mt-1.5 flex min-h-6 items-center">
-        <CardFace priority={task.priority} name={assigneeName} known={assigneeKnown} />
+      <p className="mt-1.5 text-xs text-muted">
+        <Priority level={task.priority} />
+      </p>
+      <div className="flex min-h-7 items-center">
+        <Assignee name={assigneeName} known={assigneeKnown} />
       </div>
     </div>
   );

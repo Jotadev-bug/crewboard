@@ -11,7 +11,7 @@ import { Button, Field, Notice, Select, Sheet, TextArea, TextInput } from '@crew
 import { useMutation } from '@tanstack/react-query';
 import { type ReactNode, useState } from 'react';
 import { useApi } from '../../lib/api/context';
-import { ApiError, NoResponseError } from '../../lib/api/errors';
+import { ApiError, isSignedOut, NoResponseError } from '../../lib/api/errors';
 import { queryProblem, useTask } from '../../lib/api/queries';
 import { text } from '../../lib/text';
 import {
@@ -194,11 +194,20 @@ const ErrorNotice = ({ children }: { children: ReactNode }) => (
   </Notice>
 );
 
-/** `assignee_not_member` belongs to a field; the rest, to the whole form. */
-const fieldErrors = (error: unknown): DraftErrors =>
-  error instanceof ApiError && error.code === 'assignee_not_member'
-    ? { assigneeUserId: text.error.byCode(error.code) }
+const isAssigneeRefused = (error: unknown): boolean =>
+  error instanceof ApiError && error.code === 'assignee_not_member';
+
+/** Belongs to its field, and only while the person refused is still the one chosen. */
+const assigneeError = (error: unknown, sent: TaskDraft | undefined, now: TaskDraft): DraftErrors =>
+  isAssigneeRefused(error) && sent?.assigneeUserId === now.assigneeUserId
+    ? { assigneeUserId: text.error.byCode('assignee_not_member') }
     : {};
+
+/** Everything else is about the whole form. */
+const FormError = ({ error }: { error: Error | null }) =>
+  error && !isAssigneeRefused(error) ? (
+    <ErrorNotice>{isSignedOut(error) ? text.form.signedOut : describeError(error)}</ErrorNotice>
+  ) : null;
 
 export interface CreateTaskSheetProps extends PeopleProps {
   orgId: string;
@@ -220,10 +229,10 @@ export function CreateTaskSheet(props: CreateTaskSheetProps) {
   const [lostAt, setLostAt] = useState<number | null>(null);
 
   const create = useMutation({
-    mutationFn: () =>
+    mutationFn: (sent: TaskDraft) =>
       api.createTask(orgId, board.project.id, {
         schemaVersion: PROTOCOL_VERSION,
-        ...draft,
+        ...sent,
         ...(columnId ? { columnId } : {}),
       }),
     onMutate: () => setLostAt(null),
@@ -234,7 +243,10 @@ export function CreateTaskSheet(props: CreateTaskSheetProps) {
     },
   });
 
-  const errors = { ...(checked ? validateDraft(draft) : {}), ...fieldErrors(create.error) };
+  const errors = {
+    ...(checked ? validateDraft(draft) : {}),
+    ...assigneeError(create.error, create.variables, draft),
+  };
   const unknown = lostAt !== null && loadedAt <= lostAt;
   const exists = board.tasks.some(({ title }) => title === draft.title.trim());
 
@@ -246,7 +258,7 @@ export function CreateTaskSheet(props: CreateTaskSheetProps) {
       onClose={onClose}
       onSubmit={() => {
         setChecked(true);
-        if (!unknown && Object.keys(validateDraft(draft)).length === 0) create.mutate();
+        if (!unknown && Object.keys(validateDraft(draft)).length === 0) create.mutate(draft);
       }}
       notice={
         lostAt !== null ? (
@@ -259,9 +271,9 @@ export function CreateTaskSheet(props: CreateTaskSheetProps) {
                   : text.form.createUncertainMissing}
             </p>
           </Notice>
-        ) : create.error && !errors.assigneeUserId ? (
-          <ErrorNotice>{describeError(create.error)}</ErrorNotice>
-        ) : null
+        ) : (
+          <FormError error={create.error} />
+        )
       }
       submit={
         <Button type="submit" variant="primary" disabled={create.isPending || unknown}>
@@ -362,7 +374,7 @@ function EditTaskForm(props: EditTaskSheetProps & { initial: Task }) {
   });
 
   const invalid = validateDraft(draft);
-  const errors = { ...invalid, ...fieldErrors(save.error) };
+  const errors = { ...invalid, ...assigneeError(save.error, save.variables?.to, draft) };
   const dirty = changedFields(draftOf(base), draft).length > 0;
   const submit = (from: Task, to: TaskDraft) => {
     if (Object.keys(validateDraft(to)).length === 0) save.mutate({ from, to });
@@ -419,9 +431,9 @@ function EditTaskForm(props: EditTaskSheetProps & { initial: Task }) {
           <Notice tone="warning" role="alert" title={text.card.uncertain}>
             <p>{text.form.saveUncertain}</p>
           </Notice>
-        ) : save.error && !errors.assigneeUserId ? (
-          <ErrorNotice>{describeError(save.error)}</ErrorNotice>
-        ) : null
+        ) : (
+          <FormError error={save.error} />
+        )
       }
       submit={
         latest ? null : (

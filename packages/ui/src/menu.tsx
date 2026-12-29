@@ -1,7 +1,7 @@
 'use client';
 
 import * as Dropdown from '@radix-ui/react-dropdown-menu';
-import type { ReactNode } from 'react';
+import { type ReactNode, useState } from 'react';
 
 export interface MenuItem {
   label: string;
@@ -17,7 +17,10 @@ export interface MenuGroup {
 
 export interface MenuProps {
   trigger: ReactNode;
-  /** Called only when the menu opens: a board has one menu per card. */
+  /**
+   * Called once each time the menu opens: a board has one menu per card, and what is offered must
+   * not change under the hand of whoever is choosing.
+   */
   groups: () => MenuGroup[];
   /** Where the focus goes on closing. By default, the trigger. */
   onCloseFocus?: () => void;
@@ -47,7 +50,8 @@ export function Menu({ trigger, groups, onCloseFocus }: MenuProps) {
 }
 
 function Groups({ groups }: Pick<MenuProps, 'groups'>) {
-  return groups().map((group, index) => (
+  const [offered] = useState(groups);
+  return offered.map((group, index) => (
     <Dropdown.Group
       key={index}
       className="border-line not-first:mt-1 not-first:border-t not-first:pt-1"

@@ -412,3 +412,124 @@ test.describe('narrow screen', () => {
     await expect(titles(column(page, 'Por hacer'))).toHaveText([CSV, TIDE, BUOYS]);
   });
 });
+
+test.describe('regressions', () => {
+  const notMoved = (page: Page) => page.getByRole('alert').filter({ hasText: 'No se ha movido' });
+
+  test('dropping a card where it was, with a filter, leaves the hidden ones in place', async ({
+    page,
+  }) => {
+    await page.getByLabel('Buscar por título').fill('re');
+    await expect(titles(column(page, 'Por hacer'))).toHaveText([TIDE, BUOYS]);
+    const box = (await card(page, BUOYS).boundingBox())!;
+    await dragTo(page, card(page, BUOYS), box.x + 60, box.y + box.height - 6);
+    await expect(page.locator('[data-drop-line]')).toHaveCount(1);
+    await page.mouse.up();
+    await grip(page, BUOYS).focus();
+    await page.keyboard.press('Space');
+    await expect(page.locator('[data-announcer]')).toContainText('posición 2 de 2');
+    await page.keyboard.press('Space');
+    await expect(page.locator('[data-announcer]')).toContainText('sigue en su sitio');
+    await page.getByRole('button', { name: 'Quitar filtros' }).click();
+    await expect(titles(column(page, 'Por hacer'))).toHaveText([TIDE, CSV, BUOYS]);
+  });
+
+  test('changing project keeps the data and the notices', async ({ page }) => {
+    const projects = page.getByRole('navigation', { name: 'Proyectos' });
+    await simulate(page, 'Otra persona se adelanta (1 vez)');
+    await menu(page, CSV).click();
+    await page.getByRole('menuitem', { name: 'Lista para empezar' }).click();
+    await expect(notMoved(page)).toBeVisible();
+    await projects.getByRole('link', { name: 'Web pública del puerto' }).click();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Web pública del puerto');
+    await expect(notMoved(page)).toContainText('Partes de marea');
+    await projects.getByRole('link', { name: 'Partes de marea' }).click();
+    await expect(card(page, `${CSV} (revisado)`)).toBeVisible();
+    await notMoved(page).getByRole('button', { name: 'Entendido' }).click();
+    await expect(notMoved(page)).toHaveCount(0);
+  });
+
+  test('says that a move failed also after leaving its project', async ({ page }) => {
+    const projects = page.getByRole('navigation', { name: 'Proyectos' });
+    await simulate(page, 'Red lenta');
+    await expect(page.locator('[data-announcer]')).toBeAttached();
+    await menu(page, CSV).click();
+    await page.getByRole('menuitem', { name: 'Lista para empezar' }).click();
+    await simulate(page, 'Sin conexión');
+    await projects.getByRole('link', { name: 'Web pública del puerto' }).click();
+    const alert = page.getByRole('alert').filter({ hasText: 'requiere reconciliación' });
+    await expect(alert).toContainText('Partes de marea');
+    await simulate(page, 'Normal');
+    await projects.getByRole('link', { name: 'Partes de marea' }).click();
+    await expect(card(page, CSV)).not.toContainText('Requiere reconciliación');
+    await expect(titles(column(page, 'Por hacer'))).toHaveText([TIDE, CSV, BUOYS]);
+  });
+
+  test('the filters follow the address', async ({ page }) => {
+    const search = page.getByLabel('Buscar por título');
+    await search.fill('csv');
+    await expect(page.getByText('1 de 12 tareas')).toBeVisible();
+    await page
+      .getByRole('navigation', { name: 'Proyectos' })
+      .getByRole('link', { name: 'Partes de marea' })
+      .click();
+    await expect(page).toHaveURL(BOARD);
+    await expect(search).toHaveValue('');
+    await expect(page.getByText('12 tareas', { exact: true })).toBeVisible();
+    await page.goBack();
+    await expect(search).toHaveValue('csv');
+    await expect(page.getByText('1 de 12 tareas')).toBeVisible();
+  });
+
+  test('typing fast in the search loses nothing', async ({ page }) => {
+    const search = page.getByLabel('Buscar por título');
+    await search.pressSequentially('exportar el parte', { delay: 5 });
+    await expect(page).toHaveURL(/q=exportar\+el\+parte$/);
+    await expect(search).toHaveValue('exportar el parte');
+  });
+
+  test('a click on nothing does not send the focus back to the moved card', async ({ page }) => {
+    await grip(page, CSV).focus();
+    await page.keyboard.press('Space');
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('Space');
+    await expect(titles(column(page, 'Por hacer')).first()).toHaveText(CSV);
+    await expect(grip(page, CSV)).toBeFocused();
+    // Before the answer arrives.
+    await page.getByRole('heading', { level: 1 }).click();
+    await expect(page.locator('[data-card][aria-busy]')).toHaveCount(0);
+    await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+    await page.waitForTimeout(600);
+    await expect(page.locator('body')).toBeFocused();
+  });
+
+  test('the end of the session does not lose what was being written', async ({ page }) => {
+    await page.getByRole('button', { name: CSV, exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    const title = dialog.getByLabel('Título', { exact: true });
+    await title.fill('Escrito a mano');
+    const choose = (scenario: string) =>
+      page.evaluate((value) => {
+        const select = document.querySelector<HTMLSelectElement>('aside select')!;
+        select.value = value;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      }, scenario);
+    await choose('signed-out');
+    await dialog.getByRole('button', { name: 'Guardar cambios' }).click();
+    await expect(dialog.getByRole('alert')).toContainText('no se ha guardado');
+    await expect(page.getByText('Tu sesión ha terminado', { exact: true })).toBeAttached();
+    await expect(title).toHaveValue('Escrito a mano');
+    await choose('normal');
+    await dialog.getByRole('button', { name: 'Guardar cambios' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(card(page, 'Escrito a mano')).toBeVisible();
+    await expect(page.getByText('Tu sesión ha terminado', { exact: true })).toHaveCount(0);
+  });
+
+  test('sends the security headers', async ({ page }) => {
+    const headers = (await page.reload())!.headers();
+    expect(headers['content-security-policy']).toContain("frame-ancestors 'none'");
+    expect(headers['x-content-type-options']).toBe('nosniff');
+    expect(headers['referrer-policy']).toBe('same-origin');
+  });
+});

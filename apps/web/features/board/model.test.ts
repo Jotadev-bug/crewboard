@@ -5,7 +5,6 @@ import {
   canReach,
   countFilters,
   groupByColumn,
-  isInPlace,
   matcher,
   moveToIndex,
   NO_FILTERS,
@@ -83,12 +82,6 @@ describe('moving cards', () => {
     const move = { taskId: 'a', columnId: 'x', previousTaskId: 'gone', nextTaskId: 'gone2' };
     expect(ids(applyMove(column, move))).toBe('bcda');
     expect(ids(applyMove(column, { ...move, taskId: 'gone3' }))).toBe('abcd');
-  });
-
-  it('knows when there is nothing to send', () => {
-    expect(isInPlace(column, moveToIndex('b', 'x', column, column, 1))).toBe(true);
-    expect(isInPlace(column, moveToIndex('b', 'x', column, column, 0))).toBe(false);
-    expect(isInPlace(column, moveToIndex('b', 'y', [], [], 0))).toBe(false);
   });
 
   it('allows another column of the same state and the transitions of the protocol', () => {

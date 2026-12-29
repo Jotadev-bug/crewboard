@@ -4,7 +4,7 @@ import type { Organization } from '@crewboard/protocol';
 import { Button, Notice, Sheet } from '@crewboard/ui';
 import type { UseQueryResult } from '@tanstack/react-query';
 import { type ReactNode, useEffect, useState } from 'react';
-import { ApiError, isTemporary } from '../../lib/api/errors';
+import { ApiError, isSignedOut, isTemporary } from '../../lib/api/errors';
 import {
   queryProblem,
   useBoard,
@@ -15,6 +15,7 @@ import {
 } from '../../lib/api/queries';
 import { text } from '../../lib/text';
 import { Board } from './board';
+import { ProblemList } from './notices';
 import { ProjectNav } from './project-nav';
 import { describeError } from './use-board-changes';
 
@@ -23,17 +24,23 @@ export interface BoardScreenProps {
   projectId: string;
 }
 
+/** The data on screen is still worth showing, as old. */
+const keepsData = (problem: Error) => isTemporary(problem) || isSignedOut(problem);
+
 export function BoardScreen({ slug, projectId }: BoardScreenProps) {
   const organizations = useOrganizations();
   const problem = queryProblem(organizations);
   const organization = organizations.data?.find((candidate) => candidate.slug === slug);
 
-  if (organization && (!problem || isTemporary(problem))) {
+  if (organization && (!problem || keepsData(problem))) {
     return <Workspace organization={organization} projectId={projectId} />;
   }
   return (
     <TopBar>
       <main className="flex min-h-0 flex-1 flex-col">
+        <Notices>
+          <ProblemList board={null} />
+        </Notices>
         {problem && (!organizations.data || !isTemporary(problem)) ? (
           <LoadFailure query={organizations} problem={problem} />
         ) : !organizations.data ? (
@@ -59,6 +66,8 @@ function Workspace({ organization, projectId }: { organization: Organization; pr
   const [listOpen, setListOpen] = useState(false);
   const problem = queryProblem(board);
   const lost = useConnectionLost(board);
+  const signedOut = problem !== null && isSignedOut(problem);
+  const shown = problem === null || keepsData(problem) ? board.data : undefined;
   const projectName = board.data?.project.name;
 
   useEffect(() => {
@@ -89,24 +98,33 @@ function Workspace({ organization, projectId }: { organization: Organization; pr
           <ProjectNav slug={slug} currentId={projectId} projects={projects} />
         </nav>
         <main className="flex min-w-0 flex-1 flex-col">
-          {lost && board.data ? (
-            <Notice
-              tone="warning"
-              title={text.connection.title}
-              className="mx-4 mt-3"
-              actions={<RetryButton query={board} />}
-            >
-              <p>{text.connection.stale(board.dataUpdatedAt)}</p>
-            </Notice>
-          ) : null}
-          {problem && !(board.data && isTemporary(problem)) ? (
+          <Notices>
+            {shown && (signedOut || lost) ? (
+              <Notice
+                tone="warning"
+                title={signedOut ? text.load.signedOutTitle : text.connection.title}
+                actions={<RetryButton query={board} />}
+              >
+                <p>
+                  {signedOut
+                    ? text.load.signedOutStale(board.dataUpdatedAt)
+                    : text.connection.stale(board.dataUpdatedAt)}
+                </p>
+              </Notice>
+            ) : null}
+            <ProblemList board={shown ? { projectId, loadedAt: board.dataUpdatedAt } : null} />
+          </Notices>
+          {problem && !shown ? (
             <LoadFailure query={board} problem={problem} project />
-          ) : board.data ? (
-            <div data-stale={lost || undefined} className="flex min-h-0 flex-1 flex-col">
+          ) : shown ? (
+            <div
+              data-stale={lost || signedOut || undefined}
+              className="flex min-h-0 flex-1 flex-col"
+            >
               <Board
                 key={projectId}
                 organization={organization}
-                board={board.data}
+                board={shown}
                 loadedAt={board.dataUpdatedAt}
                 members={members.data}
                 membersFailed={queryProblem(members) !== null}
@@ -161,6 +179,10 @@ function TopBar({
   );
 }
 
+const Notices = ({ children }: { children: ReactNode }) => (
+  <div className="mx-4 mt-3 grid gap-2 empty:hidden">{children}</div>
+);
+
 function RetryButton({ query }: { query: UseQueryResult<unknown> }) {
   return (
     <Button onClick={() => void query.refetch({ cancelRefetch: true })}>{text.error.retry}</Button>
@@ -177,7 +199,7 @@ function LoadFailure({
   project?: boolean;
 }) {
   const code = problem instanceof ApiError ? problem.code : null;
-  if (code === 'unauthenticated') {
+  if (isSignedOut(problem)) {
     return <Message title={text.load.signedOutTitle}>{text.load.signedOutBody}</Message>;
   }
   if (code === 'not_found' && project) {

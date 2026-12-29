@@ -73,18 +73,6 @@ export function moveToIndex(
   };
 }
 
-/** True when the card is already there, so there is nothing to send. */
-export function isInPlace(tasks: readonly TaskCard[], move: Move): boolean {
-  const current = tasks.find(({ id }) => id === move.taskId);
-  if (!current || current.columnId !== move.columnId) return false;
-  const column = tasks.filter(({ columnId }) => columnId === move.columnId);
-  const at = column.indexOf(current);
-  return (
-    (column[at - 1]?.id ?? null) === move.previousTaskId &&
-    (column[at + 1]?.id ?? null) === move.nextTaskId
-  );
-}
-
 /** Same rule as the API, to explain it beforehand. The API decides. */
 export const canReach = (from: TaskState, to: TaskState): boolean =>
   from === to || canTransitionTask(from, to);

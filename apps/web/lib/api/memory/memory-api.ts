@@ -27,6 +27,7 @@ export const SCENARIOS = [
   'failing',
   'collision',
   'lost',
+  'signed-out',
   'viewer',
   'no-organizations',
 ] as const;
@@ -214,6 +215,7 @@ export class MemoryApi implements CrewboardApi {
     await new Promise((resolve) => setTimeout(resolve, ms));
     if (this.scenario === 'offline') throw new NoResponseError();
     if (this.scenario === 'failing') throw new ApiError('unavailable', 'demo-request');
+    if (this.scenario === 'signed-out') throw new ApiError('unauthenticated');
   }
 
   #spendScenario() {
