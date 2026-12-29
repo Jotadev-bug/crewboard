@@ -25,11 +25,11 @@ La fuente de verdad del diseño es `PROJECT.md` (62 KB). **No lo leas entero**: 
 | Roadmap, backlog (DEV-001…021), Definition of Done | §16, §17 |
 | Licencia y ADRs | §18 |
 
-## Estado actual (2026-12-28)
+## Estado actual (2026-12-29)
 
-Fases 1–2. Hecho: monorepo y CI (DEV-001), spike de Orca (DEV-002), protocolo y contrato de adaptadores (DEV-003), esquema PostgreSQL (DEV-004), ADR-002 y DTOs REST, y el adaptador Orca de solo lectura (parte de DEV-010). `apps/api`, `apps/connector` y `apps/web` siguen sin lógica. Decisiones en `docs/adr/`. Los comandos disponibles están al final de este archivo.
+Fases 1–2. Hecho: monorepo y CI (DEV-001), spike de Orca (DEV-002), protocolo y contrato de adaptadores (DEV-003), esquema PostgreSQL (DEV-004), ADR-002 y DTOs REST, el adaptador Orca de solo lectura (parte de DEV-010) y el Kanban web con datos simulados (DEV-007). `apps/api` y `apps/connector` siguen sin lógica. Decisiones en `docs/adr/`. Los comandos disponibles están al final de este archivo.
 
-Siguiente: DEV-005 (auth y membresías) y DEV-006/007 (tareas y Kanban). Pendiente de verificar: el adaptador contra un Orca con agentes en marcha.
+Siguiente: DEV-005 (auth y membresías) y DEV-006 (API de tareas). Pendiente de verificar: el adaptador contra un Orca con agentes en marcha.
 
 ## Invariantes
 
@@ -102,6 +102,7 @@ Desde la raíz. Requieren Node 24+ (referencia en `.node-version`) y pnpm 10.26.
 | `pnpm typecheck` / `pnpm test` / `pnpm build` | Turborepo en todo el workspace |
 | `pnpm --filter @crewboard/<nombre> test` | Un solo paquete; antes, `pnpm build` si depende de otros |
 | `pnpm dev` | Web en `localhost:3000` |
+| `pnpm --filter @crewboard/web test:e2e` | Pruebas de navegador (Playwright, puerto 3107); antes, `pnpm build` y `pnpm --filter @crewboard/web exec playwright install chromium`. No incluidas en `check`; la CI las ejecuta |
 | `pnpm licenses:check` | Licencias de dependencias según ADR-007 (no incluido en `check`) |
 
 `infra/compose.yaml` probado en Windows (2026-12-26).
