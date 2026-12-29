@@ -18,6 +18,13 @@ export function parseBody<T>(schema: Schema<T>, body: unknown): T {
   return result.data;
 }
 
+/** Values arrive as text, or as a list when they are repeated. */
+export function parseQuery<T>(schema: Schema<T>, query: unknown): T {
+  const result = schema.safeParse(query);
+  if (!result.success) throw new ApiError('validation_failed');
+  return result.data;
+}
+
 /** Only what the schema declares leaves the API. A value that does not fit is a bug: 500. */
 export function send<T>(reply: FastifyReply, status: number, schema: Schema<T>, body: T) {
   return reply.status(status).send(schema.parse(body));

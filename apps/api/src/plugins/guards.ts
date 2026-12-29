@@ -1,5 +1,5 @@
 import { organizationMembers } from '@crewboard/database';
-import { IdSchema, MEMBER_ROLES, type MemberRole } from '@crewboard/protocol';
+import { IdSchema, type MemberRole } from '@crewboard/protocol';
 import { type CreateRateLimitOptions, normalizeIP } from '@fastify/rate-limit';
 import { and, eq } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -7,6 +7,7 @@ import type { Db } from '../database.js';
 import { ApiError } from '../errors.js';
 import type { AccountService, Person } from '../modules/auth/accounts.js';
 import { CLIENT_IP_HEADER } from '../modules/auth/better-auth.js';
+import { isAtLeast } from '../modules/organizations/roles.js';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -21,10 +22,6 @@ declare module 'fastify' {
 const REMEMBERED_CLIENTS = 20_000;
 
 export type Guard = (request: FastifyRequest, reply: FastifyReply) => Promise<void>;
-
-/** From least to most. */
-const isAtLeast = (role: MemberRole, minimum: MemberRole) =>
-  MEMBER_ROLES.indexOf(role) <= MEMBER_ROLES.indexOf(minimum);
 
 export function personOf(request: FastifyRequest): Person {
   if (!request.person) throw new Error('This route does not use the session guard');

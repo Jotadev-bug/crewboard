@@ -3,6 +3,7 @@ import { type MemberRole } from '@crewboard/protocol';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import type { Tx } from '../../database.js';
 import { ApiError } from '../../errors.js';
+import { isAtLeast } from './roles.js';
 
 // Lock order of every transaction (ADR-002, point 7): user, organization, memberships by user_id,
 // invitations, project, columns by id, tasks by id, hosts, runs, commands, cursor.
@@ -33,4 +34,22 @@ export async function lockMemberships(
     .orderBy(asc(organizationMembers.userId))
     .for(strength);
   return new Map(rows.map((row) => [row.userId, row.role]));
+}
+
+/**
+ * Checks again who acts, now that a removal or a change of role has to wait (ADR-002, point 7).
+ * `others` are the memberships that the change also needs, such as the one of the assignee.
+ */
+export async function lockActor(
+  tx: Tx,
+  orgId: string,
+  actorId: string,
+  minimum: MemberRole,
+  others: readonly string[] = [],
+): Promise<Map<string, MemberRole>> {
+  const roles = await lockMemberships(tx, orgId, [actorId, ...others], 'share');
+  const role = roles.get(actorId);
+  if (!role) throw new ApiError('not_found');
+  if (!isAtLeast(role, minimum)) throw new ApiError('forbidden');
+  return roles;
 }
