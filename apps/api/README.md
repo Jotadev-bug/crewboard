@@ -27,6 +27,8 @@ No tienen ruta HTTP. Usan la misma configuración que la API y necesitan el buil
 | `reset-password --email <correo>`                                  | Anula la contraseña y las sesiones e imprime un enlace de un solo uso, de una hora |
 | `revoke-all-sessions`                                              | Con la API parada, al restaurar un backup: anula sesiones, enlaces e invitaciones  |
 
+Si el enlace de `reset-password` no sirve, o sospechas que alguien está usando la cuenta, para la API, repite el comando y vuelve a arrancarla. Con la API en marcha, una petición que ya estuviera en curso podría guardar otra contraseña y anular el enlace.
+
 ## Añadir una ruta
 
 - Las comprobaciones van en `onRequest`, en el orden de rest.md: `[session, mutation, member('admin')]`. Se ejecutan antes de leer el cuerpo. El control de `Origin` ya se aplica a todas.

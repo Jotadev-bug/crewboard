@@ -1,5 +1,7 @@
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
-import { Pool } from 'pg';
+import { type Client, Pool, type PoolClient } from 'pg';
+
+const READ_TIMEOUT = 'Query read timeout';
 
 export type Db = NodePgDatabase;
 export type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
@@ -10,13 +12,44 @@ export interface Database {
   close: () => Promise<void>;
 }
 
-export function connect(databaseUrl: string, onIdleError: (error: Error) => void): Database {
+/**
+ * PostgreSQL stops a slow statement. The second one is for when its answer never arrives, and must
+ * be longer: otherwise it would hide the first.
+ */
+const TIMEOUTS = { statementMs: 15_000, queryMs: 20_000 };
+
+/**
+ * After a timeout, pg leaves the connection open. The rollback would wait behind the lost query, and
+ * Drizzle would give the connection back to the pool as if it worked.
+ */
+function closeWhenSilent(client: PoolClient): void {
+  const query = client.query.bind(client) as (...args: unknown[]) => unknown;
+  client.query = ((...args: unknown[]) => {
+    const result = query(...args);
+    // With a callback there is no promise: that is pool.query, which discards it by itself.
+    if (!(result instanceof Promise)) return result;
+    return result.catch((error: unknown) => {
+      if (error instanceof Error && error.message === READ_TIMEOUT) {
+        void (client as unknown as Client).end();
+      }
+      throw error;
+    });
+  }) as typeof client.query;
+}
+
+export function connect(
+  databaseUrl: string,
+  onIdleError: (error: Error) => void,
+  { statementMs, queryMs } = TIMEOUTS,
+): Database {
   const pool = new Pool({
     connectionString: databaseUrl,
     connectionTimeoutMillis: 5_000,
-    statement_timeout: 15_000,
+    statement_timeout: statementMs,
+    query_timeout: queryMs,
     idle_in_transaction_session_timeout: 30_000,
   });
+  pool.on('connect', closeWhenSilent);
   // Without a listener, losing an idle connection would end the process.
   pool.on('error', onIdleError);
   return { db: drizzle(pool), close: () => pool.end() };
@@ -60,7 +93,7 @@ const NETWORK_CODES = new Set([
 const UNAVAILABLE_SQLSTATE = /^(08|53|57|28)...$|^3D000$|^25P03$/;
 // pg gives no code to these.
 const UNAVAILABLE_MESSAGE =
-  /^(Connection terminated|timeout exceeded when trying to connect|Client has encountered a connection error|Cannot use a pool after calling end)/;
+  /^(Query read timeout|Connection terminated|timeout exceeded when trying to connect|Client has encountered a connection error|Client was closed|Cannot use a pool after calling end)/;
 
 export function isDatabaseUnavailable(error: unknown): boolean {
   for (const cause of causesOf(error)) {

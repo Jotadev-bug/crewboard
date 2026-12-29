@@ -81,6 +81,7 @@ La API no arranca si el entorno tiene alguna variable `BETTER_AUTH_*`: la biblio
   Con ambas, cualquier sesión antigua es anterior al segundo borrado o detecta el cambio ✔.
 
   **Si falla el segundo borrado**, se reintenta tres veces, a los 100, 300 y 900 ms. Si persiste, la API registra `auth.session_sweep_failed` con el `userId`, **no responde 204** sino 503 `unavailable`, y no envía cookie. La contraseña ya es la nueva, pero puede quedar una sesión antigua: la web lo dice y pide entrar y usar "cerrar todas las sesiones". Si falla el borrado de la parte 1, también 503 y sin cookie; esa sesión no llega a nadie.
+- **Cambiar la contraseña y cerrar todas las sesiones van en cola, por usuario.** La biblioteca comprueba la sesión y la contraseña actual antes de escribir. Sin cola, un cambio que ya las hubiera pasado, hecho con una sesión robada, desharía otro cambio posterior o sobreviviría a `revoke-sessions` ✔. La cola incluye la llamada a la biblioteca y el segundo borrado, y atiende por orden de llegada: quien llega después de un cambio encuentra su sesión cerrada y recibe 401. Está en memoria, porque hay un solo proceso de API. Una consulta sin respuesta falla a los 20 s, así que una conexión medio abierta no la bloquea.
 - No se guarda organización activa. La web la toma de la URL.
 
 ### 3. CSRF
@@ -93,7 +94,7 @@ Además, la API solo acepta cuerpos `application/json` (hay que quitar el parser
 
 Web y API comparten origen (ADR-004). El proxy envía `/api/*` a la API. En desarrollo lo hace un rewrite de Next.js, así que el navegador solo conoce `localhost:3000`.
 
-`TRUSTED_PROXIES` contiene las IP o rangos CIDR del proxy, separados por comas, y se pasa a `trustProxy` de Fastify. De ella depende `request.ip` y, con él, el límite de peticiones: sin configurarla, todos los clientes comparten el contador del proxy ✔. Es obligatoria si `PUBLIC_BASE_URL` no es localhost. La API no arranca si falta, si no son IP o CIDR válidos, o si vale `true`, `*`, `0.0.0.0/0` o `::/0`: confiar en todos permitiría a cualquiera elegir su IP.
+`TRUSTED_PROXIES` contiene las IP o rangos CIDR del proxy, separados por comas, y se pasa a `trustProxy` de Fastify. De ella depende `request.ip` y, con él, el límite de peticiones: sin configurarla, todos los clientes comparten el contador del proxy ✔. Es obligatoria si `PUBLIC_BASE_URL` no es localhost. La API no arranca si falta, si no son IP o CIDR válidos, o si vale `true`, `*`, `0.0.0.0/0` o `::/0`: confiar en todos permitiría a cualquiera elegir su IP. Por lo mismo, un rango tiene como mínimo prefijo **/8 en IPv4 y /16 en IPv6**, porque `0.0.0.0/1,128.0.0.0/1` equivale a todos, y uno de IPv6 no puede incluir `::ffff:0:0/96`, que es todo IPv4.
 
 ### 5. Registro sin correo
 
