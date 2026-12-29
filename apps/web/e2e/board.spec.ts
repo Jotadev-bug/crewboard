@@ -157,10 +157,12 @@ test.describe('move with the keyboard', () => {
     await expect(
       page.getByText('No se puede pasar directamente desde «Por hacer» a:'),
     ).toBeVisible();
-    await page.keyboard.press('l');
-    await page.keyboard.press('l');
-    await page.keyboard.press('l');
-    await expect(items.filter({ hasText: 'Lista para empezar' })).toBeFocused();
+    // Three options start with "l". The menu moves the focus a tick after the key, so each press
+    // waits for it: otherwise, on a slow machine, two presses count as one.
+    for (const option of ['Llevar al principio', 'Llevar al final', 'Lista para empezar']) {
+      await page.keyboard.press('l');
+      await expect(items.filter({ hasText: option })).toBeFocused();
+    }
     await page.keyboard.press('Enter');
     await expect(titles(column(page, 'Lista para empezar'))).toHaveText([COORDS, BACKUP, CSV]);
     await expect(card(page, CSV)).not.toHaveAttribute('aria-busy');
