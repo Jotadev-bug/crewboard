@@ -17,6 +17,9 @@ import { createMemberService } from './modules/organizations/members.js';
 import { organizationRoutes } from './modules/organizations/routes.js';
 import { createProjectService } from './modules/projects/projects.js';
 import { projectRoutes } from './modules/projects/routes.js';
+import { createCommentService } from './modules/tasks/comments.js';
+import { taskRoutes } from './modules/tasks/routes.js';
+import { createTaskService } from './modules/tasks/tasks.js';
 import { createGuards } from './plugins/guards.js';
 import { closePromptly } from './plugins/close.js';
 import { configureHttp } from './plugins/http.js';
@@ -65,12 +68,15 @@ export async function buildApp({ config, db, logStream, onRoute }: AppOptions) {
   const invitations = createInvitationService(db, config.publicOrigin);
 
   const projects = createProjectService(db);
+  const tasks = createTaskService(db);
+  const comments = createCommentService(db);
 
   await app.register(
     async (api) => {
       authRoutes(api, accounts, guards);
       organizationRoutes(api, members, invitations, guards);
       projectRoutes(api, projects, guards);
+      taskRoutes(api, tasks, comments, guards);
     },
     { prefix: '/api/v1' },
   );
