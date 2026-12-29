@@ -46,7 +46,7 @@ describeWithDatabase('the rules every route follows', () => {
 
   // ADR-002, test 11.
   it('knows which routes exist', () => {
-    expect(routes.length).toBeGreaterThanOrEqual(16);
+    expect(routes.length).toBeGreaterThanOrEqual(30);
     expect(routes.map(nameOf)).toEqual(expect.arrayContaining(PUBLIC));
   });
 
@@ -93,7 +93,7 @@ describeWithDatabase('the rules every route follows', () => {
     const orgId = await h.createOrg({ owner: await h.register() });
     const stranger = await h.register();
     const ofOrganization = routes.filter(({ path }) => path.includes(':orgId'));
-    expect(ofOrganization.length).toBeGreaterThanOrEqual(6);
+    expect(ofOrganization.length).toBeGreaterThanOrEqual(20);
     for (const route of ofOrganization) {
       for (const org of [orgId, ID, 'not-a-uuid']) {
         const reply = await stranger.send(route.method, withIds(route.path, org));
@@ -345,6 +345,8 @@ describeWithDatabase('the rules every route follows', () => {
     const replies = [
       await browser.get('/me'),
       await browser.get(`/organizations/${ID}/members`),
+      await browser.get(`/organizations/${ID}/projects/${ID}/board`),
+      await browser.patch(`/organizations/${ID}/tasks/${ID}`, { expectedVersion: 1, title: 'x' }),
       await browser.post('/auth/sign-out'),
       await browser.post('/auth/sign-in', { email: person.email, password: PASSWORD }),
       await browser.post('/auth/register', {

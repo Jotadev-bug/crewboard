@@ -500,7 +500,7 @@ describeWithDatabase('members and roles', () => {
 
     it('reassigns a task that someone assigned just before', async () => {
       const s = await scene();
-      // What DEV-006 will do: lock the membership of the assignee before assigning.
+      // As the tasks module does: lock the membership of the assignee before assigning.
       const client = await h.pool.connect();
       await client.query('begin');
       await client.query(
