@@ -2,7 +2,7 @@
 
 API HTTP de Crewboard (Fastify). Contrato: [rest.md](../../docs/protocol/rest.md). Cuentas, sesiones y permisos: [ADR-002](../../docs/adr/ADR-002-auth-sessions-memberships.md).
 
-Hoy incluye cuentas, sesiones, lectura de organizaciones, miembros, roles, invitaciones y los comandos del operador. Proyectos y tareas llegan con DEV-006; el flujo de eventos, con DEV-008.
+Hoy incluye cuentas, sesiones, lectura de organizaciones, miembros, roles, invitaciones, proyectos, columnas, tareas, comentarios y los comandos del operador. Los cambios ya escriben sus eventos; el flujo que los entrega llega con DEV-008.
 
 ## Arrancar
 
@@ -32,11 +32,15 @@ Si el enlace de `reset-password` no sirve, o sospechas que alguien está usando 
 ## Añadir una ruta
 
 - Las comprobaciones van en `onRequest`, en el orden de rest.md: `[session, mutation, member('admin')]`. Se ejecutan antes de leer el cuerpo. El control de `Origin` ya se aplica a todas.
-- El cuerpo pasa por `parseBody` y la respuesta por `send`, con esquemas de `protocol`. Los identificadores de la ruta, por `paramOf`.
-- Toda escritura usa `inTransaction` y vuelve a leer dentro la membresía de quien actúa, con `lockMemberships`. El orden de bloqueo está en `modules/organizations/locks.ts`.
+- El cuerpo pasa por `parseBody`, la query por `parseQuery` y la respuesta por `send`, con esquemas de `protocol`. Los identificadores de la ruta, por `paramOf`. Los del cuerpo se pasan a minúsculas, como los devuelve PostgreSQL.
+- Toda escritura usa `inTransaction` y vuelve a comprobar dentro la membresía y el rol de quien actúa, con `lockActor` (o `lockMemberships` si cambia membresías). El orden de bloqueo está en `modules/organizations/locks.ts`.
+- Un proyecto se bloquea con `lockProject`: `share` para trabajar con sus tareas; `no key update` para cambiarlo, tocar sus columnas o añadir tareas al tablero. Varias tareas se bloquean de una vez y por `id`.
+- `inTransaction` repite tras un interbloqueo sin decirlo. Una prueba de concurrencia debe contarlos con `countDeadlocks` (`test/integration/board.ts`).
 - `recordEvents` va al final de la transacción: bloquea el cursor de la organización.
 - Un error que el cliente deba conocer es un `ApiError`. Los demás salen como 500 o 503 y se registran con `serializeError`. Nunca registres `error.message`: Drizzle incluye en él los parámetros.
 - `http.test.ts` recorre todas las rutas. Una sin sesión hay que añadirla a su lista `PUBLIC`.
+
+Quien cree un run (DEV-014) debe bloquear antes su tarea: si no, alguien podría archivarla a la vez.
 
 Lo que se pierda al expulsar a alguien o pasarlo a `viewer` (códigos de emparejamiento, concesiones) se añade a `revokeHostsAndCommands`, en `modules/organizations/members.ts`.
 
