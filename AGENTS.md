@@ -27,9 +27,9 @@ La fuente de verdad del diseño es `PROJECT.md` (62 KB). **No lo leas entero**: 
 
 ## Estado actual (2026-12-29)
 
-Fases 1–2. Hecho: monorepo y CI (DEV-001), spike de Orca (DEV-002), protocolo y contrato de adaptadores (DEV-003), esquema PostgreSQL (DEV-004), ADR-002 y DTOs REST, el adaptador Orca de solo lectura (parte de DEV-010) y el Kanban web con datos simulados (DEV-007). `apps/api` y `apps/connector` siguen sin lógica. Decisiones en `docs/adr/`. Los comandos disponibles están al final de este archivo.
+Fases 1–2. Hecho: monorepo y CI (DEV-001), spike de Orca (DEV-002), protocolo y contrato de adaptadores (DEV-003), esquema PostgreSQL (DEV-004), ADR-002 y DTOs REST, el adaptador Orca de solo lectura (parte de DEV-010), el Kanban web con datos simulados (DEV-007) y la API de cuentas, sesiones, invitaciones y miembros (DEV-005). `apps/connector` sigue sin lógica y la web aún no habla con la API. Decisiones en `docs/adr/`. Los comandos disponibles están al final de este archivo.
 
-Siguiente: DEV-005 (auth y membresías) y DEV-006 (API de tareas). Pendiente de verificar: el adaptador contra un Orca con agentes en marcha.
+Siguiente: DEV-006 (API de proyectos y tareas) y conectar la web a la API. Pendiente de verificar: el adaptador contra un Orca con agentes en marcha.
 
 ## Invariantes
 
@@ -107,4 +107,6 @@ Desde la raíz. Requieren Node 24+ (referencia en `.node-version`) y pnpm 10.26.
 
 `infra/compose.yaml` probado en Windows (2026-12-26).
 
-`pnpm db:migrate` aplica las migraciones y `pnpm test:integration` las prueba contra PostgreSQL. Ambos usan la variable `DATABASE_URL` del entorno (en local, `postgresql://crewboard@localhost:5432/crewboard_test`); sin ella, las pruebas de integración se omiten.
+La API arranca con `pnpm --filter @crewboard/api start`, después del build; sus variables y los comandos del operador están en `apps/api/README.md`.
+
+`pnpm db:migrate` aplica las migraciones y `pnpm test:integration` prueba la base de datos y la API contra PostgreSQL. Ambos usan la variable `DATABASE_URL` del entorno (en local, `postgresql://crewboard@localhost:5432/crewboard_test`); sin ella, las pruebas de integración se omiten.
