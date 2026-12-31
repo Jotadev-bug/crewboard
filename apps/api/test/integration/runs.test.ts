@@ -591,6 +591,44 @@ describeWithDatabase('runs and commands', () => {
     expect((await idle).status).toBe(204);
   });
 
+  it('keeps a single wait for each machine: a new one ends the one before', async () => {
+    const s = await scene();
+    const app = await h.start({}, undefined, undefined, 20_000);
+    const startedAt = performance.now();
+    const waits = [];
+    for (let i = 0; i < 5; i += 1) {
+      waits.push(claim(s, app));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    const last = waits.pop();
+    expect((await Promise.all(waits)).map(({ status }) => status)).toEqual([204, 204, 204, 204]);
+    expect(performance.now() - startedAt).toBeLessThan(5_000);
+    expectOk(await launch(s));
+    expect((await last)?.status).toBe(200);
+    await app.close();
+  });
+
+  it('shares with the board and the sessions a limit of reads at once', async () => {
+    const s = await scene();
+    const { base, viewer } = s.team;
+    const lock = 'lock table agent_sessions, runs in access exclusive mode';
+    const waiting = await whileHolding(h, lock, [], async () => {
+      const paths = ['/sessions', '/sessions', '/sessions'];
+      const runs = `/runs?taskId=${s.task.id}`;
+      const waiting = [...paths, runs, runs, runs].map((path) => viewer.get(`${base}${path}`));
+      await waitForLocks(h, 6);
+      for (const path of ['/sessions', runs]) {
+        const refused = await Promise.race([
+          viewer.get(`${base}${path}`),
+          new Promise<null>((resolve) => setTimeout(resolve, 2_000, null)),
+        ]);
+        expect(refused && outcomeOf(refused)).toEqual([429, 'rate_limited']);
+      }
+      return { replies: Promise.all(waiting) };
+    });
+    expect((await waiting.replies).map(({ status }) => status)).toEqual(Array(6).fill(200));
+  });
+
   it('gives nothing to a machine that only watches, or that was revoked', async () => {
     const s = await scene();
     expectOk(await launch(s));

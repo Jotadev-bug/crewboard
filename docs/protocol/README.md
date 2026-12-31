@@ -55,8 +55,9 @@ La organización y el host salen del token de dispositivo, que va en `Authorizat
 
 | Paso | Fallo |
 |---|---|
+| 0. Más de 300 tokens no válidos por minuto e IP, aunque este lo sea. No se consulta la base de datos | 429 `rate_limited` |
 | 1. Token: formato, existencia, caducidad, credencial y host sin revocar | 401 `unauthenticated`, sin decir cuál |
-| 2. Límite de peticiones del host | 429 `rate_limited` |
+| 2. Límite de peticiones del host: 300 por minuto en total y, de ellas, 60 inventarios | 429 `rate_limited` |
 | 3. Cuerpo | 400 `validation_failed` o `unsupported_schema_version` |
 | 4. Reglas de cada ruta. Toda escritura repite el paso 1 con el host bloqueado | 401, 409 o 422 |
 
@@ -103,6 +104,8 @@ El servidor, por host y adaptador y en una transacción, aplica la primera fila 
 | Mismo `epoch`, `sequence` igual o menor | Ignora. `applied: false` |
 | Otro `epoch`, `sequence: 1` | Lo adopta y aplica |
 | Otro `epoch`, `sequence` mayor que 1 | 409 `inventory_epoch_mismatch`; el conector hace el paso 3 |
+
+**Tope de sesiones.** Un host guarda hasta `LIMITS.sessionsPerHost`. Al pasarlo, el servidor borra las más antiguas sin tarea ni run: primero las no listadas y después, si hubo omisiones, las de ese adaptador que el inventario no trae, que se anuncian con `listed: false`. Nunca borra una que el inventario acaba de traer.
 
 Ante `adapter_not_registered`, el conector envía un heartbeat que incluya el adaptador, espera el 204 y **reenvía el mismo inventario**, con igual `epoch` y `sequence`, o uno más reciente si ya lo tiene. No cambia de `epoch`. Si vuelve a recibirlo, aplica la espera creciente de ADR-004.
 
@@ -187,7 +190,7 @@ Si el comando vuelve a `queued`, el run permanece en `DISPATCHED`. Los otros com
 
 #### Reclamar
 
-Motivos: [ADR-008](../adr/ADR-008-durable-commands.md). `commands/next` espera hasta 20 s. Repite la consulta al empezar, con cada aviso de eventos de su organización y al acabar; entre medias no retiene conexión. En una transacción:
+Motivos: [ADR-008](../adr/ADR-008-durable-commands.md). `commands/next` espera hasta 20 s. Consulta al empezar, al acabar y cuando un aviso de eventos de su organización coincide con un comando en cola para ese host o con su revocación; entre medias no retiene conexión. Cada host tiene **una sola espera**: otra petición suya responde 204 a la anterior. En una transacción:
 
 1. Bloquea el host y repite la comprobación del token: 401 si se revocó.
 2. Si su `mode` no es `control`, 204.

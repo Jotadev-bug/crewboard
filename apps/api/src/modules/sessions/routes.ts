@@ -13,7 +13,7 @@ const schemaVersion = PROTOCOL_VERSION;
 export function sessionRoutes(
   app: FastifyInstance,
   sessions: SessionService,
-  { session, member, mutation, reading }: Guards,
+  { session, member, mutation, reading, slowReading }: Guards,
 ): void {
   const writing = { onRequest: [session, mutation, member('member')] };
   const linkOf = (request: FastifyRequest): Link => ({
@@ -28,7 +28,8 @@ export function sessionRoutes(
     { onRequest: [session, reading, member('viewer')] },
     async (request, reply) => {
       const query = parseQuery(SessionListQuerySchema, request.query);
-      const list = await sessions.list(paramOf(request, 'orgId'), query);
+      const orgId = paramOf(request, 'orgId');
+      const list = await slowReading(request, reply, () => sessions.list(orgId, query));
       return send(reply, 200, SessionListResponseSchema, { schemaVersion, ...list });
     },
   );

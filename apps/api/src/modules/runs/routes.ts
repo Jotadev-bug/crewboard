@@ -33,7 +33,7 @@ const answer = (reply: FastifyReply, status: number, run: RunDetail) =>
   send(reply, status, RunResponseSchema, { schemaVersion, run });
 
 export function runRoutes(app: FastifyInstance, runs: RunService, guards: Guards): void {
-  const { session, member, mutation, reading, perPerson } = guards;
+  const { session, member, mutation, reading, perPerson, slowReading } = guards;
   const read = { onRequest: [session, reading, member('viewer')] };
   const write = { onRequest: [session, mutation, member('member')] };
   // The three that reach a machine share the limit.
@@ -43,13 +43,15 @@ export function runRoutes(app: FastifyInstance, runs: RunService, guards: Guards
 
   app.get('/organizations/:orgId/runs', read, async (request, reply) => {
     const query = parseQuery(RunListQuerySchema, request.query);
-    const list = await runs.list(paramOf(request, 'orgId'), query);
+    const orgId = paramOf(request, 'orgId');
+    const list = await slowReading(request, reply, () => runs.list(orgId, query));
     return send(reply, 200, RunListResponseSchema, { schemaVersion, runs: list });
   });
 
-  app.get('/organizations/:orgId/runs/:runId', read, async (request, reply) =>
-    answer(reply, 200, await runs.get(paramOf(request, 'orgId'), paramOf(request, 'runId'))),
-  );
+  app.get('/organizations/:orgId/runs/:runId', read, async (request, reply) => {
+    const [orgId, runId] = [paramOf(request, 'orgId'), paramOf(request, 'runId')];
+    return answer(reply, 200, await slowReading(request, reply, () => runs.get(orgId, runId)));
+  });
 
   // 202: whether it is done is said later by the machine.
   app.post('/organizations/:orgId/tasks/:taskId/runs', order, async (request, reply) => {

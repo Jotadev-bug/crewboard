@@ -9,7 +9,19 @@ import {
   type LeasedCommand,
   PROTOCOL_VERSION,
 } from '@crewboard/protocol';
-import { aliasedTable, and, asc, eq, gt, inArray, notExists, sql } from 'drizzle-orm';
+import {
+  aliasedTable,
+  and,
+  asc,
+  eq,
+  exists,
+  gt,
+  inArray,
+  isNotNull,
+  notExists,
+  or,
+  sql,
+} from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { type Db, inTransaction, type Queryable, type Tx } from '../../database.js';
 import { ApiError } from '../../errors.js';
@@ -58,6 +70,32 @@ async function findNext(db: Queryable, { orgId, hostId }: Device) {
     .orderBy(asc(commands.createdAt), asc(commands.id))
     .limit(1);
   return next;
+}
+
+/** Of these hosts, those with something to look at: a command, or that they were revoked. */
+async function findHostsWithNews(db: Db, orgId: string, hostIds: string[]): Promise<string[]> {
+  const waiting = db
+    .select({ id: commands.id })
+    .from(commands)
+    .where(
+      and(
+        eq(commands.orgId, hosts.orgId),
+        eq(commands.hostId, hosts.id),
+        eq(commands.state, 'queued'),
+        gt(commands.expiresAt, clock),
+      ),
+    );
+  const rows = await db
+    .select({ id: hosts.id })
+    .from(hosts)
+    .where(
+      and(
+        eq(hosts.orgId, orgId),
+        inArray(hosts.id, hostIds),
+        or(isNotNull(hosts.revokedAt), exists(waiting)),
+      ),
+    );
+  return rows.map(({ id }) => id);
 }
 
 /** The run first, as in `organizations/locks.ts`. The device is already locked. */
@@ -134,11 +172,48 @@ const RUN_STATE_OF = {
   unknown: 'UNKNOWN',
 } as const;
 
+interface Waiter {
+  orgId: string;
+  wake: () => void;
+  /** Answers it without a command. */
+  dismiss: () => void;
+}
+
 export type CommandQueue = ReturnType<typeof createCommandQueue>;
 
 /** What a connector does with the commands of its host (ADR-008). */
 export function createCommandQueue(db: Db, listener: Listener, waitMs = CLAIM_WAIT_MS) {
   const closing = new AbortController();
+  /** By host, which has a single connector: a second request means that the first was lost. */
+  const waiters = new Map<string, Waiter>();
+  /** Organizations being looked at. True if something else has happened meanwhile. */
+  const looking = new Map<string, boolean>();
+
+  /** One query per organization and burst of events, instead of one for each host that waits. */
+  async function wakeHosts(orgId: string): Promise<void> {
+    if (looking.has(orgId)) {
+      looking.set(orgId, true);
+      return;
+    }
+    try {
+      do {
+        looking.set(orgId, false);
+        const asked = [...waiters].filter(([, waiter]) => waiter.orgId === orgId);
+        if (asked.length === 0) return;
+        const hostIds = asked.map(([hostId]) => hostId);
+        // If it cannot be known, each one looks for itself, and fails if it has to.
+        const awake = await findHostsWithNews(db, orgId, hostIds).catch(() => hostIds);
+        for (const hostId of awake) waiters.get(hostId)?.wake();
+      } while (looking.get(orgId));
+    } finally {
+      looking.delete(orgId);
+    }
+  }
+
+  const unsubscribe = listener.subscribe((orgId) => {
+    const orgIds = orgId === undefined ? [...waiters.values()].map((w) => w.orgId) : [orgId];
+    for (const id of new Set(orgIds)) void wakeHosts(id);
+  });
 
   /** Leases the next command, if there is one. */
   async function claim(device: Device): Promise<LeasedCommand | undefined> {
@@ -178,18 +253,27 @@ export function createCommandQueue(db: Db, listener: Listener, waitMs = CLAIM_WA
   }
 
   return {
-    /** Waits for a command without holding a connection. Undefined if there was none in time. */
+    /**
+     * Waits for a command without holding a connection. Undefined if there was none in time, or if
+     * the same host asks again meanwhile.
+     */
     async next(device: Device, gone: AbortSignal): Promise<LeasedCommand | undefined> {
-      const stop = AbortSignal.any([gone, closing.signal]);
+      const dismissed = new AbortController();
+      const stop = AbortSignal.any([gone, closing.signal, dismissed.signal]);
       const deadline = performance.now() + waitMs;
       let hasNews = false;
       let wake = () => {};
       // Before looking: what happens from now on is heard.
-      const unsubscribe = listener.subscribe((orgId) => {
-        if (orgId !== undefined && orgId !== device.orgId) return;
-        hasNews = true;
-        wake();
-      });
+      const waiter: Waiter = {
+        orgId: device.orgId,
+        wake: () => {
+          hasNews = true;
+          wake();
+        },
+        dismiss: () => dismissed.abort(),
+      };
+      waiters.get(device.hostId)?.dismiss();
+      waiters.set(device.hostId, waiter);
       const onStop = () => wake();
       stop.addEventListener('abort', onStop);
       try {
@@ -211,13 +295,14 @@ export function createCommandQueue(db: Db, listener: Listener, waitMs = CLAIM_WA
           });
         }
       } finally {
-        unsubscribe();
+        if (waiters.get(device.hostId) === waiter) waiters.delete(device.hostId);
         stop.removeEventListener('abort', onStop);
       }
     },
 
     /** Those who wait get no command. */
     close(): void {
+      unsubscribe();
       closing.abort();
     },
 

@@ -1,6 +1,8 @@
 import { ErrorResponseSchema, LIMITS } from '@crewboard/protocol';
 import type { RouteOptions } from 'fastify';
+import { createHash, randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { createTeam } from './board.js';
 import {
   Browser,
   createHarness,
@@ -333,6 +335,40 @@ describeWithDatabase('the rules every route follows', () => {
     }, 60_000);
 
     // ADR-002, test 21.
+    it('300 device tokens that are not valid per address, before looking for any', async () => {
+      const team = await createTeam(h);
+      const token = `cbd_${randomBytes(32).toString('base64url')}`;
+      const hostId = await h.addRow('hosts', {
+        org_id: team.orgId,
+        owner_user_id: team.member.userId,
+        label: 'Laptop',
+        os: 'linux',
+        connector_version: '0.0.0',
+      });
+      await h.addRow('host_credentials', {
+        org_id: team.orgId,
+        host_id: hostId,
+        token_hash: createHash('sha256').update(token).digest('hex'),
+        expires_at: new Date(Date.now() + 3_600_000),
+      });
+      const client = new Browser(h.app);
+      const next = (value: string, from = client) =>
+        from.send('POST', '/connector/commands/next', undefined, {
+          authorization: `Bearer ${value}`,
+        });
+      const wrong = `cbd_${randomBytes(32).toString('base64url')}`;
+      // What works does not count.
+      expect((await next(token)).status).toBe(204);
+      const replies = await Promise.all(Array.from({ length: 301 }, () => next(wrong)));
+      const statuses = replies.map(({ status }) => status);
+      expect(statuses.filter((status) => status === 401)).toHaveLength(300);
+      expect(statuses.filter((status) => status === 429)).toHaveLength(1);
+      const refused = await next(token);
+      expect(refused.status).toBe(429);
+      expect(Number(refused.headers['retry-after'])).toBeGreaterThan(0);
+      expect((await next(token, new Browser(h.app))).status).toBe(204);
+    });
+
     it('tells apart the clients behind the proxy, and does not believe them', async () => {
       const app = await h.start({ trustedProxies: ['10.9.9.9'] });
       const statusOf = async (

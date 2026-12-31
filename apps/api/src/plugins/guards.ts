@@ -9,6 +9,7 @@ import type { AccountService, Person } from '../modules/auth/accounts.js';
 import { CLIENT_IP_HEADER } from '../modules/auth/better-auth.js';
 import type { Device, DeviceService } from '../modules/hosts/devices.js';
 import { isAtLeast } from '../modules/organizations/roles.js';
+import { createFailureLimit } from './failures.js';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -154,10 +155,21 @@ export function createGuards(
   };
 
   /** Only `Authorization`, never the cookie. If it cannot be checked it fails: a 401 stops the connector. */
-  const deviceToken: Guard = async (request) => {
+  const badTokens = createFailureLimit(300, 60_000, REMEMBERED_CLIENTS);
+  const deviceToken: Guard = async (request, reply) => {
+    const attempt = badTokens.begin(ipOf(request));
+    if ('retryAfter' in attempt) return refuse(request, reply, attempt.retryAfter);
     const [, token] = /^Bearer +(\S+)$/i.exec(request.headers.authorization ?? '') ?? [];
-    const device = token && (await devices.authenticate(token));
+    let device: Device | undefined;
+    try {
+      device = token ? await devices.authenticate(token) : undefined;
+    } catch (error) {
+      // It says nothing about the token.
+      attempt.forgive();
+      throw error;
+    }
     if (!device) throw new ApiError('unauthenticated');
+    attempt.forgive();
     request.device = device;
   };
   const hostIdOf = (request: FastifyRequest) => deviceOf(request).hostId;
@@ -202,5 +214,10 @@ export function createGuards(
     /** After `session`. Shared by every read of an organization, and by their list. */
     reading: limit(600, '1 minute', (request) => personOf(request).id),
     atOnce,
+    /**
+     * Shared by the reads that hold a connection for longer: boards, sessions and runs. An open
+     * board asks for the three, and the task on top of it for two more.
+     */
+    slowReading: atOnce(6),
   };
 }

@@ -20,11 +20,11 @@ const schemaVersion = PROTOCOL_VERSION;
 export function projectRoutes(
   app: FastifyInstance,
   projects: ProjectService,
-  { session, member, mutation, reading, atOnce }: Guards,
+  { session, member, mutation, reading, atOnce, slowReading }: Guards,
 ): void {
   const viewing = { onRequest: [session, reading, member('viewer')] };
   const managing = { onRequest: [session, mutation, member('admin')] };
-  /** Each one holds a connection for longer than any other read. */
+  /** Each one holds a connection for longer than any other read. They also count as slow. */
   const readingBoard = atOnce(3);
   const context = (request: FastifyRequest) =>
     [paramOf(request, 'orgId'), personOf(request).id] as const;
@@ -105,7 +105,9 @@ export function projectRoutes(
   app.get('/organizations/:orgId/projects/:projectId/board', viewing, async (request, reply) => {
     const orgId = paramOf(request, 'orgId');
     const projectId = paramOf(request, 'projectId');
-    const board = await readingBoard(request, reply, () => projects.board(orgId, projectId));
+    const board = await slowReading(request, reply, () =>
+      readingBoard(request, reply, () => projects.board(orgId, projectId)),
+    );
     return send(reply, 200, BoardSnapshotSchema, { schemaVersion, ...board });
   });
 }
