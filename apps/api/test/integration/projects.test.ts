@@ -75,13 +75,13 @@ describeWithDatabase('projects and columns', () => {
     });
     expect(columns.map(({ kind }) => kind)).toEqual([...TASK_STATES]);
     expect(columns.map(({ name }) => name)).toEqual([
-      'To do',
-      'Ready',
-      'In progress',
-      'Needs input',
-      'Blocked',
-      'In review',
-      'Done',
+      'Por hacer',
+      'Lista para empezar',
+      'En curso',
+      'Espera respuesta',
+      'Bloqueada',
+      'En revisión',
+      'Hecha',
     ]);
     expect(await newEvents(0)).toEqual([['project.created', project.id, { version: 1 }]]);
     const board = await team.viewer.get(`${team.base}/projects/${project.id}/board`);

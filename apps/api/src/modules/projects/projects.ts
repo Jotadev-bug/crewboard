@@ -16,14 +16,15 @@ import { ApiError } from '../../errors.js';
 import { type Actor, recordEvents } from '../events/record.js';
 import { lockActor, lockOrganization } from '../organizations/locks.js';
 
+/** In the language of the web. Whoever administers the project can rename them. */
 const COLUMN_NAMES: Record<TaskState, string> = {
-  Todo: 'To do',
-  Ready: 'Ready',
-  InProgress: 'In progress',
-  NeedsInput: 'Needs input',
-  Blocked: 'Blocked',
-  InReview: 'In review',
-  Done: 'Done',
+  Todo: 'Por hacer',
+  Ready: 'Lista para empezar',
+  InProgress: 'En curso',
+  NeedsInput: 'Espera respuesta',
+  Blocked: 'Bloqueada',
+  InReview: 'En revisión',
+  Done: 'Hecha',
 };
 
 const fields = {
