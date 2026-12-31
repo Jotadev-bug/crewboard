@@ -90,7 +90,8 @@ export class MockAdapter implements AgentAdapter {
     if (previous) return previous;
 
     const { sessions, launchOutcome } = this.#scenario;
-    const externalId = `mock-launch-${this.launched.size + 1}`;
+    // Not a counter: it would repeat the ids of a previous process, and the server remembers them.
+    const externalId = `mock-launch-${input.operationId}`;
     const session: MockSession = {
       externalId,
       kind: 'chat',

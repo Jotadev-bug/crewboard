@@ -42,6 +42,17 @@ Motivos y riesgos: [ADR-006](../../docs/adr/ADR-006-remote-control-policy.md).
 - Mensajes y cancelaciones llegan solo a los agentes que lanzó este conector.
 - **Orca no puede lanzar agentes todavía** (ADR-005). Con él, `--control` no añade nada.
 
+### Órdenes
+
+Motivos: [ADR-008](../../docs/adr/ADR-008-durable-commands.md).
+
+- Una cada vez. Se comprueba la política, se guarda la intención en `state.db`, se pide permiso al servidor y solo si lo da se llama al runtime.
+- **Un efecto no se repite nunca.** Si no se sabe si ocurrió (el conector se cerró a medias, o el runtime no contestó en 60 s), el resultado es `unknown` y decide una persona.
+- Mientras un resultado no llegue al servidor no se piden más órdenes. Tras un cierre, se envía lo pendiente antes de nada.
+- `state.db` guarda de cada orden qué era, dónde y cómo acabó, durante 30 días. Nunca el título, las instrucciones ni el mensaje.
+- Ctrl+C espera a que el runtime conteste a la orden en marcha; otro Ctrl+C termina al momento.
+- Solo puede haber un `start --control` en cada equipo.
+
 ## Inventario
 
 - Se lee 2,5 s después de la lectura anterior si hay algún agente trabajando o esperando, y a los 15 s si no. Se envía si cambia algo, y al menos una vez por minuto.
@@ -58,7 +69,9 @@ Motivos y riesgos: [ADR-006](../../docs/adr/ADR-006-remote-control-policy.md).
 
 ## Agentes simulados
 
-Solo para desarrollo: `pnpm --filter @crewboard/connector crewboard:mock start` usa `adapter-mock` en lugar de Orca, con un agente por repositorio configurado, y todo sale etiquetado como simulado. `CREWBOARD_MOCK_SCENARIO` puede señalar un JSON con `sessions`, `omissions` y `unavailable`, que se relee en cada lectura.
+Solo para desarrollo: `pnpm --filter @crewboard/connector crewboard:mock start` usa `adapter-mock` en lugar de Orca, con un agente por repositorio configurado, y todo sale etiquetado como simulado. `CREWBOARD_MOCK_SCENARIO` puede señalar un JSON con `sessions`, `omissions`, `unavailable` y `launchOutcome`, que se aplica cada vez que cambia.
+
+Con `--control` acepta órdenes, pero lanzar solo crea una sesión simulada, que se pierde al cerrar el conector. Los agentes simulados del principio cuentan como ocupados: sube el límite con `control --max-agents`.
 
 ## Probar
 

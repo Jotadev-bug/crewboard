@@ -10,7 +10,8 @@ import type { Context } from '../src/context.js';
 import { writeCredentials } from '../src/credentials.js';
 import { main } from '../src/main.js';
 import { preparePrivateFolder } from '../src/private-folder.js';
-import { start, type Timing } from '../src/start.js';
+import type { Timing } from '../src/session.js';
+import { start } from '../src/start.js';
 import { openStore } from '../src/store.js';
 import { apiError, fakeServer, type Answer, type Handler, type Received } from './fake-server.js';
 
@@ -26,6 +27,8 @@ const FAST: Timing = {
   activeMs: 5,
   idleMs: 5,
   refreshMs: 60_000,
+  ordersMs: 5,
+  effectMs: 60_000,
 };
 const APPLIED: Answer = { status: 200, body: { schemaVersion: 1, applied: true } };
 const NO_CONTENT: Answer = { status: 204 };
@@ -394,7 +397,7 @@ describe('the local database', () => {
     expect(() => openStore(folder)).toThrow('delete it');
     await rm(join(folder, 'state.db'));
     const db = new DatabaseSync(join(folder, 'state.db'));
-    db.exec('PRAGMA user_version = 2');
+    db.exec('PRAGMA user_version = 3');
     db.close();
     expect(() => openStore(folder)).toThrow('newer version');
   });

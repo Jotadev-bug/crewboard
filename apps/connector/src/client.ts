@@ -1,18 +1,24 @@
 import {
+  CommandReceiptResponseSchema,
   ErrorResponseSchema,
   InventoryResponseSchema,
   LIMITS,
   PairResponseSchema,
+  PROTOCOL_VERSION,
   RotateTokenResponseSchema,
+  type CommandReceipt,
+  type CommandState,
   type HeartbeatRequest,
   type InventoryRequest,
   type PairRequest,
   type PairResponse,
   type RotateTokenResponse,
 } from '@crewboard/protocol';
-import { systemCode } from './errors.js';
+import { ConnectorError, systemCode } from './errors.js';
 
 const REQUEST_TIMEOUT_MS = 10_000;
+/** The server keeps the request for up to 20 s while there are no orders. */
+const ORDER_TIMEOUT_MS = 30_000;
 
 /** The expected answer did not arrive. The server may have done what was asked. */
 export class RequestError extends Error {
@@ -70,15 +76,13 @@ function toRequestError(status: number, text: string): RequestError {
   return new RequestError(`the server answered ${status}${shown}`, status, code);
 }
 
-async function post(
+async function exchange(
   path: string,
-  expectedStatus: number,
   { server, signal, deviceToken }: ServerAddress & { deviceToken?: string },
-  body?: PairRequest | HeartbeatRequest | InventoryRequest,
-): Promise<unknown> {
-  const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
-  let status: number;
-  let text: string;
+  body?: PairRequest | HeartbeatRequest | InventoryRequest | CommandReceipt,
+  timeoutMs = REQUEST_TIMEOUT_MS,
+): Promise<{ status: number; text: string }> {
+  const timeout = AbortSignal.timeout(timeoutMs);
   try {
     const response = await fetch(`${server}/api/v1/connector/${path}`, {
       method: 'POST',
@@ -92,17 +96,27 @@ async function post(
       body: body ? JSON.stringify(body) : null,
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
-    status = response.status;
-    text = await readLimited(response);
+    return { status: response.status, text: await readLimited(response) };
   } catch (error) {
     if (error instanceof RequestError) throw error;
     throw new RequestError(`no answer from the server (${systemCode(error)})`);
   }
+}
+
+async function post(
+  path: string,
+  expectedStatus: number,
+  address: ServerAddress & { deviceToken?: string },
+  body?: Parameters<typeof exchange>[2],
+): Promise<unknown> {
+  const { status, text } = await exchange(path, address, body);
   if (status !== expectedStatus) throw toRequestError(status, text);
   return parseJson(text);
 }
 
-const invalidAnswer = () => new RequestError('the answer of the server is not valid');
+/** With a status, there was an answer: repeating the request would not help. */
+export const invalidAnswer = (status: number | null = null) =>
+  new RequestError('the answer of the server is not valid', status);
 
 export async function pairHost(
   address: ServerAddress,
@@ -136,4 +150,29 @@ export async function sendInventory(
 ): Promise<void> {
   const answer = await post('inventory', 200, address, inventory);
   if (!InventoryResponseSchema.safeParse(answer).success) throw invalidAnswer();
+}
+
+/** What the server answered, still to be validated. Null if there are no orders. */
+export async function nextCommand(address: DeviceAddress): Promise<unknown> {
+  const { status, text } = await exchange('commands/next', address, undefined, ORDER_TIMEOUT_MS);
+  if (status === 204) return null;
+  if (status !== 200) throw toRequestError(status, text);
+  const received = parseJson(text);
+  if (typeof received !== 'object' || received === null) throw invalidAnswer(status);
+  if ('schemaVersion' in received && received.schemaVersion !== PROTOCOL_VERSION) {
+    throw new ConnectorError('The server uses another version of the protocol. Update Crewboard.');
+  }
+  return received;
+}
+
+/** Returns the state in which the server has the order. */
+export async function sendReceipt(
+  address: DeviceAddress,
+  commandId: string,
+  receipt: CommandReceipt,
+): Promise<CommandState> {
+  const answer = await post(`commands/${commandId}/result`, 200, address, receipt);
+  const parsed = CommandReceiptResponseSchema.safeParse(answer);
+  if (!parsed.success || parsed.data.commandId !== commandId) throw invalidAnswer(200);
+  return parsed.data.state;
 }

@@ -1,6 +1,7 @@
-import { setTimeout as sleep } from 'node:timers/promises';
 import { AdapterError, type AgentAdapter } from '@crewboard/adapter-core';
 import {
+  CAPABILITY_OF,
+  COMMAND_TIMEOUT_SECONDS,
   HEARTBEAT_INTERVAL_SECONDS,
   PROTOCOL_VERSION,
   type HeartbeatRequest,
@@ -9,7 +10,8 @@ import {
 } from '@crewboard/protocol';
 import { collectInventory, contentOf, onlyPublished, statusOf } from './adapters.js';
 import { RequestError, sendHeartbeat, sendInventory } from './client.js';
-import { describeControl, readConfig, type Config } from './config.js';
+import { commandLoop } from './commands.js';
+import { describeControl, readConfig } from './config.js';
 import { CONNECTOR_VERSION, type Context } from './context.js';
 import {
   connectorFolder,
@@ -21,21 +23,8 @@ import { Device } from './device.js';
 import { ConnectorError } from './errors.js';
 import { allowedKinds, controlOf } from './policy.js';
 import { assertPrivate } from './private-folder.js';
-import { openStore, type Store } from './store.js';
-
-export interface Timing {
-  heartbeatMs: number;
-  /** After the first failure. It doubles up to the maximum. */
-  retryMs: number;
-  maxRetryMs: number;
-  /** Between attempts to rotate. The server allows 10 per hour. */
-  rotateRetryMs: number;
-  /** Between the end of one inventory and the next, with an agent at work and without any. */
-  activeMs: number;
-  idleMs: number;
-  /** An inventory is sent after this long even if nothing changed. */
-  refreshMs: number;
-}
+import { pause, retryDelay, type Session, type Timing } from './session.js';
+import { lockControl, openStore } from './store.js';
 
 const TIMING: Timing = {
   heartbeatMs: HEARTBEAT_INTERVAL_SECONDS * 1_000,
@@ -46,13 +35,9 @@ const TIMING: Timing = {
   idleMs: 15_000,
   // The contract says 60 s, and it is only looked at after each inventory.
   refreshMs: 40_000,
+  ordersMs: 1_000,
+  effectMs: COMMAND_TIMEOUT_SECONDS * 1_000,
 };
-
-/** Half of the wait is random, so that many connectors do not come back at once. */
-export const retryDelay = (
-  failures: number,
-  { retryMs, maxRetryMs }: Pick<Timing, 'retryMs' | 'maxRetryMs'>,
-): number => Math.min(retryMs * 2 ** (failures - 1), maxRetryMs) * (0.5 + Math.random() / 2);
 
 async function loadCredentials(folder: string): Promise<Credentials> {
   const credentials = await readCredentials(folder);
@@ -64,21 +49,11 @@ async function loadCredentials(folder: string): Promise<Credentials> {
   return credentials;
 }
 
-interface Session extends Pick<Context, 'out' | 'err'> {
-  device: Device;
-  store: Store;
-  config: Config;
-  mode: HostMode;
-  adapters: readonly AgentAdapter[];
-  timing: Timing;
-  signal: AbortSignal;
-}
-
-const pause = (ms: number, signal: AbortSignal): Promise<void> =>
-  sleep(ms, undefined, { signal }).catch(() => undefined);
-
-/** Also registers the adapters: the server refuses their inventories before that. */
-async function beat({ device, adapters, mode, config }: Session): Promise<void> {
+/**
+ * Also registers the adapters: the server refuses their inventories before that. Returns whether
+ * any of them can carry out orders now.
+ */
+async function beat({ device, adapters, mode, config }: Session): Promise<boolean> {
   const allowed = allowedKinds(mode, config);
   const heartbeat: HeartbeatRequest = {
     schemaVersion: PROTOCOL_VERSION,
@@ -88,6 +63,11 @@ async function beat({ device, adapters, mode, config }: Session): Promise<void> 
     ...(mode === 'control' && { control: controlOf(config) }),
   };
   await device.call((address) => sendHeartbeat(address, heartbeat));
+  return heartbeat.adapters.some(
+    ({ availability }) =>
+      availability.available &&
+      Object.values(CAPABILITY_OF).some((name) => availability.capabilities[name]),
+  );
 }
 
 async function heartbeatLoop(session: Session, onConnected: () => void): Promise<void> {
@@ -101,11 +81,11 @@ async function heartbeatLoop(session: Session, onConnected: () => void): Promise
       const problem = await device.rotateIfDue();
       if (signal.aborted) return;
       if (problem !== null) err(`The credential was not renewed yet: ${problem}`);
-      await beat(session);
+      const canAct = await beat(session);
       if (!connected) {
         out(
           mode === 'control'
-            ? 'Connected in control mode.'
+            ? `Connected in control mode.${canAct ? '' : ' No runtime can carry out orders now.'}`
             : 'Connected in monitor mode: this machine accepts no remote actions.',
         );
       }
@@ -255,12 +235,14 @@ export async function start(
     );
   }
   const adapters = context.createAdapters(config);
-  const store = openStore(folder);
+  // Two connectors would take the orders of the other for interrupted ones.
+  const unlock = mode === 'control' ? lockControl(folder) : null;
 
   // If one loop fails, the others must stop too.
   const failure = new AbortController();
   const signal = AbortSignal.any([context.signal, failure.signal]);
   const device = new Device(folder, credentials, signal, timing.rotateRetryMs);
+  const store = openStore(folder);
   const session: Session = {
     device,
     store,
@@ -286,6 +268,7 @@ export async function start(
         await connected;
         await inventoryLoop(session, adapter);
       }),
+      ...(mode === 'control' ? [connected.then(() => commandLoop(session))] : []),
     ];
     await Promise.all(
       loops.map((loop) =>
@@ -297,6 +280,7 @@ export async function start(
     ).finally(() => Promise.allSettled(loops));
   } finally {
     store.close();
+    unlock?.();
   }
   out('Stopped. Agents that were running are still running.');
 }

@@ -20,7 +20,8 @@ import { writeCredentials } from '../src/credentials.js';
 import { main } from '../src/main.js';
 import { isPrivateAcl, isPrivateFileAcl, preparePrivateFolder } from '../src/private-folder.js';
 import { parseServer } from '../src/server.js';
-import { retryDelay, start, type Timing } from '../src/start.js';
+import { retryDelay, type Timing } from '../src/session.js';
+import { start } from '../src/start.js';
 import { apiError, fakeServer, type Answer } from './fake-server.js';
 
 // Each check of permissions starts processes on Windows, and a busy machine takes seconds.
@@ -63,6 +64,8 @@ const FAST: Timing = {
   activeMs: 5,
   idleMs: 5,
   refreshMs: 60_000,
+  ordersMs: 5,
+  effectMs: 60_000,
 };
 
 let base: string;

@@ -9,10 +9,13 @@ import { runCli } from './run-cli.js';
 
 /**
  * One agent at work in each configured repository or, if CREWBOARD_MOCK_SCENARIO names a JSON file,
- * what it says each time it is read: `sessions`, `omissions` and `unavailable`.
+ * what it says: `sessions`, `omissions`, `unavailable` and `launchOutcome`. It is applied when it
+ * changes, so that the agents launched meanwhile stay. Launching only creates a simulated session.
  */
 function createMockAdapters({ repositories }: Config): AgentAdapter[] {
+  const capabilities = { listSessions: true, launch: true, sendMessage: true, cancel: true };
   const mock = new MockAdapter({
+    capabilities,
     sessions: repositories.map(({ localRef }) => ({
       externalId: `mock-${localRef}`,
       kind: 'chat',
@@ -22,10 +25,14 @@ function createMockAdapters({ repositories }: Config): AgentAdapter[] {
     })),
   });
   const file = process.env['CREWBOARD_MOCK_SCENARIO'];
+  let applied = '';
   const refresh = () => {
     if (!file) return;
-    const scenario = JSON.parse(readFileSync(file, 'utf8')) as Partial<MockScenario>;
-    mock.update({ unavailable: undefined, omissions: [], ...scenario });
+    const text = readFileSync(file, 'utf8');
+    if (text === applied) return;
+    const scenario = JSON.parse(text) as Partial<MockScenario>;
+    mock.update({ unavailable: undefined, omissions: [], launchOutcome: 'started', ...scenario });
+    applied = text;
   };
   return [
     {
@@ -39,6 +46,9 @@ function createMockAdapters({ repositories }: Config): AgentAdapter[] {
         refresh();
         return mock.listSessions();
       },
+      launch: (input) => mock.launch(input),
+      sendMessage: (input) => mock.sendMessage(input),
+      cancel: (input) => mock.cancel(input),
     },
   ];
 }
