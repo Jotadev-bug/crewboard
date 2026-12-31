@@ -1,26 +1,25 @@
-import { commands, hostCredentials, hosts, pairingCodes, runs } from '@crewboard/database';
-import type { RunState } from '@crewboard/protocol';
+import {
+  commands,
+  hostControlGrants,
+  hostCredentials,
+  hosts,
+  pairingCodes,
+} from '@crewboard/database';
 import { and, asc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import type { Tx } from '../../database.js';
 import { type Actor, type NewEvent, recordAudit } from '../events/record.js';
-
-/** Not started yet: from `executing` on, the effect may have happened (ADR-009). */
-const NOT_STARTED = ['queued', 'leased', 'acknowledged'] as const;
-
-const CANCELLED_LAUNCH: Partial<Record<RunState, RunState>> = {
-  QUEUED: 'CANCELLED',
-  DISPATCHED: 'EXPIRED',
-};
+import { expireNotStarted } from '../runs/states.js';
 
 export type RevocationScope =
   /** Their hosts, and the commands they requested on the hosts of others. */
   { ownerUserId: string } | { hostId: string } | 'every host';
 
 /**
- * The only way to revoke a host (ADR-010, point 5): the hosts of the scope with their credentials,
- * and the commands that have not started, with their runs. The agents of those machines are not
- * stopped. Returns the events, for `recordEvents`. The caller has the locks that come before the
- * hosts in `organizations/locks.ts`. DEV-013 (grants) adds here what a person loses.
+ * The only way to revoke a host (ADR-010, point 5): the hosts of the scope with their credentials
+ * and grants, and the commands that have not started, with their runs. A person also loses the
+ * grants they had on the hosts of others. The agents of those machines are not stopped. Returns the
+ * events, for `recordEvents`. The caller has the locks that come before the hosts in
+ * `organizations/locks.ts`.
  */
 export async function revokeHostsAndCommands(
   tx: Tx,
@@ -75,62 +74,37 @@ export async function revokeHostsAndCommands(
   );
 
   if (hostIds.length === 0 && requestedBy === undefined) return events;
-  const affected = and(
-    eq(commands.orgId, orgId),
-    inArray(commands.state, [...NOT_STARTED]),
-    or(
-      requestedBy === undefined ? undefined : eq(commands.requestedBy, requestedBy),
-      hostIds.length > 0 ? inArray(commands.hostId, hostIds) : undefined,
-    ),
-  );
-  // Runs are locked before commands, so first look at which ones without locking.
-  const candidates = await tx.select({ runId: commands.runId }).from(commands).where(affected);
-  if (candidates.length === 0) return events;
-  const lockedRuns = await tx
-    .select({ id: runs.id, taskId: runs.taskId, state: runs.state })
-    .from(runs)
+  const lost = await tx
+    .delete(hostControlGrants)
     .where(
-      and(eq(runs.orgId, orgId), inArray(runs.id, [...new Set(candidates.map((c) => c.runId))])),
+      and(
+        eq(hostControlGrants.orgId, orgId),
+        or(
+          requestedBy === undefined ? undefined : eq(hostControlGrants.userId, requestedBy),
+          hostIds.length > 0 ? inArray(hostControlGrants.hostId, hostIds) : undefined,
+        ),
+      ),
     )
-    .orderBy(asc(runs.id))
-    .for('no key update');
-  const runIds = lockedRuns.map(({ id }) => id);
-  // A connector may have started one meanwhile: `affected` is checked again on the locked rows.
-  const locked = await tx
-    .select({ id: commands.id })
-    .from(commands)
-    .where(and(affected, inArray(commands.runId, runIds)))
-    .orderBy(asc(commands.id))
-    .for('no key update');
-  if (locked.length === 0) return events;
-  const lockedIds = locked.map(({ id }) => id);
-  const expired = await tx
-    .update(commands)
-    .set({ state: 'expired' })
-    .where(and(eq(commands.orgId, orgId), inArray(commands.id, lockedIds)))
-    .returning({ id: commands.id, runId: commands.runId, kind: commands.kind });
-  for (const { id, runId } of expired) {
-    events.push({
-      type: 'command.state.changed',
-      resourceId: id,
-      payload: { runId, state: 'expired' },
-    });
+    .returning({ hostId: hostControlGrants.hostId });
+  // Those of the revoked hosts go with them, and nobody lists those hosts any more.
+  const elsewhere = [...new Set(lost.map(({ hostId }) => hostId))]
+    .filter((id) => !hostIds.includes(id))
+    .sort();
+  await recordAudit(
+    tx,
+    orgId,
+    actor,
+    elsewhere.map((id) => ({ action: 'host.grants_changed', subjectId: id })),
+  );
+  for (const id of elsewhere) {
+    events.push({ type: 'host.control.changed', resourceId: id, payload: {} });
   }
 
-  const launches = new Set(expired.filter((c) => c.kind === 'launch_agent').map((c) => c.runId));
-  for (const run of lockedRuns) {
-    const state = CANCELLED_LAUNCH[run.state];
-    if (!state || !launches.has(run.id)) continue;
-    await tx
-      .update(runs)
-      .set({ state, finishedAt: sql`now()`, updatedAt: sql`now()` })
-      .where(and(eq(runs.orgId, orgId), eq(runs.id, run.id)));
-    events.push({
-      type: 'run.state.changed',
-      resourceId: run.id,
-      payload: { taskId: run.taskId, state },
-    });
-  }
+  const affected = or(
+    requestedBy === undefined ? undefined : eq(commands.requestedBy, requestedBy),
+    hostIds.length > 0 ? inArray(commands.hostId, hostIds) : undefined,
+  );
+  if (affected) events.push(...(await expireNotStarted(tx, orgId, affected)));
   return events;
 }
 

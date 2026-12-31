@@ -14,12 +14,13 @@ import {
   LIMITS,
   type PairRequest,
   type PairResponse,
+  type RepositoryControl,
   type RotateTokenResponse,
 } from '@crewboard/protocol';
 import { and, count, eq, gt, isNull, lt, ne, sql } from 'drizzle-orm';
 import { type Db, inTransaction, type Queryable, type Tx } from '../../database.js';
 import { ApiError } from '../../errors.js';
-import { type Actor, recordAudit, recordEvents } from '../events/record.js';
+import { type Actor, type NewEvent, recordAudit, recordEvents } from '../events/record.js';
 import { lockMemberships, lockOrganization } from '../organizations/locks.js';
 import { isAtLeast } from '../organizations/roles.js';
 import { isOnline } from './hosts.js';
@@ -70,7 +71,7 @@ const usableCredentials = (db: Queryable) =>
  * one has been confirmed (ADR-010, point 3). The credential is read once the lock is obtained: a
  * single statement would see it as it was before waiting.
  */
-async function lockDevice(tx: Tx, device: Device): Promise<void> {
+export async function lockDevice(tx: Tx, device: Device): Promise<void> {
   await tx
     .select({ id: hosts.id })
     .from(hosts)
@@ -108,6 +109,18 @@ function adapterColumns({ simulated, availability }: AdapterStatus) {
     capabilities: availability.available ? availability.capabilities : null,
   };
 }
+
+/** The same text for two policies that allow the same, whatever their order. */
+const policyOf = (control: readonly RepositoryControl[]) =>
+  JSON.stringify(
+    control
+      .map(({ repositoryRef, allowed, agentTypes }) => [
+        repositoryRef,
+        [...allowed].sort(),
+        [...new Set(agentTypes)].sort(),
+      ])
+      .sort(([a], [b]) => (String(a) < String(b) ? -1 : 1)),
+  );
 
 type Issued<T> = Omit<T, 'schemaVersion'>;
 
@@ -217,14 +230,18 @@ export function createDeviceService(db: Db, offlineAfterSeconds: number) {
 
     async heartbeat(
       device: Device,
-      { connectorVersion, mode, adapters }: HeartbeatRequest,
+      { connectorVersion, mode, adapters, control = [] }: HeartbeatRequest,
     ): Promise<void> {
       const { orgId, hostId, credentialId } = device;
       const isThisHost = and(eq(hosts.orgId, orgId), eq(hosts.id, hostId));
       await inTransaction(db, async (tx) => {
         await lockDevice(tx, device);
         const [before] = await tx
-          .select({ online: isOnline(offlineAfterSeconds) })
+          .select({
+            online: isOnline(offlineAfterSeconds),
+            mode: hosts.mode,
+            control: hosts.control,
+          })
           .from(hosts)
           .where(isThisHost);
 
@@ -249,7 +266,7 @@ export function createDeviceService(db: Db, offlineAfterSeconds: number) {
 
         const [after] = await tx
           .update(hosts)
-          .set({ lastSeenAt: sql`now()`, connectorVersion, mode })
+          .set({ lastSeenAt: sql`now()`, connectorVersion, mode, control })
           .where(isThisHost)
           .returning({ lastSeenAt: hosts.lastSeenAt });
         // In SQL: a JavaScript date loses the microseconds.
@@ -262,14 +279,20 @@ export function createDeviceService(db: Db, offlineAfterSeconds: number) {
           .set({ revokedAt: sql`now()` })
           .where(and(credentialsOf(device), lt(hostCredentials.createdAt, sql`(${ownCreation})`)));
 
-        if (before?.online) return;
-        await recordEvents(tx, orgId, { kind: 'host', id: hostId }, [
-          {
+        const events: NewEvent[] = [];
+        if (!before?.online) {
+          const lastSeenAt = after?.lastSeenAt?.toISOString() ?? null;
+          events.push({
             type: 'host.status.changed',
             resourceId: hostId,
-            payload: { status: 'online', lastSeenAt: after?.lastSeenAt?.toISOString() ?? null },
-          },
-        ]);
+            payload: { status: 'online', lastSeenAt },
+          });
+        }
+        // Without a mode, it is the first heartbeat.
+        const isNews =
+          before?.mode && (before.mode !== mode || policyOf(before.control) !== policyOf(control));
+        if (isNews) events.push({ type: 'host.control.changed', resourceId: hostId, payload: {} });
+        await recordEvents(tx, orgId, { kind: 'host', id: hostId }, events);
       });
     },
 

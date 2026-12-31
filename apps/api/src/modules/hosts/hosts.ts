@@ -1,5 +1,5 @@
-import { hostAdapters, hosts, pairingCodes } from '@crewboard/database';
-import { type AdapterStatus, type Host } from '@crewboard/protocol';
+import { hostAdapters, hostControlGrants, hosts, pairingCodes } from '@crewboard/database';
+import type { AdapterStatus, Host, MemberRole } from '@crewboard/protocol';
 import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import { type Db, inTransaction } from '../../database.js';
 import { ApiError } from '../../errors.js';
@@ -44,7 +44,13 @@ export type HostService = ReturnType<typeof createHostService>;
 /** What people do with hosts. What a connector does is in `devices.ts`. */
 export function createHostService(db: Db, offlineAfterSeconds: number) {
   return {
-    async list(orgId: string): Promise<Host[]> {
+    async list(orgId: string, reader: { id: string; role: MemberRole }): Promise<Host[]> {
+      const grants = await db
+        .select()
+        .from(hostControlGrants)
+        .where(and(eq(hostControlGrants.orgId, orgId), eq(hostControlGrants.userId, reader.id)));
+      const granted = (hostId: string, repositoryRef: string) =>
+        grants.find((g) => g.hostId === hostId && g.repositoryRef === repositoryRef)?.allowed ?? [];
       const rows = await db
         .select({ host: hosts, adapter: hostAdapters, online: isOnline(offlineAfterSeconds) })
         .from(hosts)
@@ -67,6 +73,16 @@ export function createHostService(db: Db, offlineAfterSeconds: number) {
           connectorVersion: host.connectorVersion,
           pairedAt: host.createdAt.toISOString(),
           adapters: [],
+          control: host.control.map((repository) => ({
+            ...repository,
+            // Only to show it: whoever asks for something is checked again then.
+            allowedToMe: repository.allowed.filter(
+              (kind) =>
+                isAtLeast(reader.role, 'member') &&
+                (host.ownerUserId === reader.id ||
+                  granted(host.id, repository.repositoryRef).includes(kind)),
+            ),
+          })),
         };
         if (adapter) listed.adapters.push(toAdapterStatus(adapter));
         byId.set(host.id, listed);

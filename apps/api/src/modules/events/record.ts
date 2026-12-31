@@ -22,7 +22,8 @@ export type AuditAction =
   | 'member.left'
   | 'host.paired'
   | 'host.token_rotated'
-  | 'host.revoked';
+  | 'host.revoked'
+  | 'host.grants_changed';
 
 export interface NewAuditEntry {
   action: AuditAction;

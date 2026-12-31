@@ -15,6 +15,7 @@ import { authRoutes } from './modules/auth/routes.js';
 import { eventRoutes } from './modules/events/routes.js';
 import { createEventStreams, type StreamTimings } from './modules/events/streams.js';
 import { createDeviceService } from './modules/hosts/devices.js';
+import { createGrantService } from './modules/hosts/grants.js';
 import { createHostService } from './modules/hosts/hosts.js';
 import { connectorRoutes, hostRoutes } from './modules/hosts/routes.js';
 import { createInvitationService } from './modules/organizations/invitations.js';
@@ -96,7 +97,7 @@ export async function buildApp({ config, db, logStream, onRoute, streamTimings }
       projectRoutes(api, projects, guards);
       taskRoutes(api, tasks, comments, guards);
       eventRoutes(api, streams, guards);
-      hostRoutes(api, hosts, guards);
+      hostRoutes(api, hosts, createGrantService(db), guards);
       sessionRoutes(api, sessions, guards);
       connectorRoutes(api, devices, guards);
     },

@@ -42,6 +42,8 @@ En `modules/hosts/`. Decisiones y límites en [ADR-010](../../docs/adr/ADR-010-d
 - Offline se calcula al leer, con `isOnline` y `DEVICE_OFFLINE_AFTER_SECONDS` (45 por defecto, de 30 a 3600). No emite evento.
 - `inventory.ts` guarda la foto completa de un adaptador y emite un evento por cada sesión en la que cambia algo visible. Conserva el vínculo con la tarea y no cambia el estado de un run.
 - En `modules/sessions/` están la lista de sesiones y su vínculo con una tarea ([ADR-011](../../docs/adr/ADR-011-session-task-link.md)). Vincula solo el dueño del host; desvincula cualquier `member`.
+- `hosts.control` es la copia de la política local que envía el latido: solo sirve para mostrarla y para rechazar pronto. Quien decide es el conector.
+- `grants.ts` guarda qué puede pedir cada persona en un host ajeno, por repositorio ([ADR-006](../../docs/adr/ADR-006-remote-control-policy.md)). Las cambia solo el dueño del host; ser `admin` no da ninguna.
 - Falta `/connector/commands/*` (DEV-014).
 
 ## Añadir una ruta
@@ -73,7 +75,7 @@ En `modules/hosts/`. Decisiones y límites en [ADR-010](../../docs/adr/ADR-010-d
 - **DEV-014.** Quien cree un run debe bloquear antes su tarea: si no, alguien podría archivarla a la vez. Archivar un **proyecto** con runs activos hoy se permite, a diferencia de archivar una tarea: hay que decidirlo ahí.
 - **DEV-019.** Borrar una columna no deja auditoría, solo su evento `project.updated`.
 
-Lo que se pierda al expulsar a alguien o pasarlo a `viewer`, como las concesiones de DEV-013, se añade a `revokeHostsAndCommands`, en `modules/hosts/revocation.ts`. El código de emparejamiento se borra aparte, antes que la membresía y las tareas, por el orden de bloqueo.
+Lo que se pierde al expulsar a alguien o pasarlo a `viewer`, como sus concesiones en hosts ajenos, se quita en `revokeHostsAndCommands`, en `modules/hosts/revocation.ts`. El código de emparejamiento se borra aparte, antes que la membresía y las tareas, por el orden de bloqueo.
 
 ## Pruebas
 

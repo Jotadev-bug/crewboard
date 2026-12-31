@@ -6,8 +6,8 @@ import { ApiError } from '../../errors.js';
 import { isAtLeast } from './roles.js';
 
 // Lock order of every transaction (ADR-002, point 7): user, organization, memberships by user_id,
-// invitations, pairing codes, project, columns by id, tasks by id, hosts, agent sessions, runs,
-// commands, cursor.
+// invitations, pairing codes, project, columns by id, tasks by id, hosts, grants, agent sessions,
+// runs, commands, cursor.
 
 /**
  * Serializes whatever a limit of the organization counts, such as its members or its tasks. Does not

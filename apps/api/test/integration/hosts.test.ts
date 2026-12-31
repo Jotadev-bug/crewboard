@@ -144,6 +144,7 @@ describeWithDatabase('hosts and pairing', () => {
           connectorVersion: '0.1.0',
           pairedAt: expect.any(String),
           adapters: [],
+          control: [],
         },
       ]);
       expect(await lastEvents(orgId, 0)).toEqual([

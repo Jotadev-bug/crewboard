@@ -1,6 +1,7 @@
 import {
   CreatePairingCodeResponseSchema,
   HeartbeatRequestSchema,
+  HostGrantListResponseSchema,
   HostListResponseSchema,
   InventoryRequestSchema,
   InventoryResponseSchema,
@@ -9,23 +10,33 @@ import {
   PairResponseSchema,
   PROTOCOL_VERSION,
   RotateTokenResponseSchema,
+  SetHostGrantsRequestSchema,
 } from '@crewboard/protocol';
 import type { FastifyInstance } from 'fastify';
-import { deviceOf, type Guards, paramOf, personOf } from '../../plugins/guards.js';
+import { deviceOf, type Guards, paramOf, personOf, roleOf } from '../../plugins/guards.js';
 import { parseBody, send } from '../../plugins/http.js';
 import type { DeviceService } from './devices.js';
+import type { GrantService } from './grants.js';
 import type { HostService } from './hosts.js';
 
 const schemaVersion = PROTOCOL_VERSION;
 
-export function hostRoutes(app: FastifyInstance, hosts: HostService, guards: Guards): void {
+export function hostRoutes(
+  app: FastifyInstance,
+  hosts: HostService,
+  grants: GrantService,
+  guards: Guards,
+): void {
   const { session, member, mutation, reading } = guards;
 
   app.get(
     '/organizations/:orgId/hosts',
     { onRequest: [session, reading, member('viewer')] },
     async (request, reply) => {
-      const list = await hosts.list(paramOf(request, 'orgId'));
+      const list = await hosts.list(paramOf(request, 'orgId'), {
+        id: personOf(request).id,
+        role: roleOf(request),
+      });
       return send(reply, 200, HostListResponseSchema, { schemaVersion, hosts: list });
     },
   );
@@ -48,6 +59,30 @@ export function hostRoutes(app: FastifyInstance, hosts: HostService, guards: Gua
         personOf(request).id,
         paramOf(request, 'hostId'),
       );
+      return reply.status(204).send();
+    },
+  );
+
+  app.get(
+    '/organizations/:orgId/hosts/:hostId/grants',
+    { onRequest: [session, reading, member('viewer')] },
+    async (request, reply) => {
+      const list = await grants.list(paramOf(request, 'orgId'), paramOf(request, 'hostId'));
+      return send(reply, 200, HostGrantListResponseSchema, { schemaVersion, grants: list });
+    },
+  );
+
+  app.put(
+    '/organizations/:orgId/hosts/:hostId/grants/:userId',
+    { onRequest: [session, mutation, member('member')] },
+    async (request, reply) => {
+      const body = parseBody(SetHostGrantsRequestSchema, request.body);
+      const target = {
+        orgId: paramOf(request, 'orgId'),
+        hostId: paramOf(request, 'hostId'),
+        userId: paramOf(request, 'userId'),
+      };
+      await grants.set(target, personOf(request).id, body.grants);
       return reply.status(204).send();
     },
   );

@@ -16,7 +16,7 @@ declare module 'fastify' {
     person: Person | null;
     /** Id of the session, not its token. Set by the `session` guard. Read it with `sessionOf`. */
     sessionId: string | null;
-    /** Role in `:orgId`, set by the `member` guard. Read again inside every write transaction. */
+    /** Role in `:orgId`, set by the `member` guard. Read it with `roleOf`. Read again inside every write transaction. */
     memberRole: MemberRole | null;
     /** Set by the `device` guard. Read it with `deviceOf`. */
     device: Device | null;
@@ -31,6 +31,11 @@ export type Guard = (request: FastifyRequest, reply: FastifyReply) => Promise<vo
 export function personOf(request: FastifyRequest): Person {
   if (!request.person) throw new Error('This route does not use the session guard');
   return request.person;
+}
+
+export function roleOf(request: FastifyRequest): MemberRole {
+  if (!request.memberRole) throw new Error('This route does not use the member guard');
+  return request.memberRole;
 }
 
 export function sessionOf(request: FastifyRequest): string {
