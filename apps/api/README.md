@@ -31,16 +31,20 @@ Si el enlace de `reset-password` no sirve, o sospechas que alguien está usando 
 
 ## Añadir una ruta
 
-- Las comprobaciones van en `onRequest`, en el orden de rest.md: `[session, mutation, member('admin')]`. Se ejecutan antes de leer el cuerpo. El control de `Origin` ya se aplica a todas.
+- Las comprobaciones van en `onRequest`, en el orden de rest.md: `[session, mutation, member('admin')]`, o `[session, reading, member('viewer')]` si solo lee. Se ejecutan antes de leer el cuerpo. El control de `Origin` ya se aplica a todas.
 - El cuerpo pasa por `parseBody`, la query por `parseQuery` y la respuesta por `send`, con esquemas de `protocol`. Los identificadores de la ruta, por `paramOf`. Los del cuerpo se pasan a minúsculas, como los devuelve PostgreSQL.
 - Toda escritura usa `inTransaction` y vuelve a comprobar dentro la membresía y el rol de quien actúa, con `lockActor` (o `lockMemberships` si cambia membresías). El orden de bloqueo está en `modules/organizations/locks.ts`.
 - Un proyecto se bloquea con `lockProject`: `share` para trabajar con sus tareas; `no key update` para cambiarlo, tocar sus columnas o añadir tareas al tablero. Varias tareas se bloquean de una vez y por `id`.
 - `inTransaction` repite tras un interbloqueo sin decirlo. Una prueba de concurrencia debe contarlos con `countDeadlocks` (`test/integration/board.ts`).
 - `recordEvents` va al final de la transacción: bloquea el cursor de la organización.
+- Una lectura que ocupe una conexión mucho más tiempo que las demás, como el tablero, se limita también con `atOnce`.
 - Un error que el cliente deba conocer es un `ApiError`. Los demás salen como 500 o 503 y se registran con `serializeError`. Nunca registres `error.message`: Drizzle incluye en él los parámetros.
 - `http.test.ts` recorre todas las rutas. Una sin sesión hay que añadirla a su lista `PUBLIC`.
 
-Quien cree un run (DEV-014) debe bloquear antes su tarea: si no, alguien podría archivarla a la vez.
+## Pendiente en proyectos y tareas
+
+- **DEV-014.** Quien cree un run debe bloquear antes su tarea: si no, alguien podría archivarla a la vez. Archivar un **proyecto** con runs activos hoy se permite, a diferencia de archivar una tarea: hay que decidirlo ahí.
+- **DEV-019.** Borrar una columna no deja auditoría, solo su evento `project.updated`.
 
 Lo que se pierda al expulsar a alguien o pasarlo a `viewer` (códigos de emparejamiento, concesiones) se añade a `revokeHostsAndCommands`, en `modules/organizations/members.ts`.
 

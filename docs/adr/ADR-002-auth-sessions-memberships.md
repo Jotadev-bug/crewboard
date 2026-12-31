@@ -270,7 +270,15 @@ Un generador de claves propio que use la IP la pasa por `normalizeIP(request.ip)
 | `invitations/preview`, `invitations/accept` | 10/min por IP |
 | Crear invitaciones | 30/hora por organización |
 | Resto de mutaciones | 120/min por usuario |
+| Lecturas: organizaciones, miembros, invitaciones, proyectos, tableros, tareas y comentarios | 600/min por usuario, en un solo contador que va antes de la membresía |
+| Leer un tablero | Además, 3 a la vez por usuario, tras comprobar el rol |
 | Abrir el flujo de eventos | 30/min por usuario |
+
+El tope de tableros simultáneos existe porque el límite por minuto no frena una ráfaga: cada lectura ocupa una de las 10 conexiones del pool, y 1000 a la vez de una sola persona daban 503 a las demás organizaciones ✔. La plaza se libera cuando termina la consulta, no cuando el cliente se va: abortar la petición no permite saltárselo.
+
+`GET /me` queda fuera: solo hace la consulta de la sesión, que ya se ha gastado antes de contar, y la web lo usa para saber si la sesión sigue viva.
+
+El tamaño también se limita: `LIMITS.tasksPerOrganization` (50 000, archivadas incluidas) acota la transacción de expulsar a alguien, que reasigna todas sus tareas. Con 50 000 tardó unos 7 s, con la sentencia más lenta en 3,4 s, frente a los 15 s de `statement_timeout` ✔ (2026-12-31). Con unas 800 000 fallaba, y la persona seguía dentro.
 
 ### 9. Revocación y SSE
 

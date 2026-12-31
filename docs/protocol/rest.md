@@ -23,11 +23,13 @@ Contrato para DEV-005 y DEV-006. Los esquemas están en `packages/protocol/src/a
 | 7. Recurso en esa organización y proyecto | 404 `not_found` |
 | 8. Archivado, versión, límites y reglas de cada ruta, en ese orden | 409 o 422 |
 
-En rutas sin sesión, el límite va detrás del paso 1. Un límite por correo se aplica tras validar el cuerpo, y uno por organización, tras el paso 5. Los pasos 4, 5, 7 y 8 se repiten dentro de la transacción de escritura.
+En rutas sin sesión, el límite va detrás del paso 1. Un límite por correo se aplica tras validar el cuerpo; uno por organización y el de tableros simultáneos, tras el paso 5. Los pasos 4, 5, 7 y 8 se repiten dentro de la transacción de escritura.
 
 PostgreSQL no disponible: 503 `unavailable`. Cualquier otro fallo: 500 `internal_error`, sin detalles. Nunca se responde 401 o 404 porque no se pudo comprobar el permiso.
 
 **Roles:** `viewer` < `member` < `admin` < `owner`. La columna "Rol" indica el mínimo.
+
+**Lecturas.** Los `GET` de organizaciones, miembros, invitaciones, proyectos, tareas y comentarios comparten un límite de 600 por minuto y persona. `GET /me` no cuenta. Además, una persona solo puede tener 3 tableros leyéndose a la vez, sumando todas sus organizaciones: el siguiente da 429 `rate_limited` con `Retry-After: 1` (ADR-002, punto 8).
 
 **Reintentos.** Las mutaciones con `expectedVersion` se pueden repetir: la segunda da 409. Las que crean algo **no** se reintentan solas; si se pierde la respuesta, el cliente recarga antes de volver a enviar.
 
@@ -93,7 +95,7 @@ La web distingue `invalid_credentials` de `unauthenticated`: solo el segundo lle
 - `email` de un miembro es `null` salvo que lo lea un admin, un owner o esa misma persona.
 - Volver a invitar un correo revoca la invitación anterior. Si la anterior era de `owner`, un admin recibe 403. Dos a la vez van en serie: gana la segunda, sin error.
 - Bajar el rol de alguien revoca las invitaciones pendientes que creó y que ya no podría gestionar.
-- Los límites se cuentan con la fila bloqueada: `organizationsPerUser` con la del usuario, al aceptar; miembros, invitaciones y proyectos, con la de la organización.
+- Los límites se cuentan con la fila bloqueada: `organizationsPerUser` con la del usuario, al aceptar; miembros, invitaciones, proyectos y `tasksPerOrganization`, con la de la organización.
 - Expulsar, salir y pasar a `viewer` tienen los efectos descritos en ADR-002, punto 7.
 - Son POST y no DELETE porque llevan cuerpo o porque no borran la fila.
 
@@ -101,7 +103,7 @@ La web distingue `invalid_credentials` de `unauthenticated`: solo el segundo lle
 
 | Ruta (`/organizations/:orgId`) | Rol | Petición | Respuesta |
 |---|---|---|---|
-| `GET /projects` | viewer | — | 200 `ProjectListResponse`, con los archivados |
+| `GET /projects` | viewer | — | 200 `ProjectListResponse`, por nombre y con los archivados |
 | `POST /projects` | admin | `CreateProjectRequest` | 201 `ProjectResponse` |
 | `PATCH /projects/:projectId` | admin | `UpdateProjectRequest` | 200 `ProjectResponse` |
 | `POST /projects/:projectId/columns` | admin | `CreateColumnRequest` | 201 `ProjectResponse` |
@@ -110,8 +112,8 @@ La web distingue `invalid_credentials` de `unauthenticated`: solo el segundo lle
 | `POST /projects/:projectId/columns/:columnId/delete` | admin | `DeleteColumnRequest` | 200 `ProjectResponse` |
 | `GET /projects/:projectId/board` | viewer | — | 200 `BoardSnapshot` |
 
-- Un proyecto nace con siete columnas, una por estado y en el orden de `TASK_STATES`: "To do", "Ready", "In progress", "Needs input", "Blocked", "In review" y "Done".
-- `project.version` protege el proyecto **y** sus columnas. Cada cambio la sube en 1.
+- Un proyecto nace con siete columnas, una por estado y en el orden de `TASK_STATES`: "Por hacer", "Lista para empezar", "En curso", "Espera respuesta", "Bloqueada", "En revisión" y "Hecha".
+- `project.version` protege el proyecto **y** sus columnas. Cada cambio la sube en 1. Una petición que no cambia nada responde 200 sin subirla ni emitir evento.
 - El `kind` de una columna no cambia: cambiaría el estado de sus tareas sin pasar por una transición.
 - **Desarchivar**, igual para proyectos y tareas: un `PATCH` con `archived: false` y ningún otro cambio. Cualquier otra cosa sobre algo archivado da 409 `resource_archived`. Una tarea no se desarchiva mientras su proyecto siga archivado.
 - Al borrar una columna, sus tareas **archivadas** pasan a la primera de las demás columnas de ese mismo estado, que siempre existe. Suben de versión y no emiten evento propio: basta `project.updated`.
@@ -145,9 +147,10 @@ La web distingue `invalid_credentials` de `unauthenticated`: solo el segundo lle
 | Mover a una columna de otro estado sin transición permitida (`canTransitionTask`) | 422 `invalid_transition` |
 | `columnId` de otro proyecto o inexistente | 404 `not_found` |
 | Los vecinos no están en esa columna o ya no son contiguos | 409 `stale_neighbors` |
-| Cambiar, mover o comentar una tarea archivada | 409 `resource_archived`, salvo desarchivarla |
+| Cambiar, mover o comentar una tarea archivada, o de un proyecto archivado | 409 `resource_archived`, salvo desarchivarla con su proyecto activo |
 | Archivar con un run sin terminar, `UNKNOWN` incluido | 409 `active_run_exists` |
 | Crear o desarchivar con `LIMITS.tasksPerBoard` tareas en el tablero | 409 `limit_reached` |
+| Crear con `LIMITS.tasksPerOrganization` tareas en la organización, archivadas incluidas | 409 `limit_reached` |
 
 - Un `PATCH` que no cambia nada responde 200 sin subir la versión ni emitir evento.
 - Un `viewer` puede ser responsable de una tarea, pero no modificarla.
