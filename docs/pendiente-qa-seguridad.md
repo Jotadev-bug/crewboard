@@ -14,6 +14,7 @@ El 2026-12-31 se decidió dejar las revisiones de seguridad y las pasadas de QA 
 | DEV-009 (conector) | Guardado de la credencial y permisos de la carpeta sin revisión; Linux y macOS solo los prueba la CI |
 | DEV-010 | Ruta de inventario, política de repositorios publicados y `state.db` sin revisión; solo probado con adapter-mock de extremo a extremo |
 | DEV-020 | Dockerfile, Compose de producción, proxy y guía sin revisión; TLS, SSE a través del proxy y emparejamiento contra el despliegue sin probar |
+| DEV-011 (API y migración 0004) | Lectura de sesiones y vínculo con tareas sin revisión |
 | Web conectada a la API | Sin revisión; las pantallas de entrada, invitaciones, miembros y proyectos no tienen pruebas automáticas de interfaz |
 | DEV-004, 005 y 007 | El último commit de cada una solo lo revisó el orquestador |
 
