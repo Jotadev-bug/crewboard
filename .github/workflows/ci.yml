@@ -114,6 +114,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The proxy publishes 80 and 443: say who has them if the runner already uses them.
+      - name: Show what listens on the ports of the proxy
+        run: sudo ss -ltnp '( sport = :80 or sport = :443 )' && docker ps -a
       - run: docker compose up -d --build --wait --wait-timeout 300
       # The certificate is from Caddy's local authority, hence -k.
       - name: Check the web and the API through the proxy
