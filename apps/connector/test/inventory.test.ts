@@ -109,7 +109,7 @@ describe('publishing', () => {
     mock.update({
       capabilities: { listSessions: true, launch: true, sendMessage: true, cancel: true },
     });
-    const { output } = run();
+    const { output } = run({ heartbeatMs: 60_000 });
     await until(() => expect(inventories()).toHaveLength(1));
     expect(server.paths().slice(0, 2)).toEqual(['heartbeat', 'inventory']);
     const heartbeat = HeartbeatRequestSchema.parse(JSON.parse(server.received[0]?.body ?? ''));
