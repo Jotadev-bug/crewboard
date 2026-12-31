@@ -49,7 +49,7 @@ const ConfigSchema = z.strictObject({
 
 export type Config = z.infer<typeof ConfigSchema>;
 
-const configFile = (folder: string): string => join(folder, 'config.json');
+export const configFile = (folder: string): string => join(folder, 'config.json');
 
 /** Without a file, nothing is published. */
 export async function readConfig(folder: string): Promise<Config> {
@@ -188,7 +188,9 @@ export async function setControl(
     };
   });
   if (!control) {
-    context.out(`"${localRef}" will accept no orders. Agents that are running are not stopped.`);
+    context.out(
+      `"${localRef}" will accept no orders, from the next one on. Agents that are running are not stopped.`,
+    );
     return;
   }
   const can: Record<CommandKind, string> = {

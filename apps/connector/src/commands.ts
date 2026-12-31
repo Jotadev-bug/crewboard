@@ -9,7 +9,8 @@ import {
   type CommandState,
 } from '@crewboard/protocol';
 import { invalidAnswer, nextCommand, RequestError, sendReceipt } from './client.js';
-import { decide, type Decision } from './policy.js';
+import { readConfig } from './config.js';
+import { decide, narrow, type Decision } from './policy.js';
 import { pause, retryDelay, type Session } from './session.js';
 import type { JournalEntry } from './store.js';
 
@@ -198,9 +199,12 @@ async function repeatResult(
 
 /** Leaves the final receipt in the journal. `reportPending` sends it. */
 async function handle(session: Session, received: unknown): Promise<void> {
-  const { device, store, config, mode, adapters, timing, signal, out } = session;
+  const { device, store, mode, adapters, timing, signal, out } = session;
   const { hostId } = device;
   const receivedAt = performance.now();
+  // "unpair" and "control --off" also count for a connector that is already running.
+  await device.assertStillPaired();
+  const config = narrow(session.config, await readConfig(device.folder));
 
   const envelope = CommandEnvelopeSchema.safeParse(received);
   if (!envelope.success) throw invalidAnswer(200);
@@ -213,6 +217,7 @@ async function handle(session: Session, received: unknown): Promise<void> {
     config,
     adapters,
     launchedIn: (launch) => store.launchedIn(hostId, launch),
+    unlistedLaunches: (adapterType, sessions) => store.unlistedLaunches(adapterType, sessions),
   });
   if (!decision) throw invalidAnswer(200);
   if (!decision.accepted) {

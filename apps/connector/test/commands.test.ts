@@ -12,7 +12,8 @@ import {
 } from '@crewboard/protocol';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { Context } from '../src/context.js';
-import { writeCredentials } from '../src/credentials.js';
+import { credentialsFile, writeCredentials } from '../src/credentials.js';
+import { main } from '../src/main.js';
 import { preparePrivateFolder } from '../src/private-folder.js';
 import type { Timing } from '../src/session.js';
 import { start } from '../src/start.js';
@@ -135,6 +136,7 @@ async function setUp() {
   await writeFile(
     join(folder, 'config.json'),
     JSON.stringify({ version: 1, repositories: [{ localRef: 'demo', path: folder, control }] }),
+    { mode: 0o600 },
   );
   const mock = new MockAdapter({
     capabilities: { listSessions: true, launch: true, sendMessage: true, cancel: true },
@@ -158,7 +160,7 @@ async function setUp() {
       await finished;
     };
     onTestFinished(end);
-    return { running, end, abort: () => stop.abort(), output: () => lines.join('\n') };
+    return { io, running, end, abort: () => stop.abort(), output: () => lines.join('\n') };
   };
   return { orders, server, mock, launches, run };
 }
@@ -248,6 +250,24 @@ describe('orders', () => {
     await until(() => expect(orders.state()).toBe('rejected'));
     await aWhile();
     expect(orders.statuses()).toEqual(['rejected']);
+    expect(launches).not.toHaveBeenCalled();
+  });
+
+  it('obeys "control --off" and an unpairing while it runs', async () => {
+    const { orders, launches, run } = await setUp();
+    const { io, running, output } = run();
+    const stopped = expect(running).rejects.toThrow('not paired');
+    await until(() => expect(output()).toContain('Connected in control mode'));
+    expect(await main(['control', 'demo', '--off'], io)).toBe(0);
+    orders.enqueue(launch);
+    await until(() => expect(orders.state()).toBe('rejected'));
+    expect(orders.receipts.at(-1)).toMatchObject({ reason: 'repository_not_allowed' });
+
+    // As "unpair" without connection: the server still accepts the token.
+    await rm(credentialsFile(folder));
+    orders.enqueue({ ...launch, commandId: OTHER_ID });
+    await stopped;
+    expect(orders.state(OTHER_ID)).toBe('leased');
     expect(launches).not.toHaveBeenCalled();
   });
 
@@ -563,6 +583,37 @@ describe('the journal', () => {
       expect(store.command(OTHER_ID)).toBeNull();
       expect(store.command(COMMAND_ID)).not.toBeNull();
       expect(store.command(pending)).not.toBeNull();
+    });
+  });
+
+  it('counts its recent launches that are not listed and were not seen to end', async () => {
+    await preparePrivateFolder(folder);
+    const finished = (commandId: string, receipt: object) =>
+      leftBehind({
+        commandId,
+        stage: 'finished',
+        accepted: true,
+        receipt: CommandReceiptSchema.parse({
+          schemaVersion: 1,
+          leaseId: leaseOf(9),
+          occurredAt: '2026-12-31T10:00:00.000Z',
+          ...receipt,
+        }),
+      });
+    const result = { kind: 'launch_agent', externalSessionId: 's-1' };
+    finished(COMMAND_ID, { status: 'succeeded', result });
+    finished(OTHER_ID, { status: 'unknown' });
+    finished(leaseOf(8), { status: 'failed', code: 'timeout' });
+    const observedAt = '2026-12-31T10:00:00.000Z';
+    const listed = (state: 'working' | 'done') => [
+      { externalId: 's-1', kind: 'chat' as const, agentType: 'claude', state, observedAt },
+    ];
+    withStore((store) => {
+      expect(store.unlistedLaunches('mock', [])).toBe(2);
+      expect(store.unlistedLaunches('mock', listed('working'))).toBe(1);
+      expect(store.unlistedLaunches('mock', [], Date.now() + 16 * 60_000)).toBe(0);
+      store.noteEnds('mock', listed('done'));
+      expect(store.unlistedLaunches('mock', [])).toBe(1);
     });
   });
 

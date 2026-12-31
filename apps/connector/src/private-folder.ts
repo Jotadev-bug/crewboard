@@ -1,6 +1,5 @@
 import { execFile } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { chmod, mkdir, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { ConnectorError, systemCode } from './errors.js';
@@ -9,12 +8,17 @@ const run = promisify(execFile);
 const isWindows = process.platform === 'win32';
 
 /** Full path: another program with the same name may come first in PATH, as Git's whoami does. */
-async function runSystemTool(name: string, args: readonly string[]): Promise<string> {
+async function runSystemTool(
+  name: string,
+  args: readonly string[],
+  env?: NodeJS.ProcessEnv,
+): Promise<string> {
   const root = process.env.SystemRoot;
   if (!root) throw new ConnectorError('The SystemRoot environment variable is missing.');
   const { stdout } = await run(join(root, 'System32', name), args, {
     timeout: 30_000,
     windowsHide: true,
+    ...(env && { env: { SystemRoot: root, ...env } }),
   });
   return stdout;
 }
@@ -30,24 +34,39 @@ async function currentSid(): Promise<string> {
   return sid;
 }
 
-/** In SDDL, which does not depend on the language of Windows, unlike what icacls prints. */
-async function readAcl(path: string): Promise<string> {
-  const folder = await mkdtemp(join(tmpdir(), 'crewboard-acl-'));
-  try {
-    const file = join(folder, 'acl.txt');
-    await runSystemTool('icacls.exe', [path, '/save', file]);
-    return await readFile(file, 'utf16le');
-  } finally {
-    await rm(folder, { recursive: true, force: true });
+const READ_ACLS =
+  "$ErrorActionPreference = 'Stop'; " +
+  "$env:CREWBOARD_PATHS.Split('|') | ForEach-Object { (Get-Acl -LiteralPath $_).Sddl }";
+
+/**
+ * Owner and permissions of each path, in SDDL, which does not depend on the language of Windows.
+ * icacls does not say who the owner is. The paths go in a variable, not in the command, and nothing
+ * else of the environment does: the module path of another PowerShell would break this one.
+ */
+async function readAcls(paths: readonly string[]): Promise<string[]> {
+  const output = await runSystemTool(
+    'WindowsPowerShell\\v1.0\\powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-Command', READ_ACLS],
+    { CREWBOARD_PATHS: paths.join('|') },
+  );
+  const acls = output.trim().split(/\r?\n/);
+  if (acls.length !== paths.length) {
+    throw new ConnectorError('Windows did not say who can read the folder of the connector.');
   }
+  return acls;
 }
 
-/** Nobody but the user, SYSTEM and Administrators, who can read everything anyway. */
-function onlyTrusted(saved: string, sid: string, flagsAllowed: RegExp): boolean {
-  const [, flags = '', entries = ''] = /^D:([A-Z]*)((?:\([^()]*\))+)\s*$/m.exec(saved) ?? [];
+/**
+ * Nobody but the user, SYSTEM and Administrators, who can read everything anyway. The owner counts
+ * too: they can change the permissions whenever they want.
+ */
+function onlyTrusted(sddl: string, sid: string, flagsAllowed: RegExp): boolean {
+  const [, owner = '', flags = '', entries = ''] =
+    /^O:(S-[\d-]+|[A-Z]{2})G:(?:S-[\d-]+|[A-Z]{2})D:([A-Z]*)((?:\([^()]*\))+)$/.exec(sddl) ?? [];
   // Without entries there is no list, which lets everybody in, or it could not be understood.
   if (entries === '' || !flagsAllowed.test(flags)) return false;
   const allowed = new Set([sid, 'SY', 'BA', ...(sid.endsWith('-500') ? ['LA'] : [])]);
+  if (!allowed.has(owner)) return false;
   return [...entries.matchAll(/\(([^()]*)\)/g)].every(([, entry = '']) => {
     const [type, , , , , trustee = ''] = entry.split(';');
     return type === 'A' && allowed.has(trustee);
@@ -55,8 +74,8 @@ function onlyTrusted(saved: string, sid: string, flagsAllowed: RegExp): boolean 
 }
 
 /** For the folder: it must not inherit anything either. */
-export const isPrivateAcl = (saved: string, sid: string): boolean =>
-  onlyTrusted(saved, sid, /^(?:AR|AI)*P/);
+export const isPrivateAcl = (sddl: string, sid: string): boolean =>
+  onlyTrusted(sddl, sid, /^(?:AR|AI)*P/);
 
 async function isPrivatePosix(path: string): Promise<boolean> {
   const { mode, uid } = await stat(path);
@@ -64,14 +83,30 @@ async function isPrivatePosix(path: string): Promise<boolean> {
 }
 
 const isPrivateFolder = async (folder: string): Promise<boolean> =>
-  isWindows ? isPrivateAcl(await readAcl(folder), await currentSid()) : isPrivatePosix(folder);
+  isWindows
+    ? isPrivateAcl((await readAcls([folder]))[0] ?? '', await currentSid())
+    : isPrivatePosix(folder);
 
 /** For the file: it inherits from the folder, but it can also have entries of its own. */
-export const isPrivateFileAcl = (saved: string, sid: string): boolean =>
-  onlyTrusted(saved, sid, /^/);
+export const isPrivateFileAcl = (sddl: string, sid: string): boolean => onlyTrusted(sddl, sid, /^/);
 
-const isPrivateFile = async (file: string): Promise<boolean> =>
-  isWindows ? isPrivateFileAcl(await readAcl(file), await currentSid()) : isPrivatePosix(file);
+/** The folder and the files in it. Together, because starting PowerShell takes a while. */
+async function arePrivate(folder: string, files: readonly string[]): Promise<boolean> {
+  if (!isWindows) return (await Promise.all([folder, ...files].map(isPrivatePosix))).every(Boolean);
+  const [ofFolder = '', ...ofFiles] = await readAcls([folder, ...files]);
+  const sid = await currentSid();
+  return isPrivateAcl(ofFolder, sid) && ofFiles.every((sddl) => isPrivateFileAcl(sddl, sid));
+}
+
+async function exists(file: string): Promise<boolean> {
+  try {
+    await stat(file);
+    return true;
+  } catch (error) {
+    if (systemCode(error) === 'ENOENT') return false;
+    throw error;
+  }
+}
 
 async function protect(folder: string): Promise<void> {
   await mkdir(folder, { recursive: true, mode: 0o700 });
@@ -109,22 +144,33 @@ export async function preparePrivateFolder(folder: string): Promise<void> {
   }
 }
 
-/** Throws, and says how to fix it, if anybody else can read the folder or the file inside it. */
-export async function assertPrivate(folder: string, file: string): Promise<void> {
+/**
+ * Throws, and says how to fix it, if anybody else can read or change the folder, the credential or,
+ * if there is one, the configuration.
+ */
+export async function assertPrivate(
+  folder: string,
+  credentials: string,
+  config: string,
+): Promise<void> {
   let isPrivate: boolean;
+  const files = [credentials];
   try {
-    isPrivate = (await isPrivateFolder(folder)) && (await isPrivateFile(file));
+    if (await exists(config)) files.push(config);
+    isPrivate = await arePrivate(folder, files);
   } catch (error) {
     if (error instanceof ConnectorError) throw error;
     throw new ConnectorError(`Could not check who can read ${folder} (${systemCode(error)}).`);
   }
   if (isPrivate) return;
   const fix = isWindows
-    ? `icacls "${folder}" /reset /T, and then ` +
+    ? `icacls "${folder}" /setowner "*${await currentSid()}" /T, then ` +
+      `icacls "${folder}" /reset /T, and then ` +
       `icacls "${folder}" /inheritance:r /grant:r "*${await currentSid()}:(OI)(CI)F"`
-    : `chmod 700 "${folder}" && chmod 600 "${file}"`;
+    : `chmod 700 "${folder}" && chmod 600 ${files.map((file) => `"${file}"`).join(' ')}`;
   throw new ConnectorError(
-    `Other users may have read the credential in ${folder}. The safest is "crewboard unpair" and ` +
-      `then "crewboard pair". To only close the access, as its owner: ${fix}`,
+    `Other users may have read the credential in ${folder}, or changed what config.json allows. ` +
+      'Look at "crewboard repositories". The safest is "crewboard unpair" and then "crewboard pair". ' +
+      `To only close the access, as its owner: ${fix}`,
   );
 }

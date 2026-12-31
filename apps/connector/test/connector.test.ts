@@ -359,6 +359,27 @@ describe('crewboard start', () => {
     );
   });
 
+  it('does not move to another pairing that appears on the disk', async () => {
+    let accepted = TOKEN;
+    const server = await fakeServer(({ headers }) =>
+      headers.authorization === `Bearer ${accepted}`
+        ? NO_CONTENT
+        : apiError(401, 'unauthenticated'),
+    );
+    await saveCredentials(server.origin);
+    const { running } = startConnector();
+    const stopped = expect(running).rejects.toThrow('paired again');
+    await until(() => expect(server.received.length).toBeGreaterThan(0));
+
+    const saved = await readFile(credentialFile(), 'utf8');
+    const another = saved.replace(TOKEN, NEW_TOKEN).replace(ORG_ID, HOST_ID);
+    await writeFile(credentialFile(), another);
+    accepted = NEW_TOKEN;
+    await stopped;
+    const used = server.received.map(({ headers }) => headers.authorization);
+    expect(used).not.toContain(`Bearer ${NEW_TOKEN}`);
+  });
+
   it('refuses to start if others can read the credential', async () => {
     const server = await fakeServer(() => NO_CONTENT);
     await saveCredentials(server.origin);
@@ -374,15 +395,23 @@ describe('crewboard start', () => {
     expect(server.received).toEqual([]);
   });
 
-  it.runIf(isWindows)('refuses to start if others can read only the file', async () => {
-    const server = await fakeServer(() => NO_CONTENT);
-    await saveCredentials(server.origin);
-    await run('icacls.exe', [credentialFile(), '/grant', '*S-1-1-0:R']);
-    const { value, output } = context();
-    expect(await main(['start'], value)).toBe(1);
-    expect(output()).toContain('/reset');
-    expect(server.received).toEqual([]);
-  });
+  it.each(['credentials.json', 'config.json'])(
+    'refuses to start if others can use only %s',
+    async (name) => {
+      const server = await fakeServer(() => NO_CONTENT);
+      await saveCredentials(server.origin);
+      const file = join(folder, name);
+      if (name === 'config.json') {
+        await writeFile(file, '{"version":1,"repositories":[]}', { mode: 0o600 });
+      }
+      if (isWindows) await run('icacls.exe', [file, '/grant', '*S-1-1-0:M']);
+      else await chmod(file, 0o660);
+      const { value, output } = context();
+      expect(await main(['start'], value)).toBe(1);
+      expect(output()).toContain(isWindows ? '/reset' : 'chmod 600');
+      expect(server.received).toEqual([]);
+    },
+  );
 
   it('explains that the machine is not paired', async () => {
     const { value, output } = context();
@@ -464,9 +493,13 @@ describe('details', () => {
   it('reads Windows permissions', () => {
     const sid = 'S-1-5-21-1-2-3-1001';
     const user = `(A;OICI;FA;;;${sid})`;
-    const acl = (text: string) => isPrivateAcl(`home\r\n${text}\r\n`, sid);
+    const acl = (text: string, owner = sid) => isPrivateAcl(`O:${owner}G:SY${text}`, sid);
     expect(acl(`D:PAI${user}`)).toBe(true);
     expect(acl(`D:PAI${user}(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)`)).toBe(true);
+    expect(acl(`D:PAI${user}`, 'BA')).toBe(true);
+    // Someone else owns it, and could change the permissions.
+    expect(acl(`D:PAI${user}`, `${sid}2`)).toBe(false);
+    expect(isPrivateAcl(`D:PAI${user}`, sid)).toBe(false);
     // Inherited, open to more people, without a list (everybody) or unreadable.
     expect(acl(`D:AI${user}`)).toBe(false);
     expect(acl(`D:PAI${user}(A;OICI;FR;;;WD)`)).toBe(false);
@@ -474,7 +507,7 @@ describe('details', () => {
     expect(acl('D:NO_ACCESS_CONTROL')).toBe(false);
     expect(acl('')).toBe(false);
 
-    const fileAcl = (text: string) => isPrivateFileAcl(`file\r\n${text}\r\n`, sid);
+    const fileAcl = (text: string) => isPrivateFileAcl(`O:${sid}G:SY${text}`, sid);
     expect(fileAcl(`D:AI(A;ID;FA;;;${sid})`)).toBe(true);
     expect(fileAcl(`D:AI(A;;FR;;;WD)(A;ID;FA;;;${sid})`)).toBe(false);
     expect(fileAcl('D:NO_ACCESS_CONTROL')).toBe(false);

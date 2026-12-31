@@ -77,6 +77,7 @@ describe('accepting an order', () => {
       config: CONFIG,
       adapters: [mock],
       launchedIn: () => 'demo',
+      unlistedLaunches: () => 0,
       ...changes,
     });
     for (const effect of effects) expect(effect).not.toHaveBeenCalled();
@@ -113,6 +114,9 @@ describe('accepting an order', () => {
         { config: { ...CONFIG, maxActiveAgents: 2 } },
         { sessions: [session('a', 'working'), session('b', 'working')] },
       ),
+      'one that may be at work': await check(launch(), {}, { sessions: [session('a', 'unknown')] }),
+      'one launched and not listed': await check(launch(), { unlistedLaunches: () => 1 }),
+      'an incomplete list': await check(launch(), {}, { omissions: ['truncated'] }),
       'cannot count': await check(launch(), {}, { capabilities: { ...ALL, listSessions: false } }),
     };
     expect(reasons).toEqual({
@@ -130,6 +134,9 @@ describe('accepting an order', () => {
       'agent not allowed': 'agent_type_not_allowed',
       'one already at work': 'concurrency_limit',
       'two, with a limit of two': 'concurrency_limit',
+      'one that may be at work': 'concurrency_limit',
+      'one launched and not listed': 'concurrency_limit',
+      'an incomplete list': 'adapter_unavailable',
       'cannot count': 'adapter_unavailable',
     });
     expect(await check({ kind: 'launch_agent' })).toBeNull();
@@ -271,7 +278,7 @@ describe('the command line', () => {
       },
     ];
 
-    await writeFile(file, text(false));
+    await writeFile(file, text(false), { mode: 0o600 });
     const refused = context();
     expect(await main(['start', '--control'], refused.value)).toBe(1);
     expect(refused.output()).toContain('No repository accepts orders');

@@ -38,7 +38,8 @@ Códigos de salida: 0, bien; 1, error, explicado en la salida de error; 2, uso i
 Motivos y riesgos: [ADR-006](../../docs/adr/ADR-006-remote-control-policy.md).
 
 - **Quien pueda pedir un lanzamiento hace trabajar a un agente en tu ordenador, con tu usuario y con las instrucciones que quiera.** Pueden tú y quienes elijas en la web, y también quien se haga con tu cuenta o con el servidor.
-- Decide `config.json` y nada más: ningún mensaje del servidor lo cambia ni activa el control. Los cambios se aplican al reiniciar `start`.
+- Decide `config.json` y nada más: ningún mensaje del servidor lo cambia ni activa el control. `start --control` lo relee antes de aceptar cada orden, pero solo para quitar: `control --off` vale desde la siguiente; para permitir algo nuevo, reinícialo.
+- El límite de agentes cuenta los que trabajan, los que esperan, los de estado desconocido y los que lanzó este conector en los últimos 15 minutos y aún no figuran. Si el inventario está incompleto, no lanza.
 - Mensajes y cancelaciones llegan solo a los agentes que lanzó este conector.
 - **Orca no puede lanzar agentes todavía**: los inicia con acceso total y su CLI no permite restringirlo (ADR-005). Con él, `--control` no añade nada.
 - **Tampoco recibe mensajes ni cancelaciones con Orca.** Su CLI sabe escribir en un chat abierto (`agent send`), pero solo aceptan mensajes los agentes que lanzó este conector, y con Orca no hay ninguno. No tiene orden para cancelar.
@@ -67,7 +68,8 @@ Motivos: [ADR-008](../../docs/adr/ADR-008-durable-commands.md).
 `credentials.json`, en `%LOCALAPPDATA%\crewboard` (Windows), `~/Library/Application Support/crewboard` (macOS) o `~/.config/crewboard` (Linux). `CREWBOARD_HOME`, con una ruta absoluta, cambia la carpeta.
 
 - Solo la puede leer tu usuario. **Cualquier programa que ejecutes, incluidos tus agentes, también puede.**
-- `start` no arranca si otros usuarios pueden leerla, y dice cómo corregirlo. En Windows acepta además a SYSTEM y a los administradores, que pueden leerla de todos modos.
+- `start` no arranca si otros usuarios pueden leerla, si pueden usar `config.json` o si la carpeta o esos archivos son de otro usuario, y dice cómo corregirlo. En Windows acepta además a SYSTEM y a los administradores, que pueden leerla de todos modos.
+- Un `start` en marcha no cambia de emparejamiento: si ejecutas `unpair`, o `pair` después, termina con error al recibir una orden o cuando el servidor rechaza su credencial.
 - `pair` no cambia los permisos de una carpeta que ya tenga otros archivos: pide una vacía.
 
 ## Agentes simulados

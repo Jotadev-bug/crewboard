@@ -1,4 +1,4 @@
-import { AdapterError, type AgentAdapter } from '@crewboard/adapter-core';
+import { AdapterError, type AgentAdapter, type RuntimeSession } from '@crewboard/adapter-core';
 import {
   CommandEnvelopeSchema,
   LeasedCommandSchema,
@@ -24,6 +24,33 @@ export const controlOf = ({ repositories }: Config): RepositoryControl[] =>
 export const allowedKinds = (mode: HostMode, config: Config): ReadonlySet<CommandKind> =>
   new Set(mode === 'control' ? controlOf(config).flatMap(({ allowed }) => allowed) : []);
 
+/**
+ * What both allow. A change made while the connector runs can only take something away: to add,
+ * it has to be started again.
+ */
+export function narrow(started: Config, current: Config): Config {
+  return {
+    ...started,
+    maxActiveAgents: Math.min(
+      started.maxActiveAgents ?? DEFAULT_MAX_ACTIVE_AGENTS,
+      current.maxActiveAgents ?? DEFAULT_MAX_ACTIVE_AGENTS,
+    ),
+    repositories: started.repositories.map(({ control, ...repository }) => {
+      const now = current.repositories.find(
+        ({ localRef, path }) => localRef === repository.localRef && path === repository.path,
+      )?.control;
+      if (!control || !now) return repository;
+      return {
+        ...repository,
+        control: {
+          allowed: control.allowed.filter((kind) => now.allowed.includes(kind)),
+          agentTypes: control.agentTypes.filter((type) => now.agentTypes.includes(type)),
+        },
+      };
+    }),
+  };
+}
+
 export interface PolicyInput {
   mode: HostMode;
   config: Config;
@@ -34,7 +61,13 @@ export interface PolicyInput {
     adapterType: string;
     externalSessionId: string;
   }) => string | null;
+  /** Recent launches of this connector that may be at work and are not among these sessions. */
+  unlistedLaunches: (adapterType: string, sessions: readonly RuntimeSession[]) => number;
 }
+
+/** One whose state is not known may be at work. */
+const mayBeAtWork = ({ state }: RuntimeSession): boolean =>
+  state === 'working' || state === 'waiting_input' || state === 'unknown';
 
 export type Decision =
   | { accepted: true; command: LeasedCommand; adapter: AgentAdapter; repositoryRef: string }
@@ -46,7 +79,7 @@ export type Decision =
  */
 export async function decide(
   received: unknown,
-  { mode, config, adapters, launchedIn }: PolicyInput,
+  { mode, config, adapters, launchedIn, unlistedLaunches }: PolicyInput,
 ): Promise<Decision | null> {
   const envelope = CommandEnvelopeSchema.safeParse(received);
   if (!envelope.success) return null;
@@ -79,10 +112,10 @@ export async function decide(
       return reject('agent_type_not_allowed');
     }
     try {
-      const { sessions } = await readInventory(adapter);
-      const active = sessions.filter(
-        ({ state }) => state === 'working' || state === 'waiting_input',
-      ).length;
+      const { sessions, omissions } = await readInventory(adapter);
+      // Some are missing, so they cannot be counted.
+      if (omissions.length > 0) return reject('adapter_unavailable');
+      const active = sessions.filter(mayBeAtWork).length + unlistedLaunches(adapter.id, sessions);
       if (active >= (config.maxActiveAgents ?? DEFAULT_MAX_ACTIVE_AGENTS)) {
         return reject('concurrency_limit');
       }

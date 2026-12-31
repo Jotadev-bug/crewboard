@@ -46,11 +46,28 @@ export class Device {
     }
   }
 
+  /** Only a newer token of the same pairing. What was typed at the start was not for another one. */
   async #reload(): Promise<boolean> {
     const saved = await readCredentials(this.folder).catch(() => null);
     if (!saved || saved.deviceToken === this.#credentials.deviceToken) return false;
+    this.#assertSamePairing(saved);
     this.#credentials = saved;
     return true;
+  }
+
+  #assertSamePairing({ server, orgId, hostId }: Credentials): void {
+    const current = this.#credentials;
+    if (server === current.server && orgId === current.orgId && hostId === current.hostId) return;
+    throw new ConnectorError(
+      'This machine was paired again while this was running. Run "crewboard start" again to use the new pairing.',
+    );
+  }
+
+  /** Throws `ConnectorError` if this machine was unpaired, or paired again, since the start. */
+  async assertStillPaired(): Promise<void> {
+    const saved = await readCredentials(this.folder);
+    if (!saved) throw new ConnectorError('The saved credential is damaged.');
+    this.#assertSamePairing(saved);
   }
 
   /**
@@ -61,6 +78,8 @@ export class Device {
     const current = this.#credentials;
     if (!isRotationDue(current.rotateAt) || performance.now() < this.#nextRotation) return null;
     this.#nextRotation = performance.now() + this.rotateRetryMs;
+    // Otherwise the new token would be written over another pairing, or after an "unpair".
+    await this.assertStillPaired();
     let renewed: Credentials;
     try {
       const rotated = await this.call(rotateToken);

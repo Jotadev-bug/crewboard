@@ -13,7 +13,7 @@ import {
 import { collectInventory, contentOf, onlyPublished, statusOf } from './adapters.js';
 import { RequestError, sendHeartbeat, sendInventory } from './client.js';
 import { commandLoop } from './commands.js';
-import { describeControl, readConfig } from './config.js';
+import { configFile, describeControl, readConfig } from './config.js';
 import { CONNECTOR_VERSION, type Context } from './context.js';
 import {
   connectorFolder,
@@ -172,6 +172,7 @@ async function inventoryLoop(session: Session, adapter: AgentAdapter): Promise<v
     try {
       const inventory = await collectInventory(adapter, config);
       if (signal.aborted) return;
+      store.noteEnds(adapter.id, inventory.sessions);
       const last = store.last(device.hostId, adapter.id);
       if (
         !last?.delivered ||
@@ -243,7 +244,7 @@ export async function start(
   const { env, out, err } = context;
   const folder = connectorFolder(env);
   const credentials = await loadCredentials(folder);
-  await assertPrivate(folder, credentialsFile(folder));
+  await assertPrivate(folder, credentialsFile(folder), configFile(folder));
   const config = await readConfig(folder);
   if (mode === 'control' && controlOf(config).length === 0) {
     throw new ConnectorError(

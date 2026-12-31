@@ -87,6 +87,7 @@ async function setUp(answer: Handler = () => APPLIED) {
   await writeFile(
     join(folder, 'config.json'),
     JSON.stringify({ version: 1, repositories: [{ localRef: 'demo', path: base }] }),
+    { mode: 0o600 },
   );
   const mock = new MockAdapter({ sessions: [session('a')] });
   const run = (timing: Partial<Timing> = {}) => {

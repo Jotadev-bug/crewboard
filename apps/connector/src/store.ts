@@ -6,6 +6,7 @@ import {
   CommandReceiptSchema,
   SessionInventorySchema,
   type CommandReceipt,
+  type RuntimeSession,
   type SessionInventory,
 } from '@crewboard/protocol';
 import { ConnectorError, systemCode } from './errors.js';
@@ -14,6 +15,8 @@ const SCHEMA_VERSION = 2;
 /** SQLITE_BUSY */
 const BUSY = 5;
 const KEPT_AFTER_DELIVERY_MS = 30 * 24 * 60 * 60 * 1_000;
+/** A launch that is not listed counts as an agent at work for this long. Listing takes seconds. */
+const UNLISTED_LAUNCH_MS = 15 * 60 * 1_000;
 
 /** Only the last snapshot of each adapter: a newer one makes the others useless (ADR-009). */
 const INVENTORIES = `
@@ -160,7 +163,49 @@ export function openStore(folder: string) {
     }
   });
 
+  // Only in memory: after a restart, a launch that ended and is no longer listed counts until it expires.
+  const ended = new Set<string>();
+  const keyOf = (adapterType: string, externalId: string) => `${adapterType} ${externalId}`;
+
   return {
+    /** Remembers which sessions had ended when they were last listed. */
+    noteEnds(adapterType: string, sessions: readonly RuntimeSession[]): void {
+      for (const { externalId, state } of sessions) {
+        const key = keyOf(adapterType, externalId);
+        if (state === 'done' || state === 'failed') ended.add(key);
+        else ended.delete(key);
+      }
+    },
+
+    /**
+     * Recent launches that happened, or may have, whose session is not among these and was not seen
+     * to end. Without the id of its session, a launch counts even if it is listed.
+     */
+    unlistedLaunches(
+      adapterType: string,
+      sessions: readonly RuntimeSession[],
+      now = Date.now(),
+    ): number {
+      const listed = new Set(sessions.map(({ externalId }) => externalId));
+      const rows = attempt(() =>
+        db
+          .prepare(
+            `SELECT json_extract(receipt, '$.result.externalSessionId') AS session FROM commands
+              WHERE kind = 'launch_agent' AND adapter_type = ? AND accepted = 1 AND updated_at > ?
+                AND (receipt IS NULL
+                  OR json_extract(receipt, '$.status') IN ('succeeded', 'unknown'))`,
+          )
+          .all(adapterType, now - UNLISTED_LAUNCH_MS),
+      );
+      return rows.filter(({ session }) => {
+        const externalId = textOrNull(session);
+        return (
+          externalId === null ||
+          (!listed.has(externalId) && !ended.has(keyOf(adapterType, externalId)))
+        );
+      }).length;
+    },
+
     /** Null if there is none. */
     last(hostId: string, adapterType: string): Snapshot | null {
       const row = attempt(() =>
