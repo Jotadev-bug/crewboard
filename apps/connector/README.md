@@ -2,21 +2,25 @@
 
 Conector local de Crewboard (CLI `crewboard`). Corre en el ordenador de cada persona y siempre inicia él la conexión. Emparejamiento, credencial y motivos: [ADR-010](../../docs/adr/ADR-010-device-pairing.md). Contrato: [rutas del conector](../../docs/protocol/README.md#conector).
 
-Se empareja, envía heartbeats en modo `monitor`, renueva su credencial y publica el inventario de agentes de los repositorios que elijas. Solo lee: no acepta comandos.
+Se empareja, envía heartbeats, renueva su credencial y publica el inventario de agentes de los repositorios que elijas. Arranca siempre en `monitor`, que solo lee; aceptar órdenes exige permitirlas en esta máquina y pedirlo al arrancar.
 
 ## Usar
 
 Desde la raíz, después de `pnpm turbo run build --filter=@crewboard/connector`:
 
-| `pnpm --filter @crewboard/connector crewboard …` | Qué hace                                                                                                  |
-| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
-| `pair --server <origen> [--label <nombre>]`      | Pide el código de la web, o lo lee de la entrada estándar. Sin `--label` usa el nombre del equipo         |
-| `start`                                          | Se conecta, en primer plano. Ctrl+C lo detiene; los agentes siguen                                        |
-| `unpair`                                         | Revoca el host y borra la credencial. Si el servidor no lo confirma, la borra igual, avisa y termina en 1 |
-| `repositories`                                   | Muestra qué se publica                                                                                    |
-| `repositories add <carpeta> --ref <nombre>`      | Publica los agentes de ese repositorio, con ese nombre                                                    |
-| `repositories remove <nombre>`                   | Deja de publicarlos                                                                                       |
-| `orca <ejecutable>`                              | Dónde está Orca, con ruta completa (en Windows, `orca.exe`). `off` deja de usarlo                         |
+| `pnpm --filter @crewboard/connector crewboard …`         | Qué hace                                                                                                                                 |
+| -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `pair --server <origen> [--label <nombre>]`              | Pide el código de la web, o lo lee de la entrada estándar. Sin `--label` usa el nombre del equipo                                        |
+| `start`                                                  | Se conecta, en primer plano. Ctrl+C lo detiene; los agentes siguen                                                                       |
+| `start --control`                                        | Lo mismo, y acepta las órdenes que hayas permitido. No arranca si no hay ninguna                                                         |
+| `unpair`                                                 | Revoca el host y borra la credencial. Si el servidor no lo confirma, la borra igual, avisa y termina en 1                                |
+| `repositories`                                           | Muestra qué se publica                                                                                                                   |
+| `repositories add <carpeta> --ref <nombre>`              | Publica los agentes de ese repositorio, con ese nombre                                                                                   |
+| `repositories remove <nombre>`                           | Deja de publicarlos                                                                                                                      |
+| `control <nombre> --allow <acciones> [--agents <tipos>]` | Permite órdenes en ese repositorio: `launch_agent`, `send_message` y `cancel_agent`, separadas por comas. Lanzar exige decir qué agentes |
+| `control <nombre> --off`                                 | No acepta órdenes en él. Es lo que hay por defecto                                                                                       |
+| `control --max-agents <n>`                               | No lanza si ya hay `n` agentes ocupados, los lanzara quien los lanzara. De 1 a 20; por defecto, 1                                        |
+| `orca <ejecutable>`                                      | Dónde está Orca, con ruta completa (en Windows, `orca.exe`). `off` deja de usarlo                                                        |
 
 Códigos de salida: 0, bien; 1, error, explicado en la salida de error; 2, uso incorrecto.
 
@@ -28,6 +32,15 @@ Códigos de salida: 0, bien; 1, error, explicado en la salida de error; 2, uso i
 - Los agentes de otros repositorios no salen del equipo y no se avisa de que existen.
 - Al quitar un repositorio, sus agentes dejan de figurar como listados. El servidor conserva lo último que supo de ellos.
 - `unpair` no borra `config.json`. `pair` recuerda qué verá la organización nueva.
+
+## Control remoto
+
+Motivos y riesgos: [ADR-006](../../docs/adr/ADR-006-remote-control-policy.md).
+
+- **Quien pueda pedir un lanzamiento hace trabajar a un agente en tu ordenador, con tu usuario y con las instrucciones que quiera.** Pueden tú y quienes elijas en la web, y también quien se haga con tu cuenta o con el servidor.
+- Decide `config.json` y nada más: ningún mensaje del servidor lo cambia ni activa el control. Los cambios se aplican al reiniciar `start`.
+- Mensajes y cancelaciones llegan solo a los agentes que lanzó este conector.
+- **Orca no puede lanzar agentes todavía** (ADR-005). Con él, `--control` no añade nada.
 
 ## Inventario
 

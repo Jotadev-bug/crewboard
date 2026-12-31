@@ -88,7 +88,7 @@ async function setUp(answer: Handler = () => APPLIED) {
   const mock = new MockAdapter({ sessions: [session('a')] });
   const run = (timing: Partial<Timing> = {}) => {
     const io = context(() => [mock]);
-    const running = start(io.value, { ...FAST, ...timing });
+    const running = start(io.value, 'monitor', { ...FAST, ...timing });
     const finished = running.catch(() => undefined);
     const stop = async () => {
       io.stop.abort();

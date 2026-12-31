@@ -109,7 +109,7 @@ async function saveCredentials(server: string, rotateAt = Date.now() + 10 * DAY_
 /** Runs `start` in the background and stops it when the test ends. */
 function startConnector() {
   const io = context();
-  const running = start(io.value, FAST);
+  const running = start(io.value, 'monitor', FAST);
   const finished = running.catch(() => undefined);
   onTestFinished(async () => {
     io.stop.abort();

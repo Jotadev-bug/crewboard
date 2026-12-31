@@ -4,11 +4,12 @@ import {
   HEARTBEAT_INTERVAL_SECONDS,
   PROTOCOL_VERSION,
   type HeartbeatRequest,
+  type HostMode,
   type SessionInventory,
 } from '@crewboard/protocol';
 import { collectInventory, contentOf, onlyPublished, statusOf } from './adapters.js';
 import { RequestError, sendHeartbeat, sendInventory } from './client.js';
-import { readConfig, type Config } from './config.js';
+import { describeControl, readConfig, type Config } from './config.js';
 import { CONNECTOR_VERSION, type Context } from './context.js';
 import {
   connectorFolder,
@@ -18,6 +19,7 @@ import {
 } from './credentials.js';
 import { Device } from './device.js';
 import { ConnectorError } from './errors.js';
+import { allowedKinds, controlOf } from './policy.js';
 import { assertPrivate } from './private-folder.js';
 import { openStore, type Store } from './store.js';
 
@@ -66,6 +68,7 @@ interface Session extends Pick<Context, 'out' | 'err'> {
   device: Device;
   store: Store;
   config: Config;
+  mode: HostMode;
   adapters: readonly AgentAdapter[];
   timing: Timing;
   signal: AbortSignal;
@@ -75,18 +78,20 @@ const pause = (ms: number, signal: AbortSignal): Promise<void> =>
   sleep(ms, undefined, { signal }).catch(() => undefined);
 
 /** Also registers the adapters: the server refuses their inventories before that. */
-async function beat({ device, adapters }: Session): Promise<void> {
+async function beat({ device, adapters, mode, config }: Session): Promise<void> {
+  const allowed = allowedKinds(mode, config);
   const heartbeat: HeartbeatRequest = {
     schemaVersion: PROTOCOL_VERSION,
     connectorVersion: CONNECTOR_VERSION,
-    mode: 'monitor',
-    adapters: await Promise.all(adapters.map(statusOf)),
+    mode,
+    adapters: await Promise.all(adapters.map((adapter) => statusOf(adapter, allowed))),
+    ...(mode === 'control' && { control: controlOf(config) }),
   };
   await device.call((address) => sendHeartbeat(address, heartbeat));
 }
 
 async function heartbeatLoop(session: Session, onConnected: () => void): Promise<void> {
-  const { device, timing, signal, out, err } = session;
+  const { device, mode, timing, signal, out, err } = session;
   let failures = 0;
   let connected = false;
   while (!signal.aborted) {
@@ -97,7 +102,13 @@ async function heartbeatLoop(session: Session, onConnected: () => void): Promise
       if (signal.aborted) return;
       if (problem !== null) err(`The credential was not renewed yet: ${problem}`);
       await beat(session);
-      if (!connected) out('Connected in monitor mode: this machine accepts no remote actions.');
+      if (!connected) {
+        out(
+          mode === 'control'
+            ? 'Connected in control mode.'
+            : 'Connected in monitor mode: this machine accepts no remote actions.',
+        );
+      }
       connected = true;
       failures = 0;
       onConnected();
@@ -205,7 +216,14 @@ async function inventoryLoop(session: Session, adapter: AgentAdapter): Promise<v
   }
 }
 
-function describePolicy({ config: { repositories }, adapters, out }: Session): void {
+function describePolicy({ config, mode, adapters, out }: Session): void {
+  const { repositories } = config;
+  if (mode === 'control') {
+    out('This machine accepts orders. To only read, run "crewboard start" without --control.');
+    for (const { repositoryRef, ...control } of controlOf(config)) {
+      out(`  ${repositoryRef}: ${describeControl(control)}`);
+    }
+  }
   if (adapters.length === 0 || repositories.length === 0) {
     out('Nothing about your agents is published. See "crewboard repositories".');
     return;
@@ -216,13 +234,26 @@ function describePolicy({ config: { repositories }, adapters, out }: Session): v
   }
 }
 
-/** Runs until `signal` is aborted. Throws if the server no longer accepts the credential. */
-export async function start(context: Context, timing: Timing = TIMING): Promise<void> {
+/**
+ * Runs until `signal` is aborted. Throws if the server no longer accepts the credential. The mode is
+ * only what was typed now: neither the configuration nor the server can turn `monitor` into
+ * `control`.
+ */
+export async function start(
+  context: Context,
+  mode: HostMode,
+  timing: Timing = TIMING,
+): Promise<void> {
   const { env, out, err } = context;
   const folder = connectorFolder(env);
   const credentials = await loadCredentials(folder);
   await assertPrivate(folder, credentialsFile(folder));
   const config = await readConfig(folder);
+  if (mode === 'control' && controlOf(config).length === 0) {
+    throw new ConnectorError(
+      'No repository accepts orders. Choose what to allow with "crewboard control", or run "crewboard start" to only read.',
+    );
+  }
   const adapters = context.createAdapters(config);
   const store = openStore(folder);
 
@@ -230,7 +261,17 @@ export async function start(context: Context, timing: Timing = TIMING): Promise<
   const failure = new AbortController();
   const signal = AbortSignal.any([context.signal, failure.signal]);
   const device = new Device(folder, credentials, signal, timing.rotateRetryMs);
-  const session: Session = { device, store, config, adapters, timing, signal, out, err };
+  const session: Session = {
+    device,
+    store,
+    config,
+    mode,
+    adapters,
+    timing,
+    signal,
+    out,
+    err,
+  };
   try {
     out(`Connecting to ${credentials.server}. Press Ctrl+C to stop.`);
     describePolicy(session);

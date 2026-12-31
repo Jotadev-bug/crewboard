@@ -1,5 +1,12 @@
 import { parseArgs } from 'node:util';
-import { addRepository, listRepositories, removeRepository, setOrca } from './config.js';
+import {
+  addRepository,
+  listRepositories,
+  removeRepository,
+  setControl,
+  setMaxAgents,
+  setOrca,
+} from './config.js';
 import type { Context } from './context.js';
 import { ConnectorError } from './errors.js';
 import { pair } from './pair.js';
@@ -8,11 +15,17 @@ import { unpair } from './unpair.js';
 
 const USAGE = `Usage:
   crewboard pair --server <origin> [--label <name>]   Pair this machine. Asks for the code of the web
-  crewboard start                                     Connect, in the foreground
+  crewboard start                                     Connect, in the foreground. Only reads
+  crewboard start --control                           The same, and accept the orders you allowed
   crewboard unpair                                    Revoke this host and delete its credential
   crewboard repositories                              Show what is published. By default, nothing
   crewboard repositories add <folder> --ref <name>    Publish the agents of a repository, as <name>
   crewboard repositories remove <name>                Stop publishing them
+  crewboard control <name> --allow <actions> [--agents <types>]
+                                                      Orders that a repository accepts, separated by
+                                                      commas: launch_agent, send_message, cancel_agent
+  crewboard control <name> --off                      Accept no orders in it. This is the default
+  crewboard control --max-agents <n>                  Launch only with fewer than <n> at work. 1 to 20
   crewboard orca <executable>                         Where Orca is. "off" to stop using it`;
 
 function parse(args: readonly string[]) {
@@ -24,6 +37,11 @@ function parse(args: readonly string[]) {
         server: { type: 'string' },
         label: { type: 'string' },
         ref: { type: 'string' },
+        control: { type: 'boolean' },
+        allow: { type: 'string' },
+        agents: { type: 'string' },
+        off: { type: 'boolean' },
+        'max-agents': { type: 'string' },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -33,23 +51,49 @@ function parse(args: readonly string[]) {
   }
 }
 
+type Options = NonNullable<ReturnType<typeof parse>>['values'];
+
+const listOf = (text: string): string[] => [
+  ...new Set(
+    text
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean),
+  ),
+];
+
 type Command = (context: Context) => Promise<boolean | void>;
 
 /** Null if it does not exist or has options or arguments of another. */
-function commandOf(
-  [command, ...args]: readonly string[],
-  options: { server?: string; label?: string; ref?: string },
-): Command | null {
+function commandOf([command, ...args]: readonly string[], options: Options): Command | null {
   const [first, second] = args;
-  const { server, label, ref } = options;
+  const { server, label, ref, allow, agents = '' } = options;
   const given = Object.keys(options).sort().join();
   const shape = `${command} ${args.length} ${given}`;
-  if (command === 'pair' && args.length === 0 && server !== undefined && ref === undefined) {
+  if (
+    command === 'pair' &&
+    args.length === 0 &&
+    server !== undefined &&
+    /^(label,)?server$/.test(given)
+  ) {
     return (context) => pair(context, { server, label });
   }
-  if (shape === 'start 0 ') return (context) => start(context);
+  if (shape === 'start 0 ') return (context) => start(context, 'monitor');
+  if (shape === 'start 0 control') return (context) => start(context, 'control');
   if (shape === 'unpair 0 ') return unpair;
   if (shape === 'repositories 0 ') return listRepositories;
+  if (command === 'control') {
+    const maxAgents = options['max-agents'];
+    if (shape === 'control 0 max-agents' && maxAgents !== undefined) {
+      return (context) => setMaxAgents(context, maxAgents);
+    }
+    if (shape === 'control 1 off' && first) return (context) => setControl(context, first, null);
+    if (args.length !== 1 || !first || allow === undefined || !/^(agents,)?allow$/.test(given)) {
+      return null;
+    }
+    return (context) =>
+      setControl(context, first, { allowed: listOf(allow), agentTypes: listOf(agents) });
+  }
   if (shape === 'orca 1 ' && first) return (context) => setOrca(context, first);
   if (command !== 'repositories' || args.length !== 2 || !second) return null;
   if (first === 'add' && given === 'ref' && ref !== undefined) {

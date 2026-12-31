@@ -8,7 +8,9 @@ import { OrcaAdapter } from '@crewboard/adapter-orca';
 import {
   AdapterAvailabilitySchema,
   SessionInventorySchema,
+  CAPABILITY_OF,
   type AdapterStatus,
+  type CommandKind,
 } from '@crewboard/protocol';
 import type { Config } from './config.js';
 import { ConnectorError } from './errors.js';
@@ -23,12 +25,29 @@ export function createAdapters({ orca, repositories }: Config): AgentAdapter[] {
   }
 }
 
-/** What a heartbeat says about an adapter. The mode is always `monitor`, so it can only read. */
-export async function statusOf(adapter: AgentAdapter): Promise<AdapterStatus> {
+export async function availabilityOf(adapter: AgentAdapter): Promise<AdapterAvailability> {
   const probed = AdapterAvailabilitySchema.safeParse(await adapter.probe().catch(() => null));
-  const availability: AdapterAvailability = probed.success
-    ? probed.data
-    : { available: false, reason: 'unexpected_response' };
+  return probed.success ? probed.data : { available: false, reason: 'unexpected_response' };
+}
+
+/** An untested version of the runtime can only be read. */
+export const announces = (
+  adapter: AgentAdapter,
+  availability: AdapterAvailability,
+  kind: CommandKind,
+): boolean =>
+  availability.available &&
+  availability.versionTested &&
+  availability.capabilities[CAPABILITY_OF[kind]] &&
+  adapter[CAPABILITY_OF[kind]] !== undefined;
+
+/** What a heartbeat says about an adapter: besides reading, only what the local policy allows. */
+export async function statusOf(
+  adapter: AgentAdapter,
+  allowed: ReadonlySet<CommandKind> = new Set(),
+): Promise<AdapterStatus> {
+  const availability = await availabilityOf(adapter);
+  const can = (kind: CommandKind) => allowed.has(kind) && announces(adapter, availability, kind);
   return {
     adapterType: adapter.id,
     simulated: adapter.simulated,
@@ -37,9 +56,9 @@ export async function statusOf(adapter: AgentAdapter): Promise<AdapterStatus> {
           ...availability,
           capabilities: {
             listSessions: availability.capabilities.listSessions,
-            launch: false,
-            sendMessage: false,
-            cancel: false,
+            [CAPABILITY_OF.launch_agent]: can('launch_agent'),
+            [CAPABILITY_OF.send_message]: can('send_message'),
+            [CAPABILITY_OF.cancel_agent]: can('cancel_agent'),
           },
         }
       : availability,
@@ -61,10 +80,7 @@ export const onlyPublished = (
 };
 
 /** Throws `AdapterError` if the runtime could not be read. Never an empty list instead. */
-export async function collectInventory(
-  adapter: AgentAdapter,
-  config: Config,
-): Promise<SessionInventory> {
+export async function readInventory(adapter: AgentAdapter): Promise<SessionInventory> {
   let listed: SessionInventory;
   try {
     listed = await adapter.listSessions();
@@ -74,8 +90,13 @@ export async function collectInventory(
   // It also drops any field that is not in the contract.
   const parsed = SessionInventorySchema.safeParse(listed);
   if (!parsed.success) throw new AdapterError('unexpected_response', 'none');
-  return onlyPublished(parsed.data, config);
+  return parsed.data;
 }
+
+export const collectInventory = async (
+  adapter: AgentAdapter,
+  config: Config,
+): Promise<SessionInventory> => onlyPublished(await readInventory(adapter), config);
 
 /** Equal for two inventories that only differ in when they were observed, or in the order. */
 export function contentOf({ sessions, omissions }: SessionInventory): string {
