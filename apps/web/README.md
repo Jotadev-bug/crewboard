@@ -4,12 +4,12 @@ Interfaz web de Crewboard (Next.js). Consume los DTO de `@crewboard/protocol`; c
 
 ## Arrancar
 
-| Comando                                    | Qué hace                                                                         |
-| ------------------------------------------ | -------------------------------------------------------------------------------- |
-| `pnpm --filter @crewboard/web dev`         | Con la API real, que tiene que estar en marcha ([cómo](../api/README.md))        |
-| `pnpm --filter @crewboard/web demo`        | Con datos simulados en la memoria de la pestaña, etiquetados. Sin API ni cuentas |
-| `pnpm --filter @crewboard/web build start` | Compilada. No incluye los datos simulados                                        |
-| `pnpm --filter @crewboard/web test:e2e`    | Pruebas de navegador, contra la demo                                             |
+| Comando                                                     | Qué hace                                                                         |
+| ----------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `pnpm --filter @crewboard/web dev`                          | Con la API real, que tiene que estar en marcha ([cómo](../api/README.md))        |
+| `pnpm --filter @crewboard/web demo`                         | Con datos simulados en la memoria de la pestaña, etiquetados. Sin API ni cuentas |
+| `pnpm build` y después `pnpm --filter @crewboard/web start` | Compilada. No incluye los datos simulados                                        |
+| `pnpm --filter @crewboard/web test:e2e`                     | Pruebas de navegador, contra la demo                                             |
 
 Con una base de datos vacía no hay ninguna cuenta: el operador crea la organización con `create-organization` y entrega el enlace que imprime, que se abre en esta web.
 

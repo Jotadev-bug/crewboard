@@ -326,7 +326,7 @@ test.describe('when something fails', () => {
     await simulate(page, 'Servidor caído');
     await page.reload();
     await expect(page.getByRole('main').getByRole('alert')).toContainText(
-      'No se ha podido cargar el tablero',
+      'No se ha podido cargar la página',
     );
     await expect(page.getByText('aún no tiene tareas')).toBeHidden();
     await simulate(page, 'Normal');

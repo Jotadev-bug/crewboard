@@ -347,7 +347,7 @@ function Columns({ orgId, board, change, busy }: PartProps & { board: BoardSnaps
         <div className="min-w-0 [overflow-wrap:anywhere]">
           <p className="font-semibold">{name}</p>
           <p id={`${id}-note`} className="text-sm text-muted">
-            {text.state(kind)}. {kept}
+            {text.settings.kind}: {text.state(kind)}. {kept}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">

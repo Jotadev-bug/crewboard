@@ -466,7 +466,7 @@ export const text = {
   },
 
   form: {
-    limit: `El tablero ha llegado al máximo de ${LIMITS.tasksPerBoard} tareas.`,
+    limit: `El tablero o la organización ha llegado a su máximo de tareas.`,
     createTitle: 'Nueva tarea',
     editTitle: 'Editar tarea',
     viewTitle: 'Tarea',
