@@ -2,7 +2,7 @@
 
 API HTTP de Crewboard (Fastify). Contrato: [rest.md](../../docs/protocol/rest.md). Cuentas, sesiones y permisos: [ADR-002](../../docs/adr/ADR-002-auth-sessions-memberships.md).
 
-Hoy incluye cuentas, sesiones, lectura de organizaciones, miembros, roles, invitaciones, proyectos, columnas, tareas, comentarios y los comandos del operador. Los cambios ya escriben sus eventos; el flujo que los entrega llega con DEV-008.
+Hoy incluye cuentas, sesiones, lectura de organizaciones, miembros, roles, invitaciones, proyectos, columnas, tareas, comentarios, el flujo de eventos y los comandos del operador.
 
 ## Arrancar
 
@@ -40,6 +40,18 @@ Si el enlace de `reset-password` no sirve, o sospechas que alguien está usando 
 - Una lectura que ocupe una conexión mucho más tiempo que las demás, como el tablero, se limita también con `atOnce`.
 - Un error que el cliente deba conocer es un `ApiError`. Los demás salen como 500 o 503 y se registran con `serializeError`. Nunca registres `error.message`: Drizzle incluye en él los parámetros.
 - `http.test.ts` recorre todas las rutas. Una sin sesión hay que añadirla a su lista `PUBLIC`.
+
+## Flujo de eventos
+
+`GET /organizations/:orgId/events`, en `modules/events/`. Contrato en rest.md; tiempos de corte en ADR-002, punto 9.
+
+- `recordEvents` avisa con `NOTIFY crewboard_events`, que PostgreSQL envía al confirmar. El aviso solo lleva la organización: los eventos se leen siempre de la tabla.
+- Una consulta cada 1,5 s comprueba el permiso de **todos** los flujos y, de paso, encuentra los eventos cuyo aviso se perdió. Leer los nuevos es una consulta por organización y cursor, no por cliente, y vuelve a comprobar el permiso.
+- Usa sus propias conexiones: hasta 3, más la que escucha. Cada proceso de la API abre, por tanto, hasta 14 con las 10 del resto. A través de un pooler en modo transacción no se reciben avisos; los eventos llegan igual, en unos 1,5 s.
+- Por persona: 30 aperturas por minuto y 20 flujos a la vez. Pasados, 429.
+- A quien no lee a tiempo se le deja de escribir; si sigue así entre 15 y 30 s, se corta y al reconectar recupera lo que falta.
+- El proxy no debe almacenar la respuesta ni cortarla antes de 60 s. La API ya envía `X-Accel-Buffering: no` y `no-transform`.
+- Un tipo de evento nuevo se añade primero a `DomainEventSchema`. Uno guardado que no lo cumpla se registra como `events.invalid` y el cliente recibe `resync`.
 
 ## Pendiente en proyectos y tareas
 
