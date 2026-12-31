@@ -193,10 +193,8 @@ export const validRow = {
     org_id: o.org,
     task_id: o.task,
     repository_id: o.repository,
-    provider: 'github',
-    external_number: 2,
-    url: 'https://github.com/example/example/pull/2',
-    review_state: 'open',
+    kind: 'pull_request',
+    value: '2',
   }),
   org_event_cursors: (o: Org) => ({ org_id: o.bareOrg }),
   events: (o: Org) => ({
@@ -267,7 +265,7 @@ export async function seedOrg(db: Queryable): Promise<Org> {
   });
   o.run = await add('runs', { task_id: o.task, agent_session_id: o.session });
   await add('commands', { kind: 'launch_agent', idempotency_key: o.idempotencyKey });
-  await add('review_refs', { external_number: 1 });
+  await add('review_refs', { value: '1' });
   await add('org_event_cursors', { org_id: o.org, last_cursor: 1 });
   await add('events', { cursor: 1 });
   await add('audit_entries');

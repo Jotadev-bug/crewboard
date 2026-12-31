@@ -7,13 +7,17 @@ import {
   HostModeSchema,
   HostOsSchema,
   InventoryOmissionSchema,
+  LIMITS,
   MEMBER_ROLES,
+  PULL_REQUEST_STATES,
+  REVIEW_DECISIONS,
   RUN_STATES,
   type RepositoryControl,
   type RuntimeSession,
   RUNTIME_STATES,
   SessionKindSchema,
   TASK_PRIORITIES,
+  TASK_REFERENCE_KINDS,
   TASK_STATES,
   TurnOutcomeSchema,
 } from '@crewboard/protocol';
@@ -81,13 +85,11 @@ const BRANCH_NAME = String.raw`^(?!refs/)(?!/)[^\u0009-\u000d\u0020\u00a0\u1680\
  */
 const CANONICAL_REMOTE = String.raw`^[a-z0-9-]+(\.[a-z0-9-]+)+/[A-Za-z0-9][A-Za-z0-9._-]*/(?!\.{1,2}$)[A-Za-z0-9._-]+(?<!\.git)$`;
 
-/**
- * No user or password before the host. The query and the fragment are free text and could still
- * carry a token: the API must not store them (DEV-017). Printable ASCII, as URL.href returns it.
- */
-const HTTPS_URL = String.raw`^https://[a-z0-9.-]+(:[0-9]{1,5})?/[!-~]+$`;
-
 const SHA256_HEX = '^[0-9a-f]{64}$';
+
+const COMMIT_SHA = '^[0-9a-f]{40}$';
+
+const PULL_REQUEST_NUMBER = '^[1-9][0-9]{0,8}$';
 
 /** Same rule as SlugSchema, which also limits the length. */
 const SLUG = '^[a-z0-9]+(-[a-z0-9]+)*$';
@@ -433,6 +435,10 @@ export const tasks = pgTable(
     createdAt: createdAt(),
     updatedAt: updatedAt(),
     archivedAt: timestamptz('archived_at'),
+    /** The last time a person moved it out of InReview (ADR-012). Earlier ones are not kept. */
+    reviewDecision: text('review_decision', { enum: REVIEW_DECISIONS }),
+    reviewedBy: uuid('reviewed_by'),
+    reviewedAt: timestamptz('reviewed_at'),
   },
   (t) => [
     foreignKey({
@@ -447,12 +453,22 @@ export const tasks = pgTable(
       columns: [t.orgId, t.assigneeUserId],
       foreignColumns: [organizationMembers.orgId, organizationMembers.userId],
     }),
+    foreignKey({
+      name: 'tasks_reviewed_by_fkey',
+      columns: [t.reviewedBy],
+      foreignColumns: [users.id],
+    }),
     unique('tasks_org_id_key').on(t.orgId, t.id),
     index('tasks_board_idx').on(t.orgId, t.projectId, t.columnId, t.position),
     index('tasks_assignee_idx').on(t.orgId, t.assigneeUserId),
     check('tasks_title_check', notBlank(t.title)),
     check('tasks_priority_check', oneOf(t.priority, TASK_PRIORITIES)),
     check('tasks_version_check', sql`${t.version} > 0`),
+    check('tasks_review_decision_check', oneOf(t.reviewDecision, REVIEW_DECISIONS)),
+    check(
+      'tasks_review_check',
+      sql`num_nulls(${t.reviewDecision}, ${t.reviewedBy}, ${t.reviewedAt}) in (0, 3)`,
+    ),
   ],
 );
 
@@ -873,6 +889,7 @@ export const commands = pgTable(
   ],
 );
 
+/** Branches, commits and pull requests of a task (ADR-012). Nobody has checked that they exist. */
 export const reviewRefs = pgTable(
   'review_refs',
   {
@@ -881,12 +898,13 @@ export const reviewRefs = pgTable(
     taskId: uuid('task_id').notNull(),
     runId: uuid('run_id'),
     repositoryId: uuid('repository_id').notNull(),
-    provider: text('provider').notNull(),
-    externalNumber: integer('external_number').notNull(),
-    /** Opened by people from the web: https only. Not proof that it carries no token. */
-    url: text('url').notNull(),
-    /** Values to be closed by DEV-017. */
-    reviewState: text('review_state').notNull(),
+    kind: text('kind', { enum: TASK_REFERENCE_KINDS }).notNull(),
+    /** Name of the branch, SHA of the commit or number of the pull request. Never a link. */
+    value: text('value').notNull(),
+    /** Last state that a signed webhook reported. Null means unknown. */
+    prState: text('pr_state', { enum: PULL_REQUEST_STATES }),
+    prUpdatedAt: timestamptz('pr_updated_at'),
+    createdAt: createdAt(),
   },
   (t) => [
     foreignKey({
@@ -905,18 +923,19 @@ export const reviewRefs = pgTable(
       columns: [t.orgId, t.repositoryId],
       foreignColumns: [repositories.orgId, repositories.id],
     }),
-    unique('review_refs_external_key').on(
-      t.orgId,
-      t.taskId,
-      t.repositoryId,
-      t.provider,
-      t.externalNumber,
-    ),
+    unique('review_refs_value_key').on(t.orgId, t.taskId, t.repositoryId, t.kind, t.value),
     index('review_refs_run_idx').on(t.orgId, t.taskId, t.runId),
-    index('review_refs_repository_idx').on(t.orgId, t.repositoryId),
+    index('review_refs_repository_idx').on(t.orgId, t.repositoryId, t.kind, t.value),
+    check('review_refs_kind_check', oneOf(t.kind, TASK_REFERENCE_KINDS)),
+    // The whole rules of a branch name are in ReferenceBranchSchema.
     check(
-      'review_refs_url_check',
-      sql`${matches(t.url, HTTPS_URL)} and char_length(${t.url}) <= 2048`,
+      'review_refs_value_check',
+      sql`case ${t.kind} when 'commit' then ${matches(t.value, COMMIT_SHA)} when 'pull_request' then ${matches(t.value, PULL_REQUEST_NUMBER)} when 'branch' then ${t.value} <> '' and char_length(${t.value}) <= ${sql.raw(String(LIMITS.referenceBranch))} end`,
+    ),
+    check('review_refs_pr_state_check', oneOf(t.prState, PULL_REQUEST_STATES)),
+    check(
+      'review_refs_pr_check',
+      sql`(${t.prState} is null) = (${t.prUpdatedAt} is null) and (${t.prState} is null or ${t.kind} = 'pull_request')`,
     ),
   ],
 );

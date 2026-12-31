@@ -32,6 +32,7 @@ const UNINDEXED_FOREIGN_KEYS = [
   'runs_adapter_fkey',
   'runs_requested_by_fkey',
   'task_comments_author_fkey',
+  'tasks_reviewed_by_fkey',
 ];
 
 /**
@@ -261,6 +262,35 @@ describeWithDatabase('migrations', () => {
         expect(slug).toBe(`org-${id.replaceAll('-', '')}`);
         expect(SlugSchema.safeParse(slug).success).toBe(true);
       }
+    } finally {
+      await old.end();
+      await previous.drop();
+    }
+  });
+
+  // ADR-012: nothing wrote in review_refs before 0006, so a row there needs a person to look at it.
+  it('refuses to convert references that already existed', async () => {
+    const previous = await createTestDatabase();
+    const old = new Client({ connectionString: previous.url });
+    try {
+      await old.connect();
+      const { entries } = JSON.parse(
+        readFileSync(new URL('../../migrations/meta/_journal.json', import.meta.url), 'utf8'),
+      ) as { entries: { tag: string }[] };
+      const apply = (tag: string) =>
+        old.query(readFileSync(new URL(`../../migrations/${tag}.sql`, import.meta.url), 'utf8'));
+      for (const { tag } of entries.slice(0, 6)) await apply(tag);
+      await old.query(`
+        alter table review_refs
+          drop constraint review_refs_task_fkey,
+          drop constraint review_refs_repository_fkey`);
+      await old.query(
+        `insert into review_refs
+           (org_id, task_id, repository_id, provider, external_number, url, review_state)
+         values (uuidv7(), uuidv7(), uuidv7(), 'github', 1, 'https://github.com/a/b/pull/1', 'open')`,
+      );
+      await expect(apply('0006_git_references')).rejects.toMatchObject({ code: '23502' });
+      expect((await old.query('select url from review_refs')).rows).toHaveLength(1);
     } finally {
       await old.end();
       await previous.drop();

@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto';
 import {
   CanonicalRemoteSchema,
   COMMAND_STATES,
+  LIMITS,
   LocalRefSchema,
-  ReviewUrlSchema,
   RuntimeSessionSchema,
   SessionKindSchema,
   SlugSchema,
@@ -98,19 +98,6 @@ const patterns = [
     ],
   },
   {
-    constraint: 'review_refs_url_check',
-    schema: ReviewUrlSchema,
-    values: [
-      'https://github.com/example/example/pull/2',
-      'https://git.example.com:8443/a/b/-/merge_requests/2?tab=x#note_1',
-      'https://git.example.com:65535/a',
-      'https://user:token@github.com/example/example/pull/2',
-      'http://github.com/a',
-      `https://a.b/${'x'.repeat(2_036)}`,
-      `https://a.b/${'x'.repeat(2_037)}`,
-    ],
-  },
-  {
     constraint: 'organizations_slug_check',
     schema: SlugSchema,
     values: ['abc', 'my-team-2', 'x'.repeat(48), 'x'.repeat(49)],
@@ -200,6 +187,15 @@ const violations: Record<string, Violation> = {
   tasks_title_check: ['tasks', () => ({ title: ' ' })],
   tasks_priority_check: ['tasks', () => ({ priority: 'asap' })],
   tasks_version_check: ['tasks', () => ({ version: 0 })],
+  tasks_reviewed_by_fkey: [
+    'tasks',
+    () => ({ review_decision: 'accepted', reviewed_by: missing, reviewed_at: new Date() }),
+  ],
+  tasks_review_decision_check: [
+    'tasks',
+    (a) => ({ review_decision: 'approved', reviewed_by: a.user, reviewed_at: new Date() }),
+  ],
+  tasks_review_check: ['tasks', (a) => ({ review_decision: 'accepted', reviewed_by: a.user })],
 
   task_comments_task_fkey: ['task_comments', (_, b) => ({ task_id: b.task })],
   task_comments_author_fkey: ['task_comments', () => ({ author_user_id: missing })],
@@ -302,8 +298,17 @@ const violations: Record<string, Violation> = {
   review_refs_task_fkey: ['review_refs', (_, b) => ({ task_id: b.task })],
   review_refs_run_fkey: ['review_refs', (_, b) => ({ run_id: b.run })],
   review_refs_repository_fkey: ['review_refs', (_, b) => ({ repository_id: b.repository })],
-  review_refs_url_check: ['review_refs', () => ({ url: 'javascript:alert(1)' })],
-  review_refs_external_key: ['review_refs', () => ({ external_number: 1 })],
+  review_refs_kind_check: ['review_refs', () => ({ kind: 'tag' })],
+  review_refs_value_check: [
+    'review_refs',
+    () => ({ value: 'https://github.com/example/example/pull/2' }),
+  ],
+  review_refs_pr_state_check: [
+    'review_refs',
+    () => ({ pr_state: 'draft', pr_updated_at: new Date() }),
+  ],
+  review_refs_pr_check: ['review_refs', () => ({ pr_state: 'open' })],
+  review_refs_value_key: ['review_refs', () => ({ value: '1' })],
 
   org_event_cursors_pkey: ['org_event_cursors', (a) => ({ org_id: a.org })],
   org_event_cursors_org_fkey: ['org_event_cursors', () => ({ org_id: missing })],
@@ -427,34 +432,35 @@ describeWithDatabase('constraints', () => {
     });
   });
 
-  it.each([
-    'https://github.com/example/example/pull/2',
-    'https://git.example.com:8443/a/b/-/merge_requests/2?tab=x#note_1',
-  ])('accepts the review URL %j', async (url) => {
-    await add('review_refs', { url });
+  it('limits the value of a reference according to its kind', async () => {
+    const check = (kind: string, value: string) =>
+      accepts('review_refs_value_check', 'review_refs', { kind, value });
+    const sha = '0123456789abcdef0123456789abcdef01234567';
+    const valid = {
+      commit: [sha],
+      pull_request: ['7', '999999999'],
+      branch: ['feat/x', 'ñ'.repeat(LIMITS.referenceBranch)],
+    };
+    const invalid = {
+      commit: ['', sha.slice(1), `${sha}0`, `${sha}\n`, sha.toUpperCase(), '7'],
+      pull_request: ['', '0', '07', '-1', '1000000000', '7\n', '٧', sha],
+      branch: ['', 'x'.repeat(LIMITS.referenceBranch + 1)],
+    };
+    for (const [kind, values] of Object.entries(valid)) {
+      for (const value of values) expect(await check(kind, value), `${kind} ${value}`).toBe(true);
+    }
+    for (const [kind, values] of Object.entries(invalid)) {
+      for (const value of values) expect(await check(kind, value), `${kind} ${value}`).toBe(false);
+    }
   });
 
-  it.each([
-    '',
-    'javascript:alert(1)',
-    'JavaScript:alert(1)//https://github.com/',
-    'data:text/html,x',
-    'http://github.com/example/example/pull/2',
-    '//github.com/example/example/pull/2',
-    ' https://github.com/example/example/pull/2',
-    'javascript:alert(1)\nhttps://github.com/example/example/pull/2',
-    'https://github.com/example/example/pull/2\n',
-    'https://github.com/a b',
-    'https://user:token@github.com/example/example/pull/2',
-    'https://token@github.com/example/example/pull/2',
-    'https://github.com\\@evil.test/2',
-    'https:///example',
-    'https://github.com',
-    `https://github.com/${'x'.repeat(2048)}`,
-  ])('rejects the review URL %j', async (url) => {
-    await expect(add('review_refs', { url })).rejects.toMatchObject({
-      constraint: 'review_refs_url_check',
-    });
+  it('only keeps a reported state with its date, and in a pull request', async () => {
+    const reported = { pr_state: 'open', pr_updated_at: new Date() };
+    const check = (row: Row) => accepts('review_refs_pr_check', 'review_refs', row);
+    expect(await check(reported)).toBe(true);
+    expect(await check({ ...reported, pr_state: null })).toBe(false);
+    expect(await check({ ...reported, pr_updated_at: null })).toBe(false);
+    expect(await check({ ...reported, kind: 'branch', value: 'main' })).toBe(false);
   });
 
   it.each(['invitations', 'host_credentials'] as const)(

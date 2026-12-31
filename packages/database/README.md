@@ -44,16 +44,17 @@ Las migraciones pendientes se aplican en una sola transacción, así que no admi
 - **Quién pide un comando.** `commands.requested_by` es obligatorio y puede no ser quien pidió el run.
 - **Textos con formato limitado.** Los CHECK cierran el paso a rutas y a las formas habituales de credencial, pero no sustituyen la validación de la API:
   - `repositories.canonical_remote`: `host/owner/repo`, con el host en minúsculas y con punto, sin `.git`. No admite puerto ni subgrupos de GitLab. No garantiza una sola grafía (`Example/Repo` y `example/repo`, o `.GIT`): la API normaliza según el proveedor antes de guardar. El host puede ser cualquiera: la API debe limitar el dominio antes de hacerle peticiones.
-  - `review_refs.url`: solo `https://`, sin usuario ni contraseña delante del host. La query y el fragmento sí podrían llevar un token: DEV-017 construye la URL desde proveedor, repositorio y número, o descarta ambos. También comprueba que el dominio sea el configurado.
+  - `review_refs.value`: el SHA completo, el número del PR o el nombre de la rama, según `kind`. Nunca un enlace: lo construye la API al responder ([ADR-012](../../docs/adr/ADR-012-git-references-github-webhook.md)). De una rama, el CHECK solo limita la longitud; la regla completa está en `ReferenceBranchSchema`.
   - `host_repo_bindings.external_repo_ref`: igual que `LocalRefSchema`.
   - `organizations.slug`: igual que `SlugSchema`.
   - `agent_sessions.metadata`: solo `kind`, `agentType`, `lastTurnOutcome`, `repositoryRef`, `workspaceRef` y `branch`, con los valores de `RuntimeSessionSchema`. Un campo nuevo allí exige una migración aquí.
-  - Las pruebas de integración comparan todas estas reglas con sus esquemas de `protocol` (`CanonicalRemoteSchema`, `ReviewUrlSchema`…). Cambiar una regla en un solo lado las hace fallar.
+  - Las pruebas de integración comparan todas estas reglas con sus esquemas de `protocol` (`CanonicalRemoteSchema`, `SlugSchema`…), salvo la de `review_refs.value`. Cambiar una regla en un solo lado las hace fallar.
 - **Tokens.** Las columnas `token_hash` guardan el SHA-256 en hexadecimal y minúsculas. Basta un hash rápido porque el token debe ser aleatorio, de 256 bits. El CHECK no distingue un hash de un token que también sea de 64 caracteres hexadecimales: genera los tokens en otro formato, como base64url o con prefijo.
 - **Códigos de emparejamiento.** Como máximo uno por membresía en `pairing_codes`: pedir otro sustituye la fila y canjearlo la borra ([ADR-010](../../docs/adr/ADR-010-device-pairing.md)). `code_hash` sigue la regla de `token_hash`, es decir, solo el SHA-256. Es único en toda la base porque se busca antes de conocer la organización. La caducidad la comprueba la API.
 - **Modo y política del host.** `hosts.mode` y `hosts.control` son lo último que informó el conector ([ADR-006](../../docs/adr/ADR-006-remote-control-policy.md)). La API los usa para responder pronto; quien decide es el conector. `mode` es nulo hasta el primer heartbeat.
 - **Concesiones.** `host_control_grants` guarda qué acciones deja pedir el dueño de un host a otra persona en cada repositorio. Quitarlas borra la fila. La base de datos **no** comprueba que las dé el dueño ni que la persona no sea `viewer`: lo hace la API.
 - **Adaptador y sesión de un run.** `runs.adapter_type` exige que el adaptador conste en `host_adapters`, para saber siempre si el run es simulado. Una sesión tiene como máximo un run sin terminar.
+- **Referencias y revisión.** `review_refs.pr_state` es lo último que dijo un webhook firmado; nulo significa desconocido. `tasks.review_decision` guarda solo la última decisión de una persona. La base de datos **no** comprueba que el repositorio sea del proyecto de la tarea: lo hace la API. `review_refs.run_id` y `repositories.default_branch` no se usan.
 - **Transiciones y versión.** La base de datos limita los valores, no el paso de uno a otro. Las transiciones y el `WHERE version = …` corresponden a la API.
 - **Borrado.** Ninguna FK borra en cascada: borrar algo con historial falla.
 
@@ -61,11 +62,11 @@ Roles, prioridades y estados vienen de `packages/protocol`. El tipo de actor (`u
 
 ## Pendiente de otros issues
 
-| Qué                                                              | Dónde            |
-| ---------------------------------------------------------------- | ---------------- |
-| Crear la fila de `org_event_cursors` junto con cada organización | DEV-005          |
-| Valores de `review_state` y `outcome`                            | DEV-017, DEV-019 |
-| Roles SQL separados para migrar y para la aplicación             | DEV-020          |
+| Qué                                                              | Dónde   |
+| ---------------------------------------------------------------- | ------- |
+| Crear la fila de `org_event_cursors` junto con cada organización | DEV-005 |
+| Valores de `outcome`                                             | DEV-019 |
+| Roles SQL separados para migrar y para la aplicación             | DEV-020 |
 
 ### Reglas de acceso que debe aplicar la API
 

@@ -43,6 +43,13 @@
       "when": 1798719228819,
       "tag": "0005_run_control",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798738214212,
+      "tag": "0006_git_references",
+      "breakpoints": true
     }
   ]
 }
