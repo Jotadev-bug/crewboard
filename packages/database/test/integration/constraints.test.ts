@@ -209,6 +209,17 @@ const violations: Record<string, Violation> = {
   hosts_owner_fkey: ['hosts', () => ({ owner_user_id: missing })],
   hosts_os_check: ['hosts', () => ({ os: 'win32' })],
   hosts_mode_check: ['hosts', () => ({ mode: 'admin' })],
+  hosts_control_check: ['hosts', () => ({ control: '{}' })],
+
+  host_control_grants_pkey: ['host_control_grants', () => ({ repository_ref: 'my-repo' })],
+  host_control_grants_host_fkey: ['host_control_grants', (_, b) => ({ host_id: b.host })],
+  // A member, but of another organization.
+  host_control_grants_member_fkey: ['host_control_grants', (_, b) => ({ user_id: b.user })],
+  host_control_grants_repository_ref_check: [
+    'host_control_grants',
+    () => ({ repository_ref: '/home/me/example' }),
+  ],
+  host_control_grants_allowed_check: ['host_control_grants', () => ({ allowed: ['shell'] })],
 
   pairing_codes_pkey: ['pairing_codes', (a) => ({ user_id: a.colleague })],
   // A member, but of another organization.
@@ -272,6 +283,10 @@ const violations: Record<string, Violation> = {
   runs_one_active_per_task_key: ['runs', (a) => ({ task_id: a.task, attempt: 2 })],
   runs_state_check: ['runs', () => ({ state: 'queued' })],
   runs_attempt_check: ['runs', () => ({ attempt: 0 })],
+  runs_adapter_fkey: ['runs', () => ({ adapter_type: 'other' })],
+  runs_repository_ref_check: ['runs', () => ({ repository_ref: '/home/me/example' })],
+  runs_agent_type_check: ['runs', () => ({ agent_type: 'a/b' })],
+  runs_one_active_per_session_key: ['runs', (a) => ({ agent_session_id: a.session })],
 
   commands_run_fkey: ['commands', (_, b) => ({ run_id: b.run })],
   commands_requested_by_fkey: ['commands', () => ({ requested_by: missing })],
@@ -510,6 +525,14 @@ describeWithDatabase('constraints', () => {
     },
   );
 
+  it('rejects a grant without actions or with an empty one', async () => {
+    for (const allowed of [[], [null], ['launch_agent', null]]) {
+      expect(
+        await accepts('host_control_grants_allowed_check', 'host_control_grants', { allowed }),
+      ).toBe(false);
+    }
+  });
+
   it('accepts only the session fields of the protocol', async () => {
     const fields = Object.keys(RuntimeSessionSchema.shape);
     expect(fields.sort()).toEqual([...Object.keys(metadataValues), ...SESSION_COLUMNS].sort());
@@ -689,9 +712,10 @@ describeWithDatabase('constraints', () => {
 
   it('rejects a run linked to a session of another host', async () => {
     const host = await add('hosts');
-    await expect(add('runs', { host_id: host, agent_session_id: a.session })).rejects.toMatchObject(
-      { constraint: 'runs_agent_session_fkey' },
-    );
+    await add('host_adapters', { host_id: host, adapter_type: 'mock' });
+    await expect(
+      add('runs', { host_id: host, agent_session_id: a.session, state: 'FAILED' }),
+    ).rejects.toMatchObject({ constraint: 'runs_agent_session_fkey' });
   });
 
   it('rejects a command sent to a host other than the one of its run', async () => {
@@ -736,6 +760,13 @@ describeWithDatabase('constraints', () => {
         a.colleague,
       ]),
     ).rejects.toMatchObject({ constraint: 'pairing_codes_member_fkey' });
+  });
+
+  it('rejects removing a member who still has a grant', async () => {
+    await client.query('delete from pairing_codes where user_id = $1', [a.colleague]);
+    await expect(
+      client.query('delete from organization_members where user_id = $1', [a.colleague]),
+    ).rejects.toMatchObject({ constraint: 'host_control_grants_member_fkey' });
   });
 
   it('accepts a host that has not reported its mode', async () => {

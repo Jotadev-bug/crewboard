@@ -127,6 +127,13 @@ export const validRow = {
     code_hash: tokenHash(),
     expires_at: inOneHour(),
   }),
+  host_control_grants: (o: Org) => ({
+    org_id: o.org,
+    host_id: o.host,
+    user_id: o.colleague,
+    repository_ref: 'other-repo',
+    allowed: ['launch_agent'],
+  }),
   host_credentials: (o: Org) => ({
     org_id: o.org,
     host_id: o.host,
@@ -166,6 +173,9 @@ export const validRow = {
     org_id: o.org,
     task_id: o.spareTask,
     host_id: o.host,
+    adapter_type: 'mock',
+    repository_ref: 'my-repo',
+    agent_type: 'claude',
     requested_by: o.user,
     attempt: 1,
   }),
@@ -247,6 +257,7 @@ export async function seedOrg(db: Queryable): Promise<Org> {
   await add('task_comments');
   o.host = await add('hosts');
   await add('pairing_codes', { user_id: o.colleague, code_hash: o.codeHash });
+  await add('host_control_grants', { repository_ref: 'my-repo' });
   await add('host_credentials', { token_hash: o.tokenHash });
   await add('host_repo_bindings', { repository_id: o.repository });
   await add('host_adapters', { adapter_type: 'mock' });
@@ -254,7 +265,7 @@ export async function seedOrg(db: Queryable): Promise<Org> {
     external_session_id: o.externalSession,
     task_id: o.task,
   });
-  o.run = await add('runs', { task_id: o.task });
+  o.run = await add('runs', { task_id: o.task, agent_session_id: o.session });
   await add('commands', { kind: 'launch_agent', idempotency_key: o.idempotencyKey });
   await add('review_refs', { external_number: 1 });
   await add('org_event_cursors', { org_id: o.org, last_cursor: 1 });

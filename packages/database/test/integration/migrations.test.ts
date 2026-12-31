@@ -26,9 +26,10 @@ const SHARED_TABLES = ['organizations', 'users'];
 /** The rest describe a person and only matter to Better Auth (ADR-002). */
 const GLOBAL_TABLES = [...SHARED_TABLES, 'auth_accounts', 'auth_sessions', 'auth_verifications'];
 
-/** Only used when deleting a user, which the MVP does not do. */
+/** Only used when deleting a user or an adapter, which the MVP does not do. */
 const UNINDEXED_FOREIGN_KEYS = [
   'commands_requested_by_fkey',
+  'runs_adapter_fkey',
   'runs_requested_by_fkey',
   'task_comments_author_fkey',
 ];

@@ -320,11 +320,22 @@ describeWithDatabase('members and roles', () => {
         token_hash: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('hex'),
         expires_at: inOneHour,
       });
+      await insert(h.pool, 'host_adapters', {
+        org_id: o.org,
+        host_id: host,
+        adapter_type: 'mock',
+        simulated: true,
+        available: false,
+        unavailable_reason: 'runtime_unreachable',
+      });
       const launch = async (hostId: string, requestedBy: string, run: string, command: object) => {
         const taskId = await task({});
         const runId = await add('runs', {
           task_id: taskId,
           host_id: hostId,
+          adapter_type: 'mock',
+          repository_ref: 'demo',
+          agent_type: 'claude',
           requested_by: requestedBy,
           attempt: 1,
           state: run,

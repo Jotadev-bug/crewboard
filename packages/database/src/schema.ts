@@ -9,6 +9,7 @@ import {
   InventoryOmissionSchema,
   MEMBER_ROLES,
   RUN_STATES,
+  type RepositoryControl,
   type RuntimeSession,
   RUNTIME_STATES,
   SessionKindSchema,
@@ -495,6 +496,11 @@ export const hosts = pgTable(
     connectorVersion: text('connector_version').notNull(),
     /** As last reported by the connector, only to display it. Null until the first heartbeat. */
     mode: text('mode', { enum: HOST_MODES }),
+    /** Where the connector accepts orders, as it last reported. A copy: the connector decides. */
+    control: jsonb('control')
+      .$type<RepositoryControl[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
     createdAt: createdAt(),
     /** Null until the first heartbeat. Offline is derived from it, not stored. */
     lastSeenAt: timestamptz('last_seen_at'),
@@ -516,6 +522,47 @@ export const hosts = pgTable(
     index('hosts_last_seen_idx').on(t.orgId, t.lastSeenAt),
     check('hosts_os_check', oneOf(t.os, HOST_SYSTEMS)),
     check('hosts_mode_check', oneOf(t.mode, HOST_MODES)),
+    check('hosts_control_check', sql`jsonb_typeof(${t.control}) = 'array'`),
+  ],
+);
+
+/**
+ * What the owner of a host lets another member request there (ADR-006). Never more than the local
+ * policy. Taking one away deletes it: the history is in the audit.
+ */
+export const hostControlGrants = pgTable(
+  'host_control_grants',
+  {
+    orgId: orgId(),
+    hostId: uuid('host_id').notNull(),
+    userId: uuid('user_id').notNull(),
+    /** LocalRefSchema: the name that the owner gave to the repository in that machine. */
+    repositoryRef: text('repository_ref').notNull(),
+    allowed: text('allowed', { enum: COMMAND_KINDS }).array().notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({
+      name: 'host_control_grants_pkey',
+      columns: [t.orgId, t.hostId, t.userId, t.repositoryRef],
+    }),
+    foreignKey({
+      name: 'host_control_grants_host_fkey',
+      columns: [t.orgId, t.hostId],
+      foreignColumns: [hosts.orgId, hosts.id],
+    }),
+    // No cascade: removing a member without deleting their grants fails instead of leaving them.
+    foreignKey({
+      name: 'host_control_grants_member_fkey',
+      columns: [t.orgId, t.userId],
+      foreignColumns: [organizationMembers.orgId, organizationMembers.userId],
+    }),
+    index('host_control_grants_member_idx').on(t.orgId, t.userId),
+    check('host_control_grants_repository_ref_check', matches(t.repositoryRef, LOCAL_REF)),
+    check(
+      'host_control_grants_allowed_check',
+      sql`cardinality(${t.allowed}) > 0 and ${t.allowed} <@ array[${literals(COMMAND_KINDS)}]`,
+    ),
   ],
 );
 
@@ -711,6 +758,11 @@ export const runs = pgTable(
     orgId: orgId(),
     taskId: uuid('task_id').notNull(),
     hostId: uuid('host_id').notNull(),
+    /** With the host, says whether the run is simulated. */
+    adapterType: text('adapter_type').notNull(),
+    /** LocalRefSchema: the name of the repository in that machine. */
+    repositoryRef: text('repository_ref').notNull(),
+    agentType: text('agent_type').notNull(),
     /** Null until the runtime reports the session. */
     agentSessionId: uuid('agent_session_id'),
     requestedBy: uuid('requested_by').notNull(),
@@ -733,6 +785,11 @@ export const runs = pgTable(
       columns: [t.orgId, t.hostId],
       foreignColumns: [hosts.orgId, hosts.id],
     }),
+    foreignKey({
+      name: 'runs_adapter_fkey',
+      columns: [t.orgId, t.hostId, t.adapterType],
+      foreignColumns: [hostAdapters.orgId, hostAdapters.hostId, hostAdapters.adapterType],
+    }),
     // Includes host_id: a run cannot point at a session of another host.
     foreignKey({
       name: 'runs_agent_session_fkey',
@@ -750,9 +807,14 @@ export const runs = pgTable(
     uniqueIndex('runs_one_active_per_task_key')
       .on(t.taskId)
       .where(oneOf(t.state, ACTIVE_RUN_STATES)),
+    uniqueIndex('runs_one_active_per_session_key')
+      .on(t.orgId, t.agentSessionId)
+      .where(oneOf(t.state, ACTIVE_RUN_STATES)),
     index('runs_agent_session_idx').on(t.orgId, t.hostId, t.agentSessionId),
     check('runs_state_check', oneOf(t.state, RUN_STATES)),
     check('runs_attempt_check', sql`${t.attempt} > 0`),
+    check('runs_repository_ref_check', matches(t.repositoryRef, LOCAL_REF)),
+    check('runs_agent_type_check', matches(t.agentType, AGENT_TYPE)),
   ],
 );
 

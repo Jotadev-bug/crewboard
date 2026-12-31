@@ -405,11 +405,22 @@ describeWithDatabase('tasks', () => {
         os: 'linux',
         connector_version: '0.0.0',
       });
+      await insert(h.pool, 'host_adapters', {
+        org_id: team.orgId,
+        host_id: host,
+        adapter_type: 'mock',
+        simulated: true,
+        available: false,
+        unavailable_reason: 'runtime_unreachable',
+      });
       const task = await createTask(team, board);
       const run = await insert(h.pool, 'runs', {
         org_id: team.orgId,
         task_id: task.id,
         host_id: host,
+        adapter_type: 'mock',
+        repository_ref: 'demo',
+        agent_type: 'claude',
         requested_by: team.member.userId,
         attempt: 1,
       });
