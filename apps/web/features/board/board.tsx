@@ -6,6 +6,7 @@ import { Button, type MenuGroup, Notice, PlusIcon } from '@crewboard/ui';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { canManageProjects } from '../../lib/roles';
 import { paths } from '../../lib/routes';
 import { text } from '../../lib/text';
@@ -28,6 +29,7 @@ import {
 import { type BoardRuns, type BoardSessions, staleReason } from './sessions';
 import { TaskReview } from '../reviews/task-review';
 import { TaskRuns } from '../runs/task-runs';
+import { linkClass } from '../shell/page';
 import { TaskAgent } from './task-agent';
 import { CreateTaskSheet, EditTaskSheet } from './task-sheet';
 import { useBoardChanges } from './use-board-changes';
@@ -42,6 +44,8 @@ export interface BoardProps {
   membersFailed: boolean;
   sessions: BoardSessions;
   runs: BoardRuns;
+  /** Where the search, the filters and the new task go, in the top bar. */
+  tools: HTMLElement | null;
 }
 
 interface Drag {
@@ -63,7 +67,7 @@ interface Following {
 type OpenSheet = { taskId: string } | 'create' | null;
 
 export function Board(props: BoardProps) {
-  const { organization, board, loadedAt, members, membersFailed, sessions, runs } = props;
+  const { organization, board, loadedAt, members, membersFailed, sessions, runs, tools } = props;
   const changes = useBoardChanges(organization.id, board, loadedAt);
   const params = useSearchParams();
   const [filters, setFilters] = useState(() => parseFilters(params));
@@ -343,36 +347,51 @@ export function Board(props: BoardProps) {
 
   return (
     <>
-      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 pt-3 pb-2">
-        <h1 className="min-w-0 text-lg font-semibold [overflow-wrap:anywhere]">
-          {board.project.name}
-        </h1>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+      {tools
+        ? createPortal(
+            <FilterBar
+              filters={filters}
+              onChange={changeFilters}
+              members={members ?? []}
+              action={
+                readOnly ? null : (
+                  <Button variant="primary" onClick={() => setSheet('create')}>
+                    <PlusIcon />
+                    {text.board.newTask}
+                  </Button>
+                )
+              }
+            />,
+            tools,
+          )
+        : null}
+      <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2 px-4 pt-3 pb-2 sm:pt-4 sm:pb-3 xl:px-6">
+        <div className="min-w-0 [overflow-wrap:anywhere]">
+          <h1 className="text-lg font-semibold sm:text-xl">{board.project.name}</h1>
+          {board.project.description ? (
+            <p className="line-clamp-1 text-muted sm:line-clamp-2">{board.project.description}</p>
+          ) : null}
+        </div>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+          {readOnlyReason ? <p className="text-muted">{readOnlyReason}</p> : null}
+          <p role="status" className="text-muted tabular-nums">
+            {text.filters.count(visibleCount, tasks.length)}
+          </p>
+          {countFilters(filters) > 0 ? (
+            <Button variant="quiet" onClick={() => changeFilters(NO_FILTERS)} className="px-0">
+              {text.filters.clear}
+            </Button>
+          ) : null}
           {canManageProjects(organization.role) ? (
             <Link
               href={paths.projectSettings(organization.slug, board.project.id)}
-              className="text-sm font-semibold text-petrol underline-offset-2 hover:underline"
+              className={linkClass}
             >
               {text.projects.settings}
             </Link>
           ) : null}
-          {readOnlyReason ? (
-            <p className="text-sm text-muted">{readOnlyReason}</p>
-          ) : (
-            <Button variant="primary" onClick={() => setSheet('create')}>
-              <PlusIcon />
-              {text.board.newTask}
-            </Button>
-          )}
         </div>
       </header>
-      <FilterBar
-        filters={filters}
-        onChange={changeFilters}
-        members={members ?? []}
-        visible={visibleCount}
-        total={tasks.length}
-      />
 
       <div className="grid gap-2 px-4 empty:hidden">
         {hiddenCreated ? (
@@ -432,7 +451,7 @@ export function Board(props: BoardProps) {
         <section
           aria-label={text.board.label}
           data-dragging={drag ? '' : undefined}
-          className="flex min-h-0 flex-1 snap-x snap-proximity scroll-px-4 overflow-x-auto px-2 pt-1 data-dragging:snap-none sm:snap-none"
+          className="flex min-h-0 flex-1 snap-x snap-proximity scroll-px-4 gap-1.5 overflow-x-auto px-3 pt-1 pb-3 data-dragging:snap-none sm:snap-none"
         >
           {columns.map((column) => (
             <Column
@@ -485,7 +504,7 @@ export function Board(props: BoardProps) {
       {drag?.keyboard ? (
         <p
           aria-hidden="true"
-          className="fixed bottom-4 left-1/2 z-10 -translate-x-1/2 rounded-sm bg-ink px-3 py-1.5 text-sm text-white"
+          className="fixed bottom-4 left-1/2 z-10 -translate-x-1/2 rounded-sm bg-accent px-3 py-1.5 text-sm text-ground"
         >
           {text.drag.hint}
         </p>

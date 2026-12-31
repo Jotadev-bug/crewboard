@@ -2,11 +2,12 @@
 
 import { type ComponentProps, type ReactNode, useId } from 'react';
 import { cx } from './cx.js';
+import { ChevronDownIcon } from './icons.js';
 
 const CONTROL =
-  'w-full rounded-sm border border-edge bg-white px-2 text-ink disabled:border-line disabled:bg-well disabled:text-muted aria-invalid:border-alarm';
+  'w-full rounded-sm border border-edge bg-ground px-2.5 text-ink disabled:border-line disabled:bg-well disabled:text-muted aria-invalid:border-alarm';
 
-export const inputClass = (className?: string) => cx(CONTROL, 'h-8', className);
+export const inputClass = (className?: string) => cx(CONTROL, 'h-9', className);
 
 interface ControlProps {
   id: string;
@@ -45,13 +46,31 @@ export function Field({ label, hint, error, children }: FieldProps) {
 }
 
 export function TextInput({ className, ...props }: ComponentProps<'input'>) {
-  return <input {...props} className={inputClass(cx('read-only:bg-ground', className))} />;
+  return (
+    <input
+      {...props}
+      className={inputClass(cx('read-only:border-line read-only:bg-well', className))}
+    />
+  );
 }
 
 export function TextArea({ className, ...props }: ComponentProps<'textarea'>) {
-  return <textarea {...props} className={cx(CONTROL, 'py-1.5 read-only:bg-ground', className)} />;
+  return (
+    <textarea
+      {...props}
+      className={cx(CONTROL, 'py-1.5 read-only:border-line read-only:bg-well', className)}
+    />
+  );
 }
 
+/** `className` goes to the box, which gives the width. */
 export function Select({ className, ...props }: ComponentProps<'select'>) {
-  return <select {...props} className={inputClass(className)} />;
+  return (
+    <span className={cx('relative block', className)}>
+      <select {...props} className={inputClass('appearance-none truncate pr-8')} />
+      <span className="pointer-events-none absolute inset-y-0 right-2 grid place-items-center">
+        <ChevronDownIcon />
+      </span>
+    </span>
+  );
 }

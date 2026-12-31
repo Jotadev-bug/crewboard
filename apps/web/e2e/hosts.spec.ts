@@ -17,9 +17,9 @@ test('tells apart online, offline and never seen, and labels what is simulated',
   page,
 }) => {
   await expect(page.getByRole('complementary', { name: 'Datos simulados' })).toBeVisible();
-  await expect(host(page, 'portatil-irene')).toContainText('En línea. Última señal: ahora mismo');
+  await expect(host(page, 'portatil-irene')).toContainText('En línea · Última señal: ahora mismo');
   await expect(host(page, 'portatil-irene')).toContainText('Simulado');
-  await expect(host(page, 'servidor-pruebas')).toContainText('Sin conexión. Última señal: hace 3');
+  await expect(host(page, 'servidor-pruebas')).toContainText('Sin conexión · Última señal: hace 3');
   await expect(host(page, 'servidor-pruebas')).toContainText('No significa que sus agentes');
   await expect(host(page, 'sobremesa-nadia')).toContainText('Aún no ha enviado ninguna señal');
 });

@@ -384,7 +384,6 @@ export const text = {
 
   projects: {
     title: 'Proyectos',
-    close: 'Cerrar la lista de proyectos',
     all: 'Todos los proyectos',
     settings: 'Ajustes',
     settingsOf: (name: string) => `Ajustes de «${name}»`,
@@ -408,11 +407,12 @@ export const text = {
   filters: {
     title: 'Filtrar tareas',
     toggle: (active: number) => (active === 0 ? 'Filtros' : `Filtros (${active})`),
-    search: 'Buscar por título',
-    assignee: 'Responsable',
+    search: 'Buscar tareas por título',
+    searchHint: 'Buscar tareas',
+    assignee: 'Persona',
     priority: 'Prioridad',
     state: 'Estado',
-    anyAssignee: 'Cualquier responsable',
+    anyAssignee: 'Cualquier persona',
     nobody: 'Sin responsable',
     anyPriority: 'Cualquier prioridad',
     anyState: 'Cualquier estado',
@@ -455,7 +455,7 @@ export const text = {
     simulated: 'Simulado',
     name: (type: string) => (type === 'unknown' ? 'Agente sin identificar' : type),
     at: (type: string, host: string) =>
-      `${type === 'unknown' ? 'Agente sin identificar' : type} en ${host}`,
+      `${type === 'unknown' ? 'Agente sin identificar' : type} · ${host}`,
     state: ({ state, lastTurnOutcome }: Pick<AgentSession, 'state' | 'lastTurnOutcome'>) =>
       lastTurnOutcome === 'failed' && state !== 'failed'
         ? `${AGENT_STATES[state]}; su último turno falló`
@@ -485,7 +485,7 @@ export const text = {
     hostHint: 'Solo tus equipos: nadie más puede vincular los agentes que trabajan en ellos.',
     hostOption: (label: string, status: HostStatus) => `${label} (${HOST_STATUSES[status]})`,
     noHosts:
-      'Solo se pueden vincular agentes de tus propios equipos, y no tienes ninguno emparejado. Se emparejan en la página «Equipos».',
+      'Solo se pueden vincular agentes de tus propios equipos, y no tienes ninguno emparejado. Se emparejan en la página «Equipos conectados».',
     choose: 'Agentes de ese equipo',
     chooseFirst: 'Elige un agente de la lista.',
     noSessions: 'El equipo no ha informado de ningún agente.',
@@ -772,10 +772,13 @@ export const text = {
 
   header: {
     label: 'Secciones',
-    hosts: 'Equipos',
-    members: 'Personas',
+    board: 'Tablero',
+    hosts: 'Equipos conectados',
+    members: 'Miembros',
     account: 'Cuenta',
-    organizations: 'Organizaciones',
+    organization: 'Organización',
+    project: 'Proyecto',
+    user: (name: string | undefined) => (name ? `Menú de ${name}` : 'Tu menú'),
   },
 
   auth: {
@@ -868,7 +871,7 @@ export const text = {
   },
 
   members: {
-    title: 'Personas',
+    title: 'Miembros',
     you: 'tú',
     joined: (iso: string) => `Desde el ${day.format(new Date(iso))}`,
     manage: 'Gestionar',
@@ -937,6 +940,11 @@ export const text = {
     lastSeen: (iso: string, now: number, online: boolean) =>
       // An offline host has been silent for a while, although less than a minute.
       `Última señal: ${online ? ago(iso, now) : notNowAgo(iso, now)}`,
+    seen: (iso: string, now: number, online: boolean) =>
+      `Visto ${online ? ago(iso, now) : notNowAgo(iso, now)}`,
+    panelFailed: 'No se ha podido actualizar la lista de equipos.',
+    noAgentsHere: 'Ningún agente suyo en las tareas de este tablero.',
+    agentsUnknown: 'No se sabe si hay agentes suyos en este tablero.',
     neverSeen: 'Aún no ha enviado ninguna señal',
     offlineHint: 'No significa que sus agentes se hayan detenido. Esto es lo último que se supo:',
     detail: ({ os, connectorVersion, pairedAt }: Host) =>
@@ -953,7 +961,6 @@ export const text = {
         .map((key) => CAPABILITIES[key]);
       return `${name}: ${can.length > 0 ? `permite ${can.join(', ')}` : 'disponible, sin acciones permitidas'}${versionTested ? '' : ' (versión no probada)'}.`;
     },
-    simulated: 'Simulado',
     noControl: 'Ningún repositorio admite acciones desde Crewboard.',
     control: ({ repositoryRef, allowed, agentTypes }: HostRepositoryControl) =>
       `${repositoryRef}: permite ${actions(allowed)}.${agentTypes.length > 0 ? ` Agentes: ${agentTypes.join(', ')}.` : ''}`,

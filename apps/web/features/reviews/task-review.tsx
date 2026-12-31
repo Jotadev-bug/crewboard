@@ -228,7 +228,7 @@ export function TaskReview(props: TaskReviewProps) {
           {review.references.length === 0 ? (
             <p>{text.review.none}</p>
           ) : (
-            <ul className="divide-y divide-line border-y border-line">
+            <ul className="divide-y divide-line rounded-md border border-line bg-surface px-4">
               {review.references.map((reference) => (
                 <li key={reference.id} className="flex items-start justify-between gap-3 py-1.5">
                   <Reference reference={reference} now={now} />

@@ -1,41 +1,45 @@
-/* Crewboard tokens for Tailwind. Colour is reserved: amber means "you can act here" and red
-   means "someone has to look at this". Everything else stays neutral. */
+/* Crewboard tokens for Tailwind: dark and neutral. Colour is reserved: amber means "you can act here"
+   or "this is not real", and red means "someone has to look at this". */
 @theme {
   --color-*: initial;
-  --color-white: #ffffff;
-  --color-ink: #14272c;
-  --color-muted: #4b6067;
-  --color-ground: #e7edec;
-  --color-well: #dbe4e3;
-  --color-line: #bccaca;
-  --color-edge: #7a8f94;
-  --color-petrol: #0f4450;
-  --color-petrol-deep: #0a323b;
+  --color-ink: #f4f4f5;
+  --color-muted: #a9a9b2;
+  --color-ground: #0d0d0f;
+  --color-surface: #151518;
+  --color-well: #232327;
+  --color-line: #2b2b30;
+  /* Borders of what can be operated: 3:1 against every background. */
+  --color-edge: #73737d;
+  --color-accent: #ffffff;
+  --color-accent-soft: #dcdce0;
   --color-signal: #f4b61a;
-  --color-signal-wash: #fdf1cd;
-  --color-alarm: #b0281c;
-  --color-alarm-wash: #fbe6e2;
+  --color-signal-wash: #2a220d;
+  --color-alarm: #ff9388;
+  --color-alarm-wash: #2f1614;
 
   --font-sans:
     'Segoe UI Variable Text', 'SF Pro Text', 'Segoe UI', 'Noto Sans', 'Helvetica Neue', sans-serif;
 
-  --text-xs: 0.75rem;
-  --text-xs--line-height: 1rem;
-  --text-sm: 0.8125rem;
-  --text-sm--line-height: 1.125rem;
-  --text-base: 0.875rem;
-  --text-base--line-height: 1.25rem;
-  --text-lg: 1.0625rem;
-  --text-lg--line-height: 1.375rem;
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.125rem;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.25rem;
+  --text-base: 0.9375rem;
+  --text-base--line-height: 1.375rem;
+  --text-lg: 1.1875rem;
+  --text-lg--line-height: 1.5rem;
+  --text-xl: 1.75rem;
+  --text-xl--line-height: 2.125rem;
 
   --radius-*: initial;
-  --radius-xs: 2px;
-  --radius-sm: 4px;
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
 }
 
 @layer base {
   html {
-    color-scheme: light;
+    color-scheme: dark;
   }
 
   body {
@@ -58,13 +62,18 @@
   }
 
   :focus-visible {
-    outline: 2px solid var(--color-petrol);
+    outline: 2px solid var(--color-accent);
     outline-offset: 2px;
   }
 
-  /* On the dark bar, petrol would not be seen. */
-  .on-petrol :focus-visible {
-    outline-color: var(--color-signal);
+  option {
+    background: var(--color-surface);
+    color: var(--color-ink);
+  }
+
+  ::placeholder {
+    color: var(--color-muted);
+    opacity: 1;
   }
 
   @media (prefers-reduced-motion: reduce) {

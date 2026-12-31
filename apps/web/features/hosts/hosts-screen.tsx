@@ -1,7 +1,7 @@
 'use client';
 
 import type { Host, Member, Organization } from '@crewboard/protocol';
-import { Button, cx, Notice } from '@crewboard/ui';
+import { Button, HostIcon, Notice } from '@crewboard/ui';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useApi } from '../../lib/api/context';
@@ -10,21 +10,23 @@ import { queryKeys, useHosts, useMe, useMembers } from '../../lib/api/queries';
 import { canPairHosts, canRevokeHost } from '../../lib/roles';
 import { text } from '../../lib/text';
 import { useNow } from '../board/use-now';
+import { AppShell } from '../shell/app-shell';
 import { OrganizationGate } from '../shell/organization-gate';
-import { ChangeProblem, Loaded, PageBody, SiteHeader } from '../shell/page';
+import { ChangeProblem, Loaded, PageBody } from '../shell/page';
+import { SimulatedTag } from '../board/task-agent';
 import { HostControl } from './host-control';
+import { HostStatusLine } from './host-status';
 import { PairHost } from './pair-host';
 
 export function HostsScreen({ slug }: { slug: string }) {
   return (
     <OrganizationGate slug={slug}>
       {(organization) => (
-        <>
-          <SiteHeader organization={organization} />
+        <AppShell organization={organization} section="hosts">
           <PageBody title={text.hosts.title}>
             <Hosts organization={organization} />
           </PageBody>
-        </>
+        </AppShell>
       )}
     </OrganizationGate>
   );
@@ -52,7 +54,7 @@ function Hosts({ organization }: { organization: Organization }) {
               {text.hosts.empty} {pairs ? text.hosts.emptyPair : null}
             </p>
           ) : (
-            <ul className="divide-y divide-line border-y border-line">
+            <ul className="grid gap-3.5">
               {all.map((host) => (
                 <Row
                   key={host.id}
@@ -101,25 +103,14 @@ function Row({
     },
   });
   return (
-    <li className="grid gap-2 py-3">
+    <li className="grid gap-3 rounded-md border border-line bg-surface p-4">
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
         <div className="min-w-0 [overflow-wrap:anywhere]">
-          <h2 className="font-semibold">{label}</h2>
-          <p className="text-sm">
-            <span
-              aria-hidden="true"
-              className={cx(
-                'mr-1.5 inline-block size-2 rounded-full border',
-                online ? 'border-petrol bg-petrol' : 'border-edge',
-              )}
-            />
-            <span className="font-semibold">{online ? text.hosts.online : text.hosts.offline}</span>
-            {'. '}
-            {lastSeenAt === null
-              ? text.hosts.neverSeen
-              : text.hosts.lastSeen(lastSeenAt, now, online)}
-            .
-          </p>
+          <h2 className="flex items-center gap-2.5 text-lg font-semibold">
+            <HostIcon />
+            {label}
+          </h2>
+          <HostStatusLine host={host} now={now} />
           <p className="text-sm text-muted">
             {owner ? text.hosts.owner(owner) : null} {text.hosts.detail(host)}
           </p>
@@ -132,16 +123,16 @@ function Row({
       </div>
       {/* Before the first signal nothing is known, which is not the same as having nothing. */}
       {lastSeenAt === null ? null : (
-        <div className="text-sm text-muted [overflow-wrap:anywhere]">
+        <div className="grid gap-1 border-t border-line pt-3 text-sm text-muted [overflow-wrap:anywhere]">
           {online ? null : <p>{text.hosts.offlineHint}</p>}
           {mode ? <p>{text.hosts.mode(mode)}</p> : null}
           {adapters.length === 0 ? <p>{text.hosts.noAdapters}</p> : null}
           {adapters.map((adapter) => (
             <p key={adapter.adapterType}>
               {adapter.simulated ? (
-                <strong className="mr-1.5 rounded-xs bg-signal px-1 font-semibold text-ink">
-                  {text.hosts.simulated}
-                </strong>
+                <>
+                  <SimulatedTag />{' '}
+                </>
               ) : null}
               {text.hosts.adapter(adapter)}
             </p>

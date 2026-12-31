@@ -41,31 +41,23 @@ export function Column({
   return (
     <section
       aria-labelledby={headingId}
-      className="flex min-h-0 w-[82vw] max-w-72 shrink-0 snap-start flex-col sm:w-60 sm:max-w-80 sm:grow"
+      className={cx(
+        'relative flex min-h-0 w-[82vw] max-w-72 shrink-0 snap-start flex-col rounded-md border bg-surface/50 transition-colors sm:w-39 sm:max-w-80 sm:grow',
+        reach?.allowed ? 'border-signal' : 'border-line',
+      )}
     >
-      <header className="relative px-2 pt-6 pb-2">
-        {/* The route: every state is a stop, and holding a card shows the ones it can go to. */}
-        <span aria-hidden="true" className="absolute inset-x-0 top-3 h-0.5 bg-edge" />
-        <span
-          aria-hidden="true"
-          className={cx(
-            'absolute top-[7px] left-2 size-3 rounded-full border-2 transition-colors in-data-stale:grayscale',
-            reach?.allowed
-              ? 'border-ink bg-signal ring-4 ring-signal/40'
-              : reach
-                ? 'border-edge bg-ground'
-                : needsPerson
-                  ? 'border-alarm bg-alarm'
-                  : column.kind === 'Done'
-                    ? 'border-petrol bg-petrol'
-                    : 'border-petrol bg-ground',
-          )}
-        />
-        <h2 id={headingId} className="flex items-baseline gap-2 text-sm font-semibold">
-          <span className="truncate" title={column.name}>
-            {column.name}
-          </span>
-          <span className="font-normal text-muted tabular-nums">
+      <header className="relative px-3.5 pt-3.5 pb-2.5">
+        <h2
+          id={headingId}
+          className="text-base leading-snug font-semibold [overflow-wrap:anywhere] in-data-stale:grayscale"
+        >
+          {column.name}{' '}
+          <span
+            className={cx(
+              'ml-1 font-normal tabular-nums',
+              needsPerson ? 'text-alarm' : 'text-muted',
+            )}
+          >
             <span aria-hidden="true">
               {cards.length === total ? total : `${cards.length}/${total}`}
             </span>
@@ -80,7 +72,7 @@ export function Column({
       </header>
       <div
         className={cx(
-          'min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-1.5 pt-2 pb-6',
+          'min-h-0 flex-1 overflow-y-auto overscroll-y-contain rounded-b-md px-1 pt-1 pb-6',
           dropIndex !== null && 'bg-signal-wash',
           reach && !reach.allowed && 'opacity-45',
         )}

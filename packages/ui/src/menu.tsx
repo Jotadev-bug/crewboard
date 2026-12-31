@@ -1,11 +1,15 @@
 'use client';
 
 import * as Dropdown from '@radix-ui/react-dropdown-menu';
-import { type ReactNode, useState } from 'react';
+import { cloneElement, type ReactElement, type ReactNode, useState } from 'react';
 
 export interface MenuItem {
   label: string;
-  onSelect: () => void;
+  onSelect?: () => void;
+  /** Goes somewhere: the link that wraps the text. Without it, `onSelect` acts. */
+  link?: ReactElement<{ children?: ReactNode }>;
+  /** What is on screen now. */
+  current?: boolean;
   /** Why it cannot be used now, or true if it is obvious. The item can still be focused and read. */
   unavailable?: string | boolean | undefined;
 }
@@ -22,17 +26,18 @@ export interface MenuProps {
    * not change under the hand of whoever is choosing.
    */
   groups: () => MenuGroup[];
+  align?: 'start' | 'end';
   /** Where the focus goes on closing. By default, the trigger. */
   onCloseFocus?: () => void;
 }
 
-export function Menu({ trigger, groups, onCloseFocus }: MenuProps) {
+export function Menu({ trigger, groups, align = 'end', onCloseFocus }: MenuProps) {
   return (
     <Dropdown.Root>
       <Dropdown.Trigger asChild>{trigger}</Dropdown.Trigger>
       <Dropdown.Portal>
         <Dropdown.Content
-          align="end"
+          align={align}
           sideOffset={4}
           collisionPadding={8}
           onCloseAutoFocus={(event) => {
@@ -40,7 +45,7 @@ export function Menu({ trigger, groups, onCloseFocus }: MenuProps) {
             event.preventDefault();
             onCloseFocus();
           }}
-          className="z-20 max-h-(--radix-dropdown-menu-content-available-height) w-64 overflow-y-auto rounded-sm border border-edge bg-white py-1 text-sm shadow-[0_6px_20px_-6px_rgb(20_39_44/0.45)]"
+          className="z-20 max-h-(--radix-dropdown-menu-content-available-height) w-64 overflow-y-auto rounded-sm border border-line bg-surface py-1 text-sm shadow-[0_12px_32px_rgb(0_0_0/0.6)]"
         >
           <Groups groups={groups} />
         </Dropdown.Content>
@@ -66,16 +71,28 @@ function Groups({ groups }: Pick<MenuProps, 'groups'>) {
           aria-disabled={Boolean(item.unavailable)}
           onSelect={(event) => {
             if (item.unavailable) event.preventDefault();
-            else item.onSelect();
+            else item.onSelect?.();
           }}
-          className="cursor-pointer px-3 py-1.5 outline-none aria-disabled:cursor-not-allowed aria-disabled:text-muted data-highlighted:bg-ground data-highlighted:shadow-[inset_3px_0_0_var(--color-petrol)]"
+          className="block cursor-pointer px-3 py-1.5 outline-none aria-disabled:cursor-not-allowed aria-disabled:text-muted aria-[current]:font-semibold data-highlighted:bg-well data-highlighted:shadow-[inset_3px_0_0_var(--color-accent)]"
+          {...(item.current ? { 'aria-current': 'page' as const } : {})}
+          asChild={Boolean(item.link)}
         >
-          <span className="[overflow-wrap:anywhere]">{item.label}</span>
-          {typeof item.unavailable === 'string' ? (
-            <span className="block text-xs text-muted">{item.unavailable}</span>
-          ) : null}
+          {item.link ? (
+            cloneElement(item.link, undefined, <ItemText {...item} />)
+          ) : (
+            <ItemText {...item} />
+          )}
         </Dropdown.Item>
       ))}
     </Dropdown.Group>
   ));
 }
+
+const ItemText = ({ label, unavailable }: MenuItem) => (
+  <>
+    <span className="[overflow-wrap:anywhere]">{label}</span>
+    {typeof unavailable === 'string' ? (
+      <span className="block text-xs text-muted">{unavailable}</span>
+    ) : null}
+  </>
+);

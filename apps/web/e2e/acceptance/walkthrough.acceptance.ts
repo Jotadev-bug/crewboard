@@ -280,7 +280,7 @@ test('3. two distinct sessions (simulated) and one linked to a task', async () =
   const linkedAt = Date.now();
   await agent.getByRole('button', { name: 'Vincular', exact: true }).click();
   const seen = card(pablo.page, 'Vinculada').getByRole('group', { name: 'Agente vinculado' });
-  await expect(seen).toContainText('claude en pc-ana');
+  await expect(seen).toContainText('claude · pc-ana');
   measured('vínculo de Ana visible para Pablo (incluye su clic)', Date.now() - linkedAt);
   await expect(seen).toContainText('Simulado');
   await ana.page.keyboard.press('Escape');

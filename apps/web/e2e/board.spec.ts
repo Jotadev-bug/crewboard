@@ -21,6 +21,11 @@ const grip = (page: Page, title: string) =>
   page.getByRole('button', { name: text.card.drag(title), exact: true });
 const menu = (page: Page, title: string) =>
   page.getByRole('button', { name: text.card.actions(title), exact: true });
+/** From the menu of the top bar. */
+async function openProject(page: Page, name: string) {
+  await page.getByRole('button', { name: /^Proyecto:/ }).click();
+  await page.getByRole('menuitem', { name }).click();
+}
 const simulate = (page: Page, name: string) =>
   page.getByLabel(text.simulated.scenario).selectOption({ label: name });
 
@@ -82,7 +87,7 @@ test.describe('create', () => {
     await page.keyboard.press('Enter');
     await expect(page.getByRole('dialog')).toBeHidden();
     const created = card(page, 'Calibrar el mareógrafo');
-    await expect(created).toContainText('Alta');
+    await expect(created).toContainText('Prioridad alta');
     await expect(created).toContainText('Nadia Benali');
     await expect(titles(column(page, 'Por hacer')).last()).toHaveText('Calibrar el mareógrafo');
     await expect(page.getByRole('button', { name: 'Nueva tarea' })).toBeFocused();
@@ -217,7 +222,7 @@ test.describe('move with the mouse', () => {
 
 test.describe('filter', () => {
   test('with the keyboard, and keeps it in the address', async ({ page }) => {
-    await page.getByLabel('Buscar por título').focus();
+    await page.getByLabel(text.filters.search).focus();
     await page.keyboard.type('PARTE');
     await expect(page.getByText('2 de 12 tareas')).toBeVisible();
     await page.keyboard.press('Tab');
@@ -241,7 +246,7 @@ test.describe('filter', () => {
 
   test('and moving keeps the hidden cards in order', async ({ page }) => {
     // CSV does not match and stays hidden between the other two.
-    await page.getByLabel('Buscar por título').fill('re');
+    await page.getByLabel(text.filters.search).fill('re');
     await expect(titles(column(page, 'Por hacer'))).toHaveText([TIDE, BUOYS]);
     await menu(page, BUOYS).click();
     await page.getByRole('menuitem', { name: 'Subir una posición' }).click();
@@ -281,7 +286,7 @@ test.describe('edit', () => {
     await expect(dialog).toContainText(`${CSV} (revisado)`);
     await dialog.getByRole('button', { name: 'Guardar mis cambios encima' }).click();
     await expect(dialog).toBeHidden();
-    await expect(card(page, `${CSV} (revisado)`)).toContainText('Urgente');
+    await expect(card(page, `${CSV} (revisado)`)).toContainText('Prioridad urgente');
   });
 });
 
@@ -367,16 +372,46 @@ test.describe('access', () => {
   });
 
   test('projects: another one, empty, archived and missing', async ({ page }) => {
-    const projects = page.getByRole('navigation', { name: 'Proyectos' });
-    await projects.getByRole('link', { name: 'Web pública del puerto' }).click();
+    await openProject(page, 'Web pública del puerto');
     await expect(page.getByText('Este proyecto aún no tiene tareas')).toBeVisible();
-    await projects.getByText('Archivados (1)').click();
-    await projects.getByRole('link', { name: 'Migración a sensores LoRa' }).click();
+    await openProject(page, 'Migración a sensores LoRa');
     await expect(page.getByText('Este proyecto está archivado')).toBeVisible();
     await page.goto(boardPath(DEMO_ORG_SLUG, 'otro'));
     await expect(page.getByText('No encontramos este proyecto')).toBeVisible();
     await page.goto(boardPath('otra', DEMO_PROJECT_ID));
     await expect(page.getByText('No encontramos esta organización')).toBeVisible();
+  });
+});
+
+test.describe('wide screen', () => {
+  test.use({ viewport: { width: 1672, height: 941 } });
+
+  test('shows the hosts beside the board, and every column without scrolling', async ({ page }) => {
+    const panel = page.getByRole('complementary', { name: 'Equipos conectados' });
+    const host = (label: string) =>
+      panel.getByRole('listitem').filter({ has: page.getByRole('heading', { name: label }) });
+    await expect(host('portatil-irene')).toContainText('Irene Salvatierra');
+    await expect(host('portatil-irene')).toContainText('En línea · Visto ahora mismo');
+    await expect(host('portatil-irene')).toContainText('codex · Pide una respuesta');
+    await expect(host('portatil-irene')).toContainText('Simulado');
+    await expect(host('servidor-pruebas')).toContainText('Sin conexión · Visto hace 3 h');
+    await expect(host('servidor-pruebas')).toContainText('claude · Último conocido: Trabajando');
+    await expect(host('sobremesa-nadia')).toContainText('Ningún agente suyo');
+    await expect(column(page, 'Hecha')).toBeInViewport({ ratio: 1 });
+    await simulate(page, 'Sin conexión');
+    await expect(host('portatil-irene')).toContainText('Último conocido: En línea');
+  });
+
+  test('the sections lead back to the board the person came from', async ({ page }) => {
+    const sections = page.getByRole('navigation', { name: 'Secciones' });
+    await expect(sections.getByRole('link', { name: 'Tablero' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    await sections.getByRole('link', { name: 'Miembros' }).click();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Miembros');
+    await sections.getByRole('link', { name: 'Tablero' }).click();
+    await expect(page).toHaveURL(BOARD);
   });
 });
 
@@ -391,28 +426,35 @@ test.describe('narrow screen', () => {
     await menu(page, CSV).tap();
     await page.getByRole('menuitem', { name: 'Lista para empezar' }).tap();
     await expect(titles(column(page, 'Lista para empezar'))).toHaveText([BACKUP, CSV]);
-    await page.getByRole('button', { name: 'Proyectos' }).click();
-    await page.getByRole('dialog').getByRole('link', { name: 'Web pública del puerto' }).click();
-    await expect(page.getByRole('dialog')).toBeHidden();
+    await openProject(page, 'Web pública del puerto');
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Web pública del puerto');
   });
 
   test('a long press picks up the card, and a short one does not', async ({ page }) => {
-    const box = (await card(page, CSV).boundingBox())!;
     const touch = await page.context().newCDPSession(page);
     const send = (type: 'touchStart' | 'touchMove' | 'touchEnd', y: number) =>
       touch.send('Input.dispatchTouchEvent', {
         type,
-        touchPoints: type === 'touchEnd' ? [] : [{ x: box.x + 60, y }],
+        touchPoints: type === 'touchEnd' ? [] : [{ x: 80, y }],
       });
-    const from = box.y + 20;
-    const to = box.y - 60;
+    /** From the title of a card to the top of the one above it. */
+    const places = async () => {
+      const [picked, above] = [
+        (await card(page, CSV).boundingBox())!,
+        (await card(page, TIDE).boundingBox())!,
+      ];
+      return [picked.y + 20, above.y + 30] as const;
+    };
 
+    let [from, to] = await places();
     await send('touchStart', from);
     await send('touchMove', to);
     await send('touchEnd', to);
     await expect(titles(column(page, 'Por hacer'))).toHaveText([TIDE, CSV, BUOYS]);
 
+    // That scrolled the column.
+    await titles(column(page, 'Por hacer')).first().scrollIntoViewIfNeeded();
+    [from, to] = await places();
     await send('touchStart', from);
     await expect(page.locator('[data-dragging]')).toBeVisible();
     await send('touchMove', from - 20);
@@ -429,7 +471,7 @@ test.describe('regressions', () => {
   test('dropping a card where it was, with a filter, leaves the hidden ones in place', async ({
     page,
   }) => {
-    await page.getByLabel('Buscar por título').fill('re');
+    await page.getByLabel(text.filters.search).fill('re');
     await expect(titles(column(page, 'Por hacer'))).toHaveText([TIDE, BUOYS]);
     const box = (await card(page, BUOYS).boundingBox())!;
     await dragTo(page, card(page, BUOYS), box.x + 60, box.y + box.height - 6);
@@ -444,44 +486,39 @@ test.describe('regressions', () => {
   });
 
   test('changing project keeps the data and the notices', async ({ page }) => {
-    const projects = page.getByRole('navigation', { name: 'Proyectos' });
     await simulate(page, 'Otra persona se adelanta (1 vez)');
     await menu(page, CSV).click();
     await page.getByRole('menuitem', { name: 'Lista para empezar' }).click();
     await expect(notMoved(page)).toBeVisible();
-    await projects.getByRole('link', { name: 'Web pública del puerto' }).click();
+    await openProject(page, 'Web pública del puerto');
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Web pública del puerto');
     await expect(notMoved(page)).toContainText('Partes de marea');
-    await projects.getByRole('link', { name: 'Partes de marea' }).click();
+    await openProject(page, 'Partes de marea');
     await expect(card(page, `${CSV} (revisado)`)).toBeVisible();
     await notMoved(page).getByRole('button', { name: 'Entendido' }).click();
     await expect(notMoved(page)).toHaveCount(0);
   });
 
   test('says that a move failed also after leaving its project', async ({ page }) => {
-    const projects = page.getByRole('navigation', { name: 'Proyectos' });
     await simulate(page, 'Red lenta');
     await expect(page.locator('[data-announcer]')).toBeAttached();
     await menu(page, CSV).click();
     await page.getByRole('menuitem', { name: 'Lista para empezar' }).click();
     await simulate(page, 'Sin conexión');
-    await projects.getByRole('link', { name: 'Web pública del puerto' }).click();
+    await openProject(page, 'Web pública del puerto');
     const alert = page.getByRole('alert').filter({ hasText: 'requiere reconciliación' });
     await expect(alert).toContainText('Partes de marea');
     await simulate(page, 'Normal');
-    await projects.getByRole('link', { name: 'Partes de marea' }).click();
+    await openProject(page, 'Partes de marea');
     await expect(card(page, CSV)).not.toContainText('Requiere reconciliación');
     await expect(titles(column(page, 'Por hacer'))).toHaveText([TIDE, CSV, BUOYS]);
   });
 
   test('the filters follow the address', async ({ page }) => {
-    const search = page.getByLabel('Buscar por título');
+    const search = page.getByLabel(text.filters.search);
     await search.fill('csv');
     await expect(page.getByText('1 de 12 tareas')).toBeVisible();
-    await page
-      .getByRole('navigation', { name: 'Proyectos' })
-      .getByRole('link', { name: 'Partes de marea' })
-      .click();
+    await page.getByRole('link', { name: 'Tablero' }).click();
     await expect(page).toHaveURL(BOARD);
     await expect(search).toHaveValue('');
     await expect(page.getByText('12 tareas', { exact: true })).toBeVisible();
@@ -491,7 +528,7 @@ test.describe('regressions', () => {
   });
 
   test('typing fast in the search loses nothing', async ({ page }) => {
-    const search = page.getByLabel('Buscar por título');
+    const search = page.getByLabel(text.filters.search);
     await search.pressSequentially('exportar el parte', { delay: 5 });
     await expect(page).toHaveURL(/q=exportar\+el\+parte$/);
     await expect(search).toHaveValue('exportar el parte');

@@ -10,7 +10,8 @@ import { useMe } from '../../lib/api/queries';
 import { paths } from '../../lib/routes';
 import { text } from '../../lib/text';
 import { invalidFields } from '../shell/errors';
-import { ChangeProblem, Loaded, PageBody, Section, SiteHeader } from '../shell/page';
+import { ChangeProblem, Loaded, PageBody, Section } from '../shell/page';
+import { SiteHeader } from '../shell/site-header';
 import { PasswordField } from './fields';
 import { orUncertain } from './reset-screen';
 

@@ -10,7 +10,7 @@ import { hasCode, NoResponseError } from '../../lib/api/errors';
 import { paths } from '../../lib/routes';
 import { text } from '../../lib/text';
 import { invalidFields } from '../shell/errors';
-import { ChangeProblem, linkClass, Loading, Message, PageBody } from '../shell/page';
+import { ChangeProblem, linkClass, Loading, EntryPage } from '../shell/page';
 import { PasswordField } from './fields';
 import { useLinkToken } from './use-link-token';
 
@@ -41,24 +41,25 @@ export function ResetScreen() {
 
   if (change.isSuccess) {
     return (
-      <Message title={text.reset.doneTitle} action={<SignInLink />}>
-        {text.reset.doneBody}
-      </Message>
+      <EntryPage title={text.reset.doneTitle}>
+        <p>{text.reset.doneBody}</p>
+        <SignInLink />
+      </EntryPage>
     );
   }
   if (token === undefined) {
     return (
-      <PageBody narrow title={text.reset.title}>
+      <EntryPage title={text.reset.title}>
         <Loading />
-      </PageBody>
+      </EntryPage>
     );
   }
   if (token === null || token.length > 256) {
-    return <Message title={text.reset.noTokenTitle}>{text.reset.noTokenBody}</Message>;
+    return <EntryPage title={text.reset.noTokenTitle}>{text.reset.noTokenBody}</EntryPage>;
   }
   const error = orUncertain(change.error);
   return (
-    <PageBody narrow title={text.reset.title}>
+    <EntryPage title={text.reset.title}>
       <p>{text.reset.body}</p>
       <form
         noValidate
@@ -86,6 +87,6 @@ export function ResetScreen() {
           {change.isPending ? text.reset.submitting : text.reset.submit}
         </Button>
       </form>
-    </PageBody>
+    </EntryPage>
   );
 }

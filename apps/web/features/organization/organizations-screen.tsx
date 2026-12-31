@@ -5,7 +5,8 @@ import { useOrganizations } from '../../lib/api/queries';
 import { paths } from '../../lib/routes';
 import { text } from '../../lib/text';
 import { NoOrganizations } from '../shell/organization-gate';
-import { linkClass, Loaded, PageBody, SiteHeader } from '../shell/page';
+import { linkClass, Loaded, PageBody } from '../shell/page';
+import { SiteHeader } from '../shell/site-header';
 
 export function OrganizationsScreen() {
   const organizations = useOrganizations();
@@ -20,7 +21,7 @@ export function OrganizationsScreen() {
         <PageBody title={text.organizations.title}>
           <Loaded query={organizations}>
             {(all) => (
-              <ul className="divide-y divide-line border-y border-line">
+              <ul className="divide-y divide-line rounded-md border border-line bg-surface px-4">
                 {all.map(({ id, name, slug, role }) => (
                   <li
                     key={id}

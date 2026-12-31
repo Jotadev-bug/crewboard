@@ -3,22 +3,20 @@
 import { type ReactNode, useId, useLayoutEffect, useRef } from 'react';
 import { IconButton } from './button.js';
 import { CloseIcon } from './icons.js';
-import { cx } from './cx.js';
 
 export interface SheetProps {
   title: string;
   closeLabel: string;
-  side?: 'left' | 'right';
   /** Asked with Escape, the backdrop or the close button. The owner decides whether to unmount it. */
   onRequestClose: () => void;
   children: ReactNode;
 }
 
 /**
- * Modal panel at one side. Mounting it opens it; the browser keeps the focus inside. It starts in the
+ * Modal panel at the right side. Mounting it opens it; the browser keeps the focus inside. It starts in the
  * element with `data-autofocus`, because React's `autoFocus` runs before the panel opens.
  */
-export function Sheet({ title, closeLabel, side = 'right', onRequestClose, children }: SheetProps) {
+export function Sheet({ title, closeLabel, onRequestClose, children }: SheetProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
 
@@ -48,13 +46,10 @@ export function Sheet({ title, closeLabel, side = 'right', onRequestClose, child
       onMouseDown={(event) => {
         if (event.target === ref.current) onRequestClose();
       }}
-      className={cx(
-        'fixed inset-y-0 m-0 h-dvh max-h-none w-full max-w-md bg-white text-ink backdrop:bg-ink/40',
-        side === 'right' ? 'right-0 left-auto' : 'right-auto left-0 max-w-72',
-      )}
+      className="fixed inset-y-0 right-0 left-auto m-0 h-dvh max-h-none w-full max-w-lg border-l border-line bg-surface text-ink backdrop:bg-black/65"
     >
       <div className="flex h-full flex-col">
-        <header className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
+        <header className="flex items-center justify-between gap-3 border-b border-line px-4 py-3.5">
           <h2 id={titleId} className="text-lg font-semibold">
             {title}
           </h2>

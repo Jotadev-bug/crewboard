@@ -17,19 +17,19 @@ import { queryKeys, useProjects } from '../../lib/api/queries';
 import { canManageProjects } from '../../lib/roles';
 import { boardPath, paths } from '../../lib/routes';
 import { text } from '../../lib/text';
+import { AppShell } from '../shell/app-shell';
 import { FormSheet } from '../shell/form-sheet';
 import { OrganizationGate } from '../shell/organization-gate';
-import { ChangeProblem, linkClass, Loaded, PageBody, SiteHeader } from '../shell/page';
+import { ChangeProblem, linkClass, Loaded, PageBody } from '../shell/page';
 import { checkProject, ProjectFields } from './project-form';
 
 export function ProjectsScreen({ slug }: { slug: string }) {
   return (
     <OrganizationGate slug={slug}>
       {(organization) => (
-        <>
-          <SiteHeader organization={organization} />
+        <AppShell organization={organization} section="projects">
           <Projects organization={organization} />
-        </>
+        </AppShell>
       )}
     </OrganizationGate>
   );
@@ -42,7 +42,7 @@ function Projects({ organization }: { organization: Organization }) {
   const [creating, setCreating] = useState(false);
   const manages = canManageProjects(role);
   const list = (some: Project[]) => (
-    <ul className="divide-y divide-line border-y border-line">
+    <ul className="divide-y divide-line rounded-md border border-line bg-surface px-4">
       {some.map(({ id, name, description }) => (
         <li key={id} className="flex items-start justify-between gap-4 py-3">
           <div className="min-w-0 [overflow-wrap:anywhere]">
@@ -55,7 +55,7 @@ function Projects({ organization }: { organization: Organization }) {
             <Link
               href={paths.projectSettings(slug, id)}
               aria-label={text.projects.settingsOf(name)}
-              className="shrink-0 text-sm text-petrol hover:underline"
+              className="shrink-0 text-sm text-ink hover:underline"
             >
               {text.projects.settings}
             </Link>

@@ -39,9 +39,7 @@ export function HostControl(props: HostControlProps) {
       className="text-sm [overflow-wrap:anywhere]"
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary className="w-fit cursor-pointer font-semibold text-petrol">
-        {text.grants.title}
-      </summary>
+      <summary className="w-fit cursor-pointer font-semibold text-ink">{text.grants.title}</summary>
       {open ? <Grants {...props} /> : null}
     </details>
   );
@@ -72,7 +70,7 @@ function Grants(props: HostControlProps) {
               {people.size === 0 ? (
                 <p>{text.grants.empty}</p>
               ) : (
-                <ul className="divide-y divide-line border-y border-line">
+                <ul className="divide-y divide-line rounded-md border border-line bg-surface px-4">
                   {[...people].map(([userId, list]) => (
                     <Person
                       key={userId}
@@ -347,7 +345,7 @@ function GrantSheet({
                     type="checkbox"
                     checked={chosen.has(key)}
                     onChange={() => setChosen(toggled(chosen, key))}
-                    className="mt-[3px] shrink-0 accent-petrol"
+                    className="mt-[3px] shrink-0 accent-accent"
                   />
                   <span>
                     {text.grants.kind(kind)}

@@ -2,9 +2,9 @@ import type { ComponentProps } from 'react';
 import { cx } from './cx.js';
 
 const VARIANTS = {
-  primary: 'bg-petrol text-white hover:bg-petrol-deep border-petrol',
-  secondary: 'bg-white text-ink border-edge hover:bg-ground',
-  quiet: 'border-transparent text-petrol underline-offset-2 hover:underline',
+  primary: 'bg-accent text-ground hover:bg-accent-soft border-accent',
+  secondary: 'bg-surface text-ink border-edge hover:bg-well',
+  quiet: 'border-transparent text-ink underline underline-offset-4 hover:decoration-2',
 } as const;
 
 export interface ButtonProps extends ComponentProps<'button'> {
@@ -17,7 +17,7 @@ export function Button({ variant = 'secondary', className, ...props }: ButtonPro
       type="button"
       {...props}
       className={cx(
-        'inline-flex min-h-8 shrink-0 items-center justify-center gap-1.5 rounded-sm border px-3 text-sm font-semibold',
+        'inline-flex min-h-9 shrink-0 items-center justify-center gap-1.5 rounded-sm border px-3 text-sm font-semibold',
         'disabled:border-line disabled:bg-well disabled:text-muted disabled:no-underline',
         VARIANTS[variant],
         className,

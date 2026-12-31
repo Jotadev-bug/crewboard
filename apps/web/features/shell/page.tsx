@@ -1,101 +1,60 @@
 'use client';
 
-import type { Organization } from '@crewboard/protocol';
 import { Button, cx, Notice } from '@crewboard/ui';
 import type { UseQueryResult } from '@tanstack/react-query';
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { type ReactNode, useEffect, useRef } from 'react';
-import { useResetSession } from '../../lib/api/context';
+import { type ReactNode, useEffect } from 'react';
 import { ApiError, hasCode, isSignedOut, isTemporary, isUncertain } from '../../lib/api/errors';
 import { useLive } from '../../lib/api/live';
-import { queryProblem, useConnectionLost, useMe } from '../../lib/api/queries';
+import { queryProblem, useConnectionLost } from '../../lib/api/queries';
 import { loginPath, paths } from '../../lib/routes';
 import { text } from '../../lib/text';
 import { describeError, type Says } from './errors';
+import { Logo } from './site-header';
 
-export const linkClass = 'font-semibold text-petrol underline underline-offset-2';
-
-/** The top bar. It also notices that someone else signed in, in this or in another tab. */
-export function SiteHeader({
-  organization,
-  actions,
-}: {
-  organization?: Organization | undefined;
-  actions?: ReactNode;
-}) {
-  const me = useMe();
-  const reset = useResetSession();
-  const userId = me.data?.id;
-  const previous = useRef(userId);
-  useEffect(() => {
-    if (!userId) return;
-    if (previous.current && previous.current !== userId) reset();
-    previous.current = userId;
-  }, [userId, reset]);
-
-  return (
-    <header className="on-petrol flex min-h-11 flex-wrap items-center justify-between gap-x-4 bg-petrol px-4 text-white">
-      <p className="flex min-w-0 items-baseline gap-3">
-        <Link href={paths.organizations} className="font-semibold tracking-tight">
-          {text.site.name}
-        </Link>
-        {organization ? (
-          <Link
-            href={paths.projects(organization.slug)}
-            className="truncate text-sm text-white/80 hover:text-white hover:underline"
-          >
-            {organization.name}
-          </Link>
-        ) : null}
-      </p>
-      <div className="flex items-center gap-4 text-sm">
-        <nav aria-label={text.header.label} className="flex items-center gap-4">
-          {organization ? (
-            <>
-              <Link href={paths.hosts(organization.slug)} className="py-2 hover:underline">
-                {text.header.hosts}
-              </Link>
-              <Link href={paths.members(organization.slug)} className="py-2 hover:underline">
-                {text.header.members}
-              </Link>
-            </>
-          ) : null}
-          <Link href={paths.account} className="py-2 hover:underline">
-            {text.header.account}
-          </Link>
-        </nav>
-        {actions}
-      </div>
-    </header>
-  );
-}
+export const linkClass = 'font-semibold text-ink underline underline-offset-2';
 
 /** Everything that is not the board: one column that scrolls. */
 export function PageBody({
   title,
   actions,
-  narrow = false,
   children,
 }: {
   title: string;
   actions?: ReactNode;
-  narrow?: boolean;
   children: ReactNode;
 }) {
-  useEffect(() => {
-    document.title = `${title} | ${text.site.name}`;
-  }, [title]);
+  usePageTitle(title);
   return (
-    <main className="min-h-0 flex-1 overflow-y-auto">
-      <div
-        className={cx('grid gap-6 px-4 py-6', narrow ? 'mx-auto max-w-md' : 'max-w-3xl sm:px-6')}
-      >
+    <main className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+      <div className="grid max-w-4xl gap-6 px-4 py-6 sm:px-6">
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-          <h1 className="min-w-0 text-lg font-semibold [overflow-wrap:anywhere]">{title}</h1>
+          <h1 className="min-w-0 text-xl font-semibold [overflow-wrap:anywhere]">{title}</h1>
           {actions}
         </div>
         {children}
+      </div>
+    </main>
+  );
+}
+
+function usePageTitle(title: string) {
+  useEffect(() => {
+    document.title = `${title} | ${text.site.name}`;
+  }, [title]);
+}
+
+/** The pages before coming in, which have no bar: signing in, an invitation, a new password. */
+export function EntryPage({ title, children }: { title: string; children: ReactNode }) {
+  usePageTitle(title);
+  return (
+    <main className="min-h-0 flex-1 overflow-y-auto">
+      <div className="mx-auto grid min-h-full w-full max-w-md content-center gap-6 px-4 py-8">
+        <Logo />
+        <div className="grid gap-5 rounded-md border border-line bg-surface p-5 sm:p-7">
+          <h1 className="text-xl font-semibold [overflow-wrap:anywhere]">{title}</h1>
+          {children}
+        </div>
       </div>
     </main>
   );
@@ -111,8 +70,8 @@ export function Section({
   className?: string;
 }) {
   return (
-    <section className={cx('grid gap-3 border-t border-line pt-4', className)}>
-      <h2 className="font-semibold">{title}</h2>
+    <section className={cx('grid gap-3 border-t border-line pt-5', className)}>
+      <h2 className="text-lg font-semibold">{title}</h2>
       {children}
     </section>
   );
@@ -193,7 +152,7 @@ export function Message({
 }) {
   return (
     <div role={alert ? 'alert' : undefined} className="grid max-w-xl justify-items-start gap-3 p-6">
-      <h1 className="text-lg font-semibold">{title}</h1>
+      <h1 className="text-xl font-semibold">{title}</h1>
       <p>{children}</p>
       {action}
     </div>

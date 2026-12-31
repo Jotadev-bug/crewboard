@@ -5,14 +5,15 @@ import type { ReactNode } from 'react';
 import { queryProblem, useOrganizations } from '../../lib/api/queries';
 import { isTemporary } from '../../lib/api/errors';
 import { text } from '../../lib/text';
-import { keepsData, LoadFailure, Loading, Message, SiteHeader } from './page';
+import { keepsData, LoadFailure, Loading, Message } from './page';
+import { SiteHeader } from './site-header';
 
 export interface OrganizationGateProps {
   slug: string;
   /** Shown above whatever takes the place of the page. */
   notices?: ReactNode;
   loading?: ReactNode;
-  /** With its own SiteHeader. */
+  /** With its own AppShell. */
   children: (organization: Organization) => ReactNode;
 }
 

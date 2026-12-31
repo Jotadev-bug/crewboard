@@ -42,11 +42,45 @@ export const PlusIcon = () => (
   </Icon>
 );
 
-/** A prompt waiting for text: an agent. */
-export const AgentIcon = () => (
+export const ChevronDownIcon = () => (
   <Icon>
-    <path d="m3 4.5 3.5 3.5L3 11.5M8.5 11.5H13" />
+    <path d="m4 6 4 4 4-4" />
   </Icon>
+);
+
+export const SearchIcon = () => (
+  <Icon>
+    <path d="M12 7A5 5 0 1 1 2 7a5 5 0 0 1 10 0ZM10.7 10.7 14 14" />
+  </Icon>
+);
+
+export const BoardIcon = () => (
+  <Icon>
+    <path d="M3 2.5h10a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1ZM8 2.5v11M4.5 5.5h1M10.5 5.5h1" />
+  </Icon>
+);
+
+/** A computer paired with the organization. */
+export const HostIcon = () => (
+  <Icon>
+    <path d="M4 3h8a1 1 0 0 1 1 1v6.5H3V4a1 1 0 0 1 1-1ZM1.5 13h13" />
+  </Icon>
+);
+
+export const PeopleIcon = () => (
+  <Icon>
+    <path d="M8.5 5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0ZM1.5 13.5v-1a3 3 0 0 1 3-3h3a3 3 0 0 1 3 3v1M10.5 2.7a2.5 2.5 0 0 1 0 4.6M12.5 9.8a3 3 0 0 1 2 2.7v1" />
+  </Icon>
+);
+
+/** Two cards that go forward together. */
+export const LogoMark = () => (
+  <svg aria-hidden="true" width="28" height="28" viewBox="0 0 28 28" fill="currentColor">
+    <g transform="rotate(-42 14 14)">
+      <rect x="4.5" y="6" width="16" height="7" rx="2" />
+      <rect x="7.5" y="15" width="16" height="7" rx="2" />
+    </g>
+  </svg>
 );
 
 export type FlagLevel = 'low' | 'medium' | 'high' | 'urgent';

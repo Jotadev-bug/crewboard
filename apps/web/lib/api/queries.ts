@@ -71,12 +71,13 @@ export function useInvitations(orgId: string, enabled: boolean) {
 }
 
 /** Going offline has no event (ADR-010): asked again as often as hosts report, if the page is visible. */
-export function useHosts(orgId: string) {
+export function useHosts(orgId: string, enabled = true) {
   const api = useApi();
   return useQuery({
     queryKey: queryKeys.hosts(orgId),
     queryFn: ({ signal }) => api.listHosts(orgId, signal),
     select: ({ hosts }) => hosts,
+    enabled,
     refetchInterval: HEARTBEAT_INTERVAL_SECONDS * 1_000,
   });
 }

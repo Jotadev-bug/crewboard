@@ -41,10 +41,11 @@ function SimulatedBar({ api }: { api: MemoryApi }) {
   return (
     <aside
       aria-label={text.simulated.label}
-      className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 bg-signal px-4 py-1 text-sm text-ink"
+      className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-signal/60 bg-signal-wash px-4 py-1 text-sm xl:px-6"
     >
       <p>
-        <strong className="font-semibold">{text.simulated.label}.</strong> {text.simulated.detail}
+        <strong className="font-semibold text-signal">{text.simulated.label}.</strong>{' '}
+        {text.simulated.detail}
       </p>
       <label className="flex items-center gap-2">
         {text.simulated.scenario}
@@ -56,7 +57,7 @@ function SimulatedBar({ api }: { api: MemoryApi }) {
             // The ones that wait for a change must find the board as it is.
             if (next !== 'collision' && next !== 'lost') void queryClient.invalidateQueries();
           }}
-          className="rounded-xs border border-ink bg-white px-1 py-0.5"
+          className="rounded-xs border border-edge bg-ground px-1 py-0.5"
         >
           {SCENARIOS.map((value) => (
             <option key={value} value={value}>

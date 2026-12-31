@@ -3,11 +3,11 @@
 import { useDraggable } from '@dnd-kit/core';
 import type { AgentSession, Run, TaskCard, TaskPriority } from '@crewboard/protocol';
 import {
-  AgentIcon,
   Avatar,
   cx,
   FlagIcon,
   GripIcon,
+  HostIcon,
   IconButton,
   Menu,
   type MenuGroup,
@@ -21,10 +21,11 @@ import { SimulatedTag } from './task-agent';
 
 function Priority({ level }: { level: TaskPriority }) {
   return (
-    <span className="inline-flex items-center gap-1">
-      <FlagIcon level={level} />
-      <span aria-hidden="true">{text.priority(level)}</span>
-      <span className="sr-only">{text.priorityLabel(level)}</span>
+    <span className="flex items-center gap-1.5 text-xs">
+      <span className="shrink-0">
+        <FlagIcon level={level} />
+      </span>
+      {text.priorityLabel(level)}
     </span>
   );
 }
@@ -32,12 +33,9 @@ function Priority({ level }: { level: TaskPriority }) {
 function Assignee({ name, known }: { name: string | null; known: boolean }) {
   const shown = name ?? text.card.nobody;
   return (
-    <span
-      className="inline-flex min-w-0 flex-1 items-center gap-1.5 text-xs text-muted"
-      title={shown}
-    >
+    <span className="flex items-center gap-2 text-xs">
       <Avatar name={known ? name : null} />
-      <span className="truncate">
+      <span className={cx('min-w-0 [overflow-wrap:anywhere]', !known && 'text-muted')}>
         <span className="sr-only">{name === null ? '' : text.card.assignee('')}</span>
         {shown}
       </span>
@@ -61,15 +59,16 @@ function Agent({ session, staleReason, observedAgo }: CardAgent) {
       role="group"
       aria-label={text.agent.label}
       data-agent=""
-      className="mt-1.5 flex gap-1.5 border-t border-line pt-1.5 text-xs"
+      className="mt-2.5 flex gap-2 border-t border-line pt-2.5 text-xs"
     >
-      <span className={cx('shrink-0', needsAttention(session) ? 'text-alarm' : 'text-muted')}>
-        <AgentIcon />
+      <span className="mt-px shrink-0">
+        <HostIcon />
       </span>
-      <div className="min-w-0 flex-1">
-        <p className="[overflow-wrap:anywhere]">
+      <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+        <p>{text.agent.at(agentType, host.label)}</p>
+        <p className="mt-0.5">
           {staleReason ? <span className="text-muted">{text.agent.lastKnown} </span> : null}
-          <span className={cx('font-semibold', needsAttention(session) && 'text-alarm')}>
+          <span className={needsAttention(session) ? 'font-semibold text-alarm' : 'text-muted'}>
             {text.agent.state(session)}
           </span>{' '}
           {adapter.simulated ? <SimulatedTag /> : null}
@@ -79,9 +78,6 @@ function Agent({ session, staleReason, observedAgo }: CardAgent) {
             {text.agent.lastKnownWhy(staleReason)}, {observedAgo}
           </p>
         ) : null}
-        <p className="truncate text-muted" title={text.agent.at(agentType, host.label)}>
-          {text.agent.at(agentType, host.label)}
-        </p>
       </div>
     </div>
   );
@@ -95,7 +91,7 @@ function ActiveRun({ run, lost }: { run: Run; lost: boolean }) {
     <div
       role="group"
       aria-label={text.run.label}
-      className="mt-1.5 border-t border-line pt-1.5 text-xs"
+      className="mt-2.5 border-t border-line pt-2.5 text-xs"
     >
       <p className="[overflow-wrap:anywhere]">
         <span className="text-muted">
@@ -114,7 +110,7 @@ function ActiveRun({ run, lost }: { run: Run; lost: boolean }) {
 }
 
 // Relative: it holds the texts for screen readers, which would otherwise widen the page.
-const SURFACE = 'relative rounded-sm border bg-white px-2.5 pt-2 pb-1';
+const SURFACE = 'relative rounded-md border bg-surface px-2.5 pt-3 pb-1';
 
 /** The same object in every render, so that a board with many cards only draws the ones that change. */
 export interface CardHandlers {
@@ -161,7 +157,7 @@ export const Card = memo(function Card(props: CardProps) {
       aria-busy={saving || undefined}
       className={cx(
         SURFACE,
-        'group mb-1.5 select-none [-webkit-touch-callout:none]',
+        'group mb-2.5 select-none [-webkit-touch-callout:none]',
         uncertain ? 'border-alarm' : 'border-line hover:border-edge in-data-stale:grayscale',
         saving && 'border-dashed border-edge',
         dragging && 'opacity-40',
@@ -204,33 +200,35 @@ const CardContent = memo(function CardContent({
         type="button"
         data-control="open"
         onClick={() => handlers.open(task.id)}
-        className="block w-full text-left font-medium [overflow-wrap:anywhere] underline-offset-2 hover:underline"
+        className="block w-full text-left leading-snug font-semibold [overflow-wrap:anywhere] underline-offset-2 hover:underline"
       >
         {task.title}
       </button>
       {uncertain ? (
-        <p className="mt-1 text-xs text-alarm">
+        <p className="mt-1.5 text-xs text-alarm">
           <strong className="font-semibold">{text.card.uncertain}.</strong>{' '}
           {text.card.uncertainDetail}
         </p>
       ) : null}
-      <p className="mt-1.5 flex justify-between gap-2 text-xs text-muted">
+      <div className="mt-3 grid gap-2">
         <Priority level={task.priority} />
-        {saving ? (
-          <span>{text.card.saving}</span>
-        ) : (
-          <time dateTime={task.updatedAt}>
-            <span className="sr-only">{text.card.updated} </span>
-            {updatedAgo}
-          </time>
-        )}
-      </p>
+        <Assignee name={assigneeName} known={assigneeKnown} />
+      </div>
       {session ? (
         <Agent session={session} staleReason={staleReason} observedAgo={observedAgo} />
       ) : null}
       {run ? <ActiveRun run={run} lost={runsLost} /> : null}
-      <div className="flex min-h-7 items-center">
-        <Assignee name={assigneeName} known={assigneeKnown} />
+      <div className="mt-1 flex min-h-7 items-center text-xs text-muted">
+        <span className="min-w-0 flex-1">
+          {saving ? (
+            text.card.saving
+          ) : (
+            <time dateTime={task.updatedAt}>
+              <span className="sr-only">{text.card.updated} </span>
+              {updatedAgo}
+            </time>
+          )}
+        </span>
         {readOnly ? null : (
           <IconButton
             ref={gripRef}
@@ -272,14 +270,12 @@ export function CardGhost({
       aria-hidden="true"
       className={cx(
         SURFACE,
-        'rotate-1 cursor-grabbing border-petrol shadow-[0_8px_18px_-8px_rgb(20_39_44/0.6)]',
+        'rotate-1 cursor-grabbing border-accent pb-3 shadow-[0_12px_28px_rgb(0_0_0/0.7)]',
       )}
     >
-      <p className="font-medium [overflow-wrap:anywhere]">{task.title}</p>
-      <p className="mt-1.5 text-xs text-muted">
+      <p className="leading-snug font-semibold [overflow-wrap:anywhere]">{task.title}</p>
+      <div className="mt-3 grid gap-2">
         <Priority level={task.priority} />
-      </p>
-      <div className="flex min-h-7 items-center">
         <Assignee name={assigneeName} known={assigneeKnown} />
       </div>
     </div>

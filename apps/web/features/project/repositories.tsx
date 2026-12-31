@@ -71,7 +71,7 @@ export function Repositories({ orgId, projectId }: { orgId: string; projectId: s
             {repositories.length === 0 ? (
               <p>{text.repositories.empty}</p>
             ) : (
-              <ul className="divide-y divide-line border-y border-line">
+              <ul className="divide-y divide-line rounded-md border border-line bg-surface px-4">
                 {repositories.map((repository) => (
                   <li key={repository.id} className="py-3">
                     <Row

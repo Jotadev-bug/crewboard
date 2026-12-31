@@ -9,7 +9,7 @@ import { useApi, useResetSession } from '../../lib/api/context';
 import { nextPath } from '../../lib/routes';
 import { text } from '../../lib/text';
 import { invalidFields } from '../shell/errors';
-import { ChangeProblem, PageBody } from '../shell/page';
+import { ChangeProblem, EntryPage } from '../shell/page';
 import { EmailField, PasswordField } from './fields';
 
 export function SignInScreen() {
@@ -41,13 +41,13 @@ export function SignInScreen() {
 
   if (fromAnotherTab && signIn.isSuccess) {
     return (
-      <PageBody narrow title={text.auth.signInTitle}>
+      <EntryPage title={text.auth.signInTitle}>
         <p role="status">{text.auth.signedInElsewhere}</p>
-      </PageBody>
+      </EntryPage>
     );
   }
   return (
-    <PageBody narrow title={text.auth.signInTitle}>
+    <EntryPage title={text.auth.signInTitle}>
       <form
         noValidate
         className="grid gap-4"
@@ -65,6 +65,6 @@ export function SignInScreen() {
         </Button>
       </form>
       <p className="text-sm text-muted">{text.auth.noAccount}</p>
-    </PageBody>
+    </EntryPage>
   );
 }

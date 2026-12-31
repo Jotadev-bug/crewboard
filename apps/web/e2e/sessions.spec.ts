@@ -23,7 +23,7 @@ test('the card tells the present state from the last known one, and labels the s
 }) => {
   const working = agentOf(page, 'Migrar las lecturas históricas a la tabla particionada');
   await expect(working).toContainText('Trabajando');
-  await expect(working).toContainText('claude en portatil-irene');
+  await expect(working).toContainText('claude · portatil-irene');
   await expect(working).toContainText('Simulado');
   await expect(working).not.toContainText('Último conocido');
   await expect(agentOf(page, RETRY)).toContainText('Último conocido: Trabajando');

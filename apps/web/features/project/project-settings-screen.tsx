@@ -26,6 +26,7 @@ import { canManageProjects } from '../../lib/roles';
 import { boardPath } from '../../lib/routes';
 import { text } from '../../lib/text';
 import { invalidFields, type Says } from '../shell/errors';
+import { AppShell } from '../shell/app-shell';
 import { OrganizationGate } from '../shell/organization-gate';
 import {
   ChangeProblem,
@@ -35,7 +36,6 @@ import {
   Loading,
   PageBody,
   Section,
-  SiteHeader,
   StaleNotice,
 } from '../shell/page';
 import { checkProject, ProjectFields } from './project-form';
@@ -50,10 +50,7 @@ export function ProjectSettingsScreen({ slug, projectId }: ProjectSettingsScreen
   return (
     <OrganizationGate slug={slug}>
       {(organization) => (
-        <>
-          <SiteHeader organization={organization} />
-          <Settings key={projectId} organization={organization} projectId={projectId} />
-        </>
+        <Settings key={projectId} organization={organization} projectId={projectId} />
       )}
     </OrganizationGate>
   );
@@ -99,6 +96,26 @@ function Settings({ organization, projectId }: { organization: Organization; pro
   // The only answer that has the columns.
   const board = useBoard(organization.id, projectId);
   useFollow(organization.id, board.data?.cursor ?? null);
+  return (
+    <AppShell
+      organization={organization}
+      project={{ id: projectId, name: board.data?.project.name ?? '' }}
+      ready={!board.isPending}
+    >
+      <SettingsBody organization={organization} projectId={projectId} board={board} />
+    </AppShell>
+  );
+}
+
+function SettingsBody({
+  organization,
+  projectId,
+  board,
+}: {
+  organization: Organization;
+  projectId: string;
+  board: ReturnType<typeof useBoard>;
+}) {
   const problem = queryProblem(board);
   if (problem && (!board.data || !keepsData(problem))) {
     return (
@@ -393,7 +410,7 @@ function Columns({ orgId, board, change, busy }: PartProps & { board: BoardSnaps
     <Section title={text.settings.columns}>
       <p>{text.settings.columnsBody}</p>
       <ChangeProblem error={change.error} says={SAYS} uncertain={text.settings.uncertain} />
-      <ol className="divide-y divide-line border-y border-line">
+      <ol className="divide-y divide-line rounded-md border border-line bg-surface px-4">
         {columns.map((column, index) => (
           <li key={column.id} className="py-3">
             {row(column, index)}

@@ -111,11 +111,11 @@ const TASKS: [number, string, Task['priority'], number | null, string?][] = [
 
 export function createDemoData(now = Date.now()): DemoData {
   const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
-  const project = (n: number, name: string, archived = false): DemoProject => ({
+  const project = (n: number, name: string, description = '', archived = false): DemoProject => ({
     project: {
       id: id(2, n),
       name,
-      description: '',
+      description,
       version: 1,
       createdAt: ago(60 * 24 * 40),
       archivedAt: archived ? ago(60 * 24 * 5) : null,
@@ -134,9 +134,9 @@ export function createDemoData(now = Date.now()): DemoData {
     joinedAt: ago(60 * 24 * 39),
   }));
   const projects = [
-    project(1, 'Partes de marea'),
+    project(1, 'Partes de marea', 'Lecturas, avisos e informes de marea del puerto.'),
     project(2, 'Web pública del puerto'),
-    project(3, 'Migración a sensores LoRa', true),
+    project(3, 'Migración a sensores LoRa', '', true),
   ];
   const task = (
     n: number,

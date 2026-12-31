@@ -17,8 +17,10 @@ vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(window.location.search),
 }));
 vi.mock('next/link', () => ({
-  default: ({ href, children }: { href: string; children: React.ReactNode }) => (
-    <a href={href}>{children}</a>
+  default: ({ href, children, ...props }: React.ComponentProps<'a'>) => (
+    <a {...props} href={href}>
+      {children}
+    </a>
   ),
 }));
 

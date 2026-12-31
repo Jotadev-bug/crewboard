@@ -22,7 +22,7 @@ import { useBoardNotices } from './notices';
 import { type BoardSessions, needsAttention, staleReason } from './sessions';
 
 export const SimulatedTag = () => (
-  <strong className="shrink-0 rounded-xs bg-signal px-1 font-semibold text-ink">
+  <strong className="shrink-0 rounded-xs border border-signal/60 px-1 text-[0.75rem] font-semibold text-signal">
     {text.agent.simulated}
   </strong>
 );
@@ -416,7 +416,7 @@ export function HostAgents({
       ) : (
         <fieldset disabled={busy} className="min-w-0">
           <legend className="mb-1 font-semibold">{text.agent.choose}</legend>
-          <div className="max-h-72 divide-y divide-line overflow-y-auto rounded-sm border border-line bg-white">
+          <div className="max-h-72 divide-y divide-line overflow-y-auto rounded-sm border border-line bg-ground">
             {list.map((session) => (
               <Choice
                 key={session.id}
@@ -490,7 +490,7 @@ function Choice({
         checked={checked}
         disabled={!free}
         onChange={onChoose}
-        className="mt-[3px] shrink-0 accent-petrol"
+        className="mt-[3px] shrink-0 accent-accent"
       />
       <span className="grid min-w-0">
         <span className="flex flex-wrap items-baseline gap-x-1.5">

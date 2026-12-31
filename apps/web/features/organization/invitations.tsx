@@ -31,7 +31,7 @@ export function Invitations({ organization }: { organization: Organization }) {
             all.length === 0 ? (
               <p className="text-sm text-muted">{text.invitations.empty}</p>
             ) : (
-              <ul className="divide-y divide-line border-y border-line">
+              <ul className="divide-y divide-line rounded-md border border-line bg-surface px-4">
                 {all.map((invitation) => (
                   <Row key={invitation.id} organization={organization} invitation={invitation} />
                 ))}
@@ -106,7 +106,7 @@ function Invite({ organization }: { organization: Organization }) {
           type="submit"
           variant="primary"
           disabled={invite.isPending}
-          className="justify-self-start sm:mt-5.5"
+          className="justify-self-start sm:mt-6"
         >
           {invite.isPending ? text.invitations.inviting : text.invitations.invite}
         </Button>

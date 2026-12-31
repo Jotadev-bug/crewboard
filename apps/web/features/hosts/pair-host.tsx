@@ -60,7 +60,7 @@ function PairingCode({ created: { code, expiresAt } }: { created: CreatePairingC
         {steps.map(([step, command]) => (
           <li key={command}>
             {step}
-            <code className="mt-1 block rounded-sm border border-line bg-white px-2 py-1 font-mono text-sm select-all [overflow-wrap:anywhere]">
+            <code className="mt-1 block rounded-sm border border-line bg-ground px-2 py-1 font-mono text-sm select-all [overflow-wrap:anywhere]">
               {command}
             </code>
           </li>

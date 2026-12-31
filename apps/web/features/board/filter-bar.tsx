@@ -1,20 +1,23 @@
 'use client';
 
 import { type Member, TASK_PRIORITIES, TASK_STATES } from '@crewboard/protocol';
-import { Button, cx, Select, TextInput } from '@crewboard/ui';
-import { useId, useState } from 'react';
+import { Button, cx, SearchIcon, Select, TextInput } from '@crewboard/ui';
+import { type ReactNode, useId, useState } from 'react';
 import { text } from '../../lib/text';
-import { countFilters, type Filters, NO_FILTERS, NOBODY } from './model';
+import { countFilters, type Filters, NOBODY } from './model';
 
 export interface FilterBarProps {
   filters: Filters;
   onChange: (filters: Filters) => void;
   members: readonly Member[];
-  visible: number;
-  total: number;
+  /** The main action of the board, beside them. */
+  action: ReactNode;
 }
 
-export function FilterBar({ filters, onChange, members, visible, total }: FilterBarProps) {
+/** Closed, each one says what it filters by, or what it is filtering. */
+const SELECT = 'sm:w-27 sm:shrink-0 2xl:w-31';
+
+export function FilterBar({ filters, onChange, members, action }: FilterBarProps) {
   const [open, setOpen] = useState(false);
   const panelId = useId();
   const active = countFilters(filters);
@@ -27,38 +30,49 @@ export function FilterBar({ filters, onChange, members, visible, total }: Filter
   return (
     <search
       aria-label={text.filters.title}
-      className="flex flex-wrap items-center gap-2 px-4 pb-2 text-sm"
+      className="flex flex-wrap items-center gap-2 text-sm sm:flex-nowrap"
     >
       <Button
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => setOpen(!open)}
-        className="sm:hidden"
+        className="flex-1 sm:hidden"
       >
         {text.filters.toggle(active)}
       </Button>
       <div
         id={panelId}
         className={cx(
-          'order-last grid w-full gap-2 sm:order-none sm:flex sm:w-auto',
+          'order-last grid w-full gap-2 sm:order-none sm:flex sm:min-w-0 sm:flex-1',
           !open && 'max-sm:hidden',
         )}
       >
-        <TextInput
-          type="search"
-          aria-label={text.filters.search}
-          placeholder={text.filters.search}
-          value={filters.search}
-          onChange={(event) => set({ search: event.target.value })}
-          className="placeholder:text-muted sm:w-48"
+        <span className="relative block sm:max-w-72 sm:min-w-28 sm:flex-1">
+          <span className="pointer-events-none absolute inset-y-0 left-3 grid place-items-center">
+            <SearchIcon />
+          </span>
+          <TextInput
+            type="search"
+            aria-label={text.filters.search}
+            placeholder={text.filters.searchHint}
+            value={filters.search}
+            onChange={(event) => set({ search: event.target.value })}
+            className="pl-9"
+          />
+        </span>
+        <span
+          aria-hidden="true"
+          className="mr-1 ml-auto h-6 w-px self-center bg-line max-2xl:hidden"
         />
         <Select
           aria-label={text.filters.assignee}
           value={filters.assignee ?? ''}
           onChange={(event) => set({ assignee: event.target.value || null })}
-          className="sm:w-44"
+          className={SELECT}
         >
-          <option value="">{text.filters.anyAssignee}</option>
+          <option value="">
+            {filters.assignee ? text.filters.anyAssignee : text.filters.assignee}
+          </option>
           <option value={NOBODY}>{text.filters.nobody}</option>
           {members.map(({ userId, displayName }) => (
             <option key={userId} value={userId}>
@@ -75,9 +89,11 @@ export function FilterBar({ filters, onChange, members, visible, total }: Filter
           onChange={(event) =>
             set({ priority: TASK_PRIORITIES.find((value) => value === event.target.value) ?? null })
           }
-          className="sm:w-40"
+          className={SELECT}
         >
-          <option value="">{text.filters.anyPriority}</option>
+          <option value="">
+            {filters.priority ? text.filters.anyPriority : text.filters.priority}
+          </option>
           {TASK_PRIORITIES.toReversed().map((priority) => (
             <option key={priority} value={priority}>
               {text.priority(priority)}
@@ -90,9 +106,9 @@ export function FilterBar({ filters, onChange, members, visible, total }: Filter
           onChange={(event) =>
             set({ state: TASK_STATES.find((value) => value === event.target.value) ?? null })
           }
-          className="sm:w-40"
+          className={SELECT}
         >
-          <option value="">{text.filters.anyState}</option>
+          <option value="">{filters.state ? text.filters.anyState : text.filters.state}</option>
           {TASK_STATES.map((state) => (
             <option key={state} value={state}>
               {text.state(state)}
@@ -100,14 +116,7 @@ export function FilterBar({ filters, onChange, members, visible, total }: Filter
           ))}
         </Select>
       </div>
-      <p role="status" className="text-muted tabular-nums">
-        {text.filters.count(visible, total)}
-      </p>
-      {active > 0 ? (
-        <Button variant="quiet" onClick={() => onChange(NO_FILTERS)} className="px-1">
-          {text.filters.clear}
-        </Button>
-      ) : null}
+      {action}
     </search>
   );
 }

@@ -18,7 +18,7 @@ import { queryKeys, queryProblem, useMe } from '../../lib/api/queries';
 import { paths } from '../../lib/routes';
 import { text } from '../../lib/text';
 import { invalidFields, type Says } from '../shell/errors';
-import { ChangeProblem, linkClass, LoadFailure, Loading, Message, PageBody } from '../shell/page';
+import { ChangeProblem, linkClass, LoadFailure, Loading, EntryPage } from '../shell/page';
 import { EmailField, PasswordField } from './fields';
 import { useLinkToken } from './use-link-token';
 
@@ -32,18 +32,20 @@ export function InviteScreen() {
   const { token, forget } = useLinkToken('/invite');
   if (token === undefined) return <Waiting />;
   if (token === null) {
-    return <Message title={text.invite.noTokenTitle}>{text.invite.noTokenBody}</Message>;
+    return <EntryPage title={text.invite.noTokenTitle}>{text.invite.noTokenBody}</EntryPage>;
   }
   if (!InvitationTokenSchema.safeParse(token).success) return <Invalid />;
   return <Invitation key={token} token={token} onAccepted={forget} />;
 }
 
-const Invalid = () => <Message title={text.invite.invalidTitle}>{text.invite.invalidBody}</Message>;
+const Invalid = () => (
+  <EntryPage title={text.invite.invalidTitle}>{text.invite.invalidBody}</EntryPage>
+);
 
 const Waiting = () => (
-  <PageBody narrow title={text.invite.title}>
+  <EntryPage title={text.invite.title}>
     <Loading />
-  </PageBody>
+  </EntryPage>
 );
 
 function Invitation({ token, onAccepted }: { token: string; onAccepted: () => void }) {
@@ -68,7 +70,7 @@ function Invitation({ token, onAccepted }: { token: string; onAccepted: () => vo
   }
   const { organizationName, email, role, expiresAt } = preview.data;
   return (
-    <PageBody narrow title={text.invite.joinTitle(organizationName)}>
+    <EntryPage title={text.invite.joinTitle(organizationName)}>
       <p>{text.invite.detail(email, role, expiresAt)}</p>
       <Join
         token={token}
@@ -76,7 +78,7 @@ function Invitation({ token, onAccepted }: { token: string; onAccepted: () => vo
         mine={signedOut ? null : (me.data?.email ?? null)}
         onAccepted={onAccepted}
       />
-    </PageBody>
+    </EntryPage>
   );
 }
 

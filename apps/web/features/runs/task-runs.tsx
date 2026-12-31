@@ -150,7 +150,7 @@ export function TaskRuns(props: TaskRunsProps) {
           )}
           {past.length > 0 ? (
             <details>
-              <summary className="w-fit cursor-pointer text-petrol">
+              <summary className="w-fit cursor-pointer text-ink">
                 {text.run.past(past.length)}
               </summary>
               <ul className="mt-1 grid gap-0.5 text-muted">
@@ -499,7 +499,7 @@ function Launch({ organization, taskId, members, changes }: TaskRunsProps & { ch
           tabIndex={0}
           role="group"
           aria-label={text.form.description}
-          className="max-h-60 overflow-y-auto rounded-sm border border-line bg-white px-2 py-1.5 whitespace-pre-wrap"
+          className="max-h-60 overflow-y-auto rounded-sm border border-line bg-ground px-2 py-1.5 whitespace-pre-wrap"
         >
           <p className="font-semibold">{shown.title}</p>
           {shown.description}
