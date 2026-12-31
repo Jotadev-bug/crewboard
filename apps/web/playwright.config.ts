@@ -9,7 +9,7 @@ export default defineConfig({
   reporter: 'list',
   // Without a shell variable for the port: it has to work the same on Windows.
   webServer: {
-    command: `pnpm exec next dev --port ${PORT}`,
+    command: `pnpm run demo --port ${PORT}`,
     url: `http://localhost:${PORT}`,
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,

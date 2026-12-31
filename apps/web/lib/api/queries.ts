@@ -4,14 +4,18 @@ import { onlineManager, useQuery, type UseQueryResult } from '@tanstack/react-qu
 import { useState, useSyncExternalStore } from 'react';
 import { useApi } from './context';
 import { isTemporary } from './errors';
+import { queryKeys } from './query-keys';
 
-export const queryKeys = {
-  organizations: ['organizations'] as const,
-  projects: (orgId: string) => ['org', orgId, 'projects'] as const,
-  members: (orgId: string) => ['org', orgId, 'members'] as const,
-  board: (orgId: string, projectId: string) => ['org', orgId, 'board', projectId] as const,
-  task: (orgId: string, taskId: string) => ['org', orgId, 'task', taskId] as const,
-};
+export { queryKeys };
+
+export function useMe() {
+  const api = useApi();
+  return useQuery({
+    queryKey: queryKeys.me,
+    queryFn: ({ signal }) => api.getMe(signal),
+    select: ({ user }) => user,
+  });
+}
 
 export function useOrganizations() {
   const api = useApi();
@@ -50,6 +54,16 @@ export function useMembers(orgId: string, enabled = true) {
     queryKey: queryKeys.members(orgId),
     queryFn: ({ signal }) => api.listMembers(orgId, signal),
     select: ({ members }) => members,
+    enabled,
+  });
+}
+
+export function useInvitations(orgId: string, enabled: boolean) {
+  const api = useApi();
+  return useQuery({
+    queryKey: queryKeys.invitations(orgId),
+    queryFn: ({ signal }) => api.listInvitations(orgId, signal),
+    select: ({ invitations }) => invitations,
     enabled,
   });
 }

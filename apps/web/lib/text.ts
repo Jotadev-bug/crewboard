@@ -1,13 +1,19 @@
-import type { ErrorCode, TaskPriority, TaskState } from '@crewboard/protocol';
+import {
+  type ErrorCode,
+  LIMITS,
+  type MemberRole,
+  type TaskPriority,
+  type TaskState,
+} from '@crewboard/protocol';
 import type { Scenario } from './api/memory/memory-api';
 
 // Every text of the interface. Names of projects, columns and people come from the API.
 
 const TASK_STATES: Record<TaskState, string> = {
   Todo: 'Por hacer',
-  Ready: 'Lista',
+  Ready: 'Lista para empezar',
   InProgress: 'En curso',
-  NeedsInput: 'Necesita respuesta',
+  NeedsInput: 'Espera respuesta',
   Blocked: 'Bloqueada',
   InReview: 'En revisión',
   Done: 'Hecha',
@@ -20,14 +26,45 @@ const PRIORITIES: Record<TaskPriority, string> = {
   urgent: 'Urgente',
 };
 
-/** Only the codes that the routes of the board can return. */
-const ERRORS: Partial<Record<ErrorCode, string>> = {
+const ROLES: Record<MemberRole, string> = {
+  owner: 'Propietaria',
+  admin: 'Administración',
+  member: 'Miembro',
+  viewer: 'Solo lectura',
+};
+
+const ROLE_HINTS: Record<MemberRole, string> = {
+  owner: 'Puede hacer todo, también cambiar a otras personas propietarias.',
+  admin: 'Gestiona personas, proyectos y columnas.',
+  member: 'Crea, cambia y comenta tareas.',
+  viewer: 'Ve los tableros sin cambiar nada.',
+};
+
+type OwnCode = 'invalid_answer' | 'not_simulated';
+
+/** Only the codes that the routes of the web can return. A page may say it better. */
+const ERRORS: Partial<Record<ErrorCode | OwnCode, string>> = {
+  invalid_credentials: 'El correo o la contraseña no son correctos.',
+  origin_rejected:
+    'El servidor no acepta cambios desde esta dirección. Abre Crewboard con su dirección habitual o avisa a quien administra la instancia.',
+  registration_closed: 'Para crear una cuenta hace falta un enlace de invitación.',
+  invitation_email_mismatch: 'La invitación es para otro correo.',
+  invitation_invalid: 'El enlace ya no sirve: se ha usado, ha caducado o se ha anulado.',
+  reset_token_invalid: 'El enlace ya no sirve: se ha usado o ha caducado.',
+  email_taken: 'Ya hay una cuenta con este correo.',
+  already_member: 'Esa persona ya pertenece a la organización.',
+  last_owner: 'La organización necesita al menos una persona propietaria.',
+  column_not_empty: 'La columna tiene tareas. Muévelas antes de borrarla.',
+  last_column_of_kind: 'Es la última columna de ese estado y cada estado necesita una.',
+  unsupported_schema_version: 'Esta página es de otra versión que el servidor. Recárgala.',
+  invalid_answer: 'Esta página no entiende la respuesta del servidor. Recárgala.',
+  not_simulated: 'Los datos simulados no incluyen esta acción.',
   forbidden: 'Tu rol no permite hacer este cambio.',
   not_found: 'Ya no existe o has perdido el acceso.',
   version_conflict: 'Alguien la cambió antes que tú.',
   stale_neighbors: 'Las tarjetas de alrededor cambiaron de sitio.',
   resource_archived: 'Está archivada y no admite cambios.',
-  limit_reached: 'El tablero ha llegado al máximo de tareas y no admite más.',
+  limit_reached: 'Se ha llegado al máximo permitido.',
   invalid_transition: 'Ese cambio de estado no está permitido.',
   assignee_not_member: 'La persona elegida ya no está en el equipo. Elige otra.',
   validation_failed: 'El servidor no aceptó los datos. Revisa el formulario.',
@@ -70,11 +107,6 @@ const tasks = (count: number) => (count === 1 ? '1 tarea' : `${count} tareas`);
 export const text = {
   site: {
     name: 'Crewboard',
-    notConnectedTitle: 'Esta instalación todavía no tiene API',
-    notConnectedBody:
-      'La página está lista, pero el servidor de Crewboard aún no está conectado. No hay datos que mostrar.',
-    homeBody: 'El tablero de tu equipo, con las personas y los agentes que trabajan en él.',
-    openDemo: 'Abrir el tablero con datos simulados',
     loading: 'Cargando…',
   },
 
@@ -89,7 +121,14 @@ export const text = {
   priority: (priority: TaskPriority) => PRIORITIES[priority],
   priorityLabel: (priority: TaskPriority) => `Prioridad ${PRIORITIES[priority].toLowerCase()}`,
 
+  role: (role: MemberRole) => ROLES[role],
+  roleHint: (role: MemberRole) => ROLE_HINTS[role],
+
   error: {
+    rateLimited: (seconds: number) =>
+      seconds < 120
+        ? `Demasiados intentos seguidos. Espera ${seconds} segundos y repite.`
+        : `Demasiados intentos seguidos. Espera ${Math.ceil(seconds / 60)} minutos y repite.`,
     byCode: (code: string) => ERRORS[code as ErrorCode] ?? 'Ha ocurrido un error inesperado.',
     noResponse: 'El servidor no responde.',
     unexpected: 'Ha ocurrido un error inesperado.',
@@ -99,10 +138,12 @@ export const text = {
   },
 
   load: {
-    failedTitle: 'No se ha podido cargar el tablero',
+    failedTitle: 'No se ha podido cargar la página',
     retrying: 'Se vuelve a intentar automáticamente.',
     signedOutTitle: 'Tu sesión ha terminado',
-    signedOutBody: 'Vuelve a entrar para ver el tablero.',
+    signedOutBody: 'Vuelve a entrar para continuar.',
+    signIn: 'Entrar',
+    signInElsewhere: 'Entrar en otra pestaña',
     signedOutStale: (loadedAt: number) =>
       `Ves los datos de las ${time.format(loadedAt)} y no se guarda nada. Vuelve a entrar en otra pestaña y reinténtalo: lo que estés escribiendo sigue aquí.`,
     noOrganizationsTitle: 'Todavía no perteneces a ninguna organización',
@@ -116,6 +157,7 @@ export const text = {
 
   connection: {
     title: 'Sin conexión con el servidor',
+    busyTitle: 'El servidor pide esperar un momento',
     stale: (loadedAt: number) =>
       `Ves los datos de las ${time.format(loadedAt)} y pueden estar anticuados. Se vuelve a intentar automáticamente.`,
   },
@@ -123,6 +165,20 @@ export const text = {
   projects: {
     title: 'Proyectos',
     close: 'Cerrar la lista de proyectos',
+    all: 'Todos los proyectos',
+    settings: 'Ajustes',
+    settingsOf: (name: string) => `Ajustes de «${name}»`,
+    create: 'Nuevo proyecto',
+    creating: 'Creando…',
+    submit: 'Crear proyecto',
+    adminsOnly: 'Los proyectos los crean y ajustan las personas con rol de administración.',
+    name: 'Nombre',
+    nameInvalid: `Escribe un nombre de hasta ${LIMITS.projectName} caracteres, en una sola línea.`,
+    description: 'Descripción',
+    descriptionInvalid: `La descripción admite ${LIMITS.projectDescription} caracteres como máximo.`,
+    limit: `La organización ha llegado al máximo de ${LIMITS.projectsPerOrganization} proyectos.`,
+    createUncertain:
+      'No sabemos si el proyecto se creó: no llegó la respuesta. Comprueba la lista de proyectos antes de repetirlo.',
     archived: 'Archivados',
     empty:
       'Esta organización aún no tiene proyectos. Los crea una persona con rol de administración.',
@@ -214,7 +270,203 @@ export const text = {
     saved: (title: string) => `Cambios guardados en «${title}».`,
   },
 
+  header: {
+    label: 'Secciones',
+    members: 'Personas',
+    account: 'Cuenta',
+    organizations: 'Organizaciones',
+  },
+
+  auth: {
+    signInTitle: 'Entrar en Crewboard',
+    signIn: 'Entrar',
+    signingIn: 'Entrando…',
+    signedInElsewhere: 'Ya has entrado. Cierra esta pestaña y vuelve a la anterior.',
+    email: 'Correo',
+    emailInvalid: 'Escribe un correo válido.',
+    password: 'Contraseña',
+    passwordEmpty: 'Escribe tu contraseña.',
+    newPassword: 'Contraseña nueva',
+    newPasswordHint: `De ${LIMITS.passwordMin} a ${LIMITS.passwordMax} caracteres.`,
+    newPasswordInvalid: `La contraseña debe tener de ${LIMITS.passwordMin} a ${LIMITS.passwordMax} caracteres.`,
+    showPassword: 'Mostrar la contraseña',
+    name: 'Tu nombre',
+    nameHint: 'Así te verá el resto del equipo.',
+    nameInvalid: `Escribe un nombre de hasta ${LIMITS.displayName} caracteres, en una sola línea.`,
+    signInUncertain: 'No llegó la respuesta del servidor. Puedes volver a intentarlo.',
+    noAccount:
+      '¿No tienes cuenta? Pide un enlace de invitación a alguien que administre tu equipo. ¿Has olvidado la contraseña? Quien administra esta instancia puede darte un enlace para cambiarla.',
+  },
+
+  invite: {
+    title: 'Invitación',
+    joinTitle: (organization: string) => `Únete a ${organization}`,
+    detail: (email: string, role: MemberRole, expiresAt: string) =>
+      `La invitación es para ${email}, con el rol «${ROLES[role]}». Caduca el ${dateTime.format(new Date(expiresAt))}.`,
+    noTokenTitle: 'Falta el enlace de invitación',
+    noTokenBody:
+      'Abre otra vez el enlace completo que te enviaron. Por seguridad no se guarda al recargar la página.',
+    invalidTitle: 'Esta invitación no sirve',
+    invalidBody: 'Se ha usado, ha caducado o se ha anulado. Pide otra a quien te invitó.',
+    register: 'Crear cuenta y unirme',
+    signIn: 'Entrar y unirme',
+    join: 'Unirme',
+    joining: 'Uniéndote…',
+    haveAccount: 'Ya tengo cuenta',
+    needAccount: 'Todavía no tengo cuenta',
+    signedInAs: (email: string) => `Has entrado como ${email}.`,
+    otherAccount: (mine: string, invited: string) =>
+      `Has entrado como ${mine}, pero la invitación es para ${invited}. Sal y vuelve a entrar con esa cuenta.`,
+    emailTaken:
+      'Ya hay una cuenta con este correo. Elige «Ya tengo cuenta». Si no la creaste tú, avisa a quien administra la instancia.',
+    alreadyMember: 'Ya perteneces a esta organización.',
+    limit:
+      'No cabe nadie más: la organización ha llegado a su máximo de personas, o tú al de organizaciones.',
+    uncertain:
+      'No llegó la respuesta y no sabemos si se completó. Vuelve a intentarlo; si la cuenta ya existe, elige «Ya tengo cuenta».',
+  },
+
+  reset: {
+    title: 'Elige una contraseña nueva',
+    body: 'Al cambiarla se cierran todas tus sesiones.',
+    noTokenTitle: 'Falta el enlace para cambiar la contraseña',
+    noTokenBody:
+      'Abre otra vez el enlace completo que te dieron. Por seguridad no se guarda al recargar la página.',
+    submit: 'Cambiar la contraseña',
+    submitting: 'Cambiando…',
+    doneTitle: 'Contraseña cambiada',
+    doneBody: 'Se han cerrado todas tus sesiones. Entra con la contraseña nueva.',
+    uncertain:
+      'No sabemos si la contraseña llegó a cambiar. Prueba a entrar con la nueva y, si funciona, usa «Cerrar todas las sesiones» en tu cuenta.',
+    invalid:
+      'El enlace ya no sirve: se ha usado o ha caducado. Pide otro a quien administra la instancia.',
+  },
+
+  account: {
+    title: 'Tu cuenta',
+    passwordTitle: 'Cambiar la contraseña',
+    passwordBody: 'Se cerrarán tus demás sesiones. Esta seguirá abierta.',
+    current: 'Contraseña actual',
+    currentWrong: 'La contraseña actual no es correcta.',
+    submit: 'Cambiar la contraseña',
+    submitting: 'Cambiando…',
+    done: 'Contraseña cambiada. Se han cerrado tus demás sesiones.',
+    uncertain:
+      'No sabemos si la contraseña llegó a cambiar, y puede quedar alguna sesión abierta. Vuelve a entrar con la nueva (o con la anterior, si no funciona) y usa «Cerrar todas las sesiones».',
+    sessionsTitle: 'Sesiones',
+    sessionsBody:
+      'Si has entrado en un equipo que ya no usas, cierra todas las sesiones. También se cierra esta.',
+    signOut: 'Salir',
+    signOutUncertain: 'No sabemos si la sesión se cerró: no llegó la respuesta. Repítelo.',
+    revoke: 'Cerrar todas las sesiones',
+    revokeConfirm: '¿Cerrar todas las sesiones, también esta?',
+  },
+
+  organizations: {
+    title: 'Tus organizaciones',
+  },
+
+  members: {
+    title: 'Personas',
+    you: 'tú',
+    joined: (iso: string) => `Desde el ${day.format(new Date(iso))}`,
+    manage: 'Gestionar',
+    manageOf: (name: string) => `Gestionar a ${name}`,
+    leave: 'Salir',
+    leaveOf: 'Salir de la organización',
+    adminsOnly: 'Invitar y cambiar roles corresponde a las personas con rol de administración.',
+    ownersOnly: 'Solo una persona propietaria puede cambiarla.',
+    role: 'Rol',
+    ownRole: 'Puedes bajar tu propio rol, pero no recuperarlo sin ayuda.',
+    viewerWarning:
+      'Al pasar a solo lectura se desconectan sus equipos de esta organización y se anulan sus invitaciones y comandos pendientes. Conserva sus tareas.',
+    saveRole: 'Guardar el rol',
+    saving: 'Guardando…',
+    roleConflict: 'Su rol cambió mientras tanto. Comprueba el actual y repite el cambio.',
+    removeTitle: 'Quitar de la organización',
+    removeBody:
+      'Pierde el acceso, se desconectan sus equipos y se anulan sus invitaciones y comandos pendientes.',
+    leaveBody:
+      'Pierdes el acceso, se desconectan tus equipos y se anulan tus invitaciones y comandos pendientes. Tus tareas quedan sin responsable. Para volver necesitarás otra invitación.',
+    reassign: 'Pasar sus tareas a',
+    unassigned: 'Nadie: quedan sin responsable',
+    remove: 'Quitar a esta persona',
+    removing: 'Quitando…',
+    confirmLeave: 'Salir de la organización',
+    leaving: 'Saliendo…',
+    changeUncertain:
+      'No sabemos si el cambio se hizo: no llegó la respuesta. Hemos vuelto a cargar la lista: compruébala antes de repetir.',
+  },
+
+  invitations: {
+    title: 'Invitaciones pendientes',
+    empty: 'No hay invitaciones pendientes.',
+    invite: 'Invitar',
+    inviting: 'Creando el enlace…',
+    inviteTitle: 'Invitar a una persona',
+    inviteBody:
+      'Se crea un enlace de un solo uso que caduca a las 72 horas. Crewboard no envía correos: hazle llegar el enlace tú.',
+    linkTitle: (email: string) => `Enlace para ${email}`,
+    linkBody: 'Cópialo ahora: no se volverá a mostrar. Quien lo tenga puede usarlo con ese correo.',
+    link: 'Enlace de invitación',
+    copy: 'Copiar enlace',
+    copied: 'Copiado',
+    copyFailed: 'No se ha podido copiar. Selecciona el enlace y cópialo.',
+    limit: `Hay demasiadas invitaciones pendientes o personas. El máximo es ${LIMITS.pendingInvitationsPerOrganization} invitaciones y ${LIMITS.membersPerOrganization} personas.`,
+    uncertain:
+      'No llegó la respuesta. Si la invitación se creó, su enlace se ha perdido: vuelve a invitar al mismo correo y el enlace nuevo anulará el anterior.',
+    detail: (role: MemberRole, iso: string, expired: boolean) =>
+      `${ROLES[role]}. ${expired ? 'Caducó' : 'Caduca'} el ${dateTime.format(new Date(iso))}.`,
+    revoke: 'Anular',
+    revokeOf: (email: string) => `Anular la invitación de ${email}`,
+  },
+
+  settings: {
+    title: 'Ajustes del proyecto',
+    board: 'Volver al tablero',
+    details: 'Datos',
+    save: 'Guardar cambios',
+    saving: 'Guardando…',
+    saved: 'Cambios guardados.',
+    changedTitle: 'Alguien cambió estos datos mientras los editabas',
+    changedBody: (name: string, description: string) =>
+      `Ahora son: «${name}»${description ? `, con la descripción «${description}»` : ', sin descripción'}.`,
+    keep: 'Guardar mis cambios encima',
+    take: 'Descartar los míos',
+    conflict: 'El proyecto cambió mientras tanto. Lo hemos vuelto a cargar: compruébalo y repite.',
+    uncertain:
+      'No sabemos si el cambio se hizo: no llegó la respuesta. Hemos vuelto a cargar el proyecto: compruébalo antes de repetir.',
+    columns: 'Columnas',
+    columnsBody:
+      'Cada columna corresponde a un estado, que no se puede cambiar. Cada estado necesita al menos una columna.',
+    columnName: 'Nombre de la columna',
+    columnNameInvalid: `Escribe un nombre de hasta ${LIMITS.columnName} caracteres, en una sola línea.`,
+    kind: 'Estado',
+    addColumn: 'Añadir columna',
+    adding: 'Añadiendo…',
+    addHint: 'Se añade al final. Después puedes subirla.',
+    columnLimit: `El proyecto ha llegado al máximo de ${LIMITS.columnsPerProject} columnas.`,
+    rename: 'Renombrar',
+    renameOf: (name: string) => `Renombrar «${name}»`,
+    cancel: 'Cancelar',
+    up: 'Subir',
+    upOf: (name: string) => `Subir «${name}»`,
+    down: 'Bajar',
+    downOf: (name: string) => `Bajar «${name}»`,
+    remove: 'Borrar',
+    removeOf: (name: string) => `Borrar «${name}»`,
+    removeConfirm: (name: string) => `¿Borrar la columna «${name}»?`,
+    hasTasks: 'Tiene tareas: muévelas para poder borrarla.',
+    lastOfKind: 'Es la única de su estado: no se puede borrar.',
+    archiveTitle: 'Archivar',
+    archiveBody: 'El tablero queda en solo lectura. Se puede volver a activar.',
+    archive: 'Archivar proyecto',
+    archivedBody: 'El proyecto está archivado y no admite cambios.',
+    unarchive: 'Volver a activar',
+  },
+
   form: {
+    limit: `El tablero ha llegado al máximo de ${LIMITS.tasksPerBoard} tareas.`,
     createTitle: 'Nueva tarea',
     editTitle: 'Editar tarea',
     viewTitle: 'Tarea',

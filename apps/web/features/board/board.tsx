@@ -3,8 +3,11 @@
 import { DndContext, type DragMoveEvent, DragOverlay } from '@dnd-kit/core';
 import type { BoardSnapshot, Member, Organization, TaskCard } from '@crewboard/protocol';
 import { Button, type MenuGroup, Notice, PlusIcon } from '@crewboard/ui';
+import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { canManageProjects } from '../../lib/roles';
+import { paths } from '../../lib/routes';
 import { text } from '../../lib/text';
 import { type Arrow, detectSlot, type Slot, useBoardSensors } from './board-dnd';
 import { Card, CardGhost, type CardHandlers } from './card';
@@ -327,14 +330,24 @@ export function Board({ organization, board, loadedAt, members, membersFailed }:
         <h1 className="min-w-0 text-lg font-semibold [overflow-wrap:anywhere]">
           {board.project.name}
         </h1>
-        {readOnlyReason ? (
-          <p className="text-sm text-muted">{readOnlyReason}</p>
-        ) : (
-          <Button variant="primary" onClick={() => setSheet('create')}>
-            <PlusIcon />
-            {text.board.newTask}
-          </Button>
-        )}
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          {canManageProjects(organization.role) ? (
+            <Link
+              href={paths.projectSettings(organization.slug, board.project.id)}
+              className="text-sm font-semibold text-petrol underline-offset-2 hover:underline"
+            >
+              {text.projects.settings}
+            </Link>
+          ) : null}
+          {readOnlyReason ? (
+            <p className="text-sm text-muted">{readOnlyReason}</p>
+          ) : (
+            <Button variant="primary" onClick={() => setSheet('create')}>
+              <PlusIcon />
+              {text.board.newTask}
+            </Button>
+          )}
+        </div>
       </header>
       <FilterBar
         filters={filters}

@@ -9,11 +9,14 @@ import {
 } from '@crewboard/protocol';
 import { Button, Field, Notice, Select, Sheet, TextArea, TextInput } from '@crewboard/ui';
 import { useMutation } from '@tanstack/react-query';
-import { type ReactNode, useState } from 'react';
+import { useState } from 'react';
 import { useApi } from '../../lib/api/context';
-import { ApiError, isSignedOut, NoResponseError } from '../../lib/api/errors';
+import { ApiError, NoResponseError } from '../../lib/api/errors';
 import { queryProblem, useTask } from '../../lib/api/queries';
 import { text } from '../../lib/text';
+import { describeError } from '../shell/errors';
+import { FormSheet } from '../shell/form-sheet';
+import { ChangeProblem } from '../shell/page';
 import {
   changedFields,
   type DraftErrors,
@@ -25,7 +28,6 @@ import {
   updateRequest,
   validateDraft,
 } from './task-form';
-import { describeError } from './use-board-changes';
 
 interface PeopleProps {
   members: readonly Member[] | undefined;
@@ -123,77 +125,6 @@ function TaskFields({ draft, errors, readOnly, members, membersFailed, onChange 
   );
 }
 
-interface FormSheetProps {
-  title: string;
-  dirty: boolean;
-  busy: boolean;
-  onClose: () => void;
-  onSubmit: () => void;
-  notice?: ReactNode;
-  submit: ReactNode;
-  children: ReactNode;
-}
-
-/** Closing with something written asks first, in the same panel. */
-function FormSheet(props: FormSheetProps) {
-  const { title, dirty, busy, onClose, onSubmit, notice, submit, children } = props;
-  const [leaving, setLeaving] = useState(false);
-  const requestClose = () => {
-    if (busy) return;
-    if (dirty) setLeaving(true);
-    else onClose();
-  };
-  return (
-    <Sheet title={title} closeLabel={text.form.close} onRequestClose={requestClose}>
-      <form
-        noValidate
-        className="flex min-h-0 flex-1 flex-col"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (!busy) onSubmit();
-        }}
-      >
-        <div className="grid min-h-0 flex-1 content-start gap-4 overflow-y-auto p-4">
-          {children}
-        </div>
-        <footer className="grid gap-3 border-t border-line p-4">
-          {leaving && dirty ? (
-            <Notice
-              tone="warning"
-              role="alert"
-              title={text.form.discardTitle}
-              actions={
-                <>
-                  <Button onClick={onClose}>{text.form.discard}</Button>
-                  <Button autoFocus variant="primary" onClick={() => setLeaving(false)}>
-                    {text.form.keepEditing}
-                  </Button>
-                </>
-              }
-            />
-          ) : (
-            <>
-              {notice}
-              <div className="flex justify-end gap-2">
-                <Button onClick={requestClose} disabled={busy}>
-                  {text.form.cancel}
-                </Button>
-                {submit}
-              </div>
-            </>
-          )}
-        </footer>
-      </form>
-    </Sheet>
-  );
-}
-
-const ErrorNotice = ({ children }: { children: ReactNode }) => (
-  <Notice tone="error" role="alert">
-    <p>{children}</p>
-  </Notice>
-);
-
 const isAssigneeRefused = (error: unknown): boolean =>
   error instanceof ApiError && error.code === 'assignee_not_member';
 
@@ -204,10 +135,13 @@ const assigneeError = (error: unknown, sent: TaskDraft | undefined, now: TaskDra
     : {};
 
 /** Everything else is about the whole form. */
-const FormError = ({ error }: { error: Error | null }) =>
-  error && !isAssigneeRefused(error) ? (
-    <ErrorNotice>{isSignedOut(error) ? text.form.signedOut : describeError(error)}</ErrorNotice>
-  ) : null;
+const FormError = ({ error }: { error: Error | null }) => (
+  <ChangeProblem
+    error={isAssigneeRefused(error) ? null : error}
+    says={{ limit_reached: text.form.limit }}
+    uncertain={text.form.saveUncertain}
+  />
+);
 
 export interface CreateTaskSheetProps extends PeopleProps {
   orgId: string;
@@ -332,9 +266,11 @@ export function EditTaskSheet(props: EditTaskSheetProps) {
     <Sheet title={text.form.viewTitle} closeLabel={text.form.close} onRequestClose={props.onClose}>
       <div className="p-4">
         {problem ? (
-          <ErrorNotice>
-            {text.form.loadFailed} {describeError(problem)}
-          </ErrorNotice>
+          <Notice tone="error" role="alert">
+            <p>
+              {text.form.loadFailed} {describeError(problem)}
+            </p>
+          </Notice>
         ) : (
           <p role="status" className="text-muted">
             {text.site.loading}
@@ -427,10 +363,6 @@ function EditTaskForm(props: EditTaskSheetProps & { initial: Task }) {
               save.reset();
             }}
           />
-        ) : save.error instanceof NoResponseError ? (
-          <Notice tone="warning" role="alert" title={text.card.uncertain}>
-            <p>{text.form.saveUncertain}</p>
-          </Notice>
         ) : (
           <FormError error={save.error} />
         )

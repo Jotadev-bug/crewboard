@@ -3,9 +3,11 @@ import {
   BoardSnapshotSchema,
   canTransitionTask,
   CreateTaskRequestSchema,
+  InvitationListResponseSchema,
   LIMITS,
   MemberListResponseSchema,
   type MemberRole,
+  MeResponseSchema,
   MoveTaskRequestSchema,
   OrganizationListResponseSchema,
   PROTOCOL_VERSION,
@@ -37,8 +39,10 @@ interface Schema<T> {
   safeParse(value: unknown): { success: true; data: T } | { success: false };
 }
 
+const notSimulated = (): Promise<never> => Promise.reject(new ApiError('not_simulated'));
+
 /**
- * Development stand-in for the API of DEV-005/006, in the memory of this tab. It follows the order of
+ * Development stand-in for the API, in the memory of this tab. It follows the order of
  * checks and the error codes of docs/protocol/rest.md, but it is not the reference: no persistence,
  * no session and no events. Never part of a production build (see app/providers.tsx).
  */
@@ -54,6 +58,41 @@ export class MemoryApi implements CrewboardApi {
     this.#data = structuredClone(data);
     this.#latencyMs = latencyMs;
   }
+
+  /** The first person of the demo. */
+  getMe(signal?: AbortSignal) {
+    return this.#read(signal, MeResponseSchema, () => {
+      const { userId, displayName, email } = this.#data.members[0]!;
+      return { user: { id: userId, displayName, email: email ?? 'demo@example.test' } };
+    });
+  }
+
+  listInvitations(orgId: string, signal?: AbortSignal) {
+    return this.#read(signal, InvitationListResponseSchema, () => {
+      this.#authorize(orgId, 'member');
+      return { invitations: [] };
+    });
+  }
+
+  // The demo is about the board. The rest is only in the API, and the page says so.
+  register = notSimulated;
+  signIn = notSimulated;
+  signOut = notSimulated;
+  changePassword = notSimulated;
+  revokeSessions = notSimulated;
+  resetPassword = notSimulated;
+  previewInvitation = notSimulated;
+  acceptInvitation = notSimulated;
+  updateMember = notSimulated;
+  removeMember = notSimulated;
+  createInvitation = notSimulated;
+  revokeInvitation = notSimulated;
+  createProject = notSimulated;
+  updateProject = notSimulated;
+  createColumn = notSimulated;
+  renameColumn = notSimulated;
+  reorderColumns = notSimulated;
+  deleteColumn = notSimulated;
 
   listOrganizations(signal?: AbortSignal) {
     return this.#read(signal, OrganizationListResponseSchema, () => ({

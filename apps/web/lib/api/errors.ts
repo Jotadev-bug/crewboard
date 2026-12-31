@@ -6,6 +6,8 @@ export class ApiError extends Error {
   constructor(
     readonly code: ErrorCode | (string & {}),
     readonly requestId: string | null = null,
+    /** Seconds to wait, when the API says so (`rate_limited`). */
+    readonly retryAfter: number | null = null,
   ) {
     super(code);
   }
@@ -32,5 +34,13 @@ export const isConflict = (error: unknown): boolean =>
   ['version_conflict', 'stale_neighbors', 'resource_archived', 'not_found'].includes(error.code);
 
 /** 1 s, then double up to 30 s, spread at random so that clients do not come back all at once. */
-export const retryDelay = (failures: number): number =>
-  Math.min(1_000 * 2 ** failures, 30_000) * (0.75 + Math.random() / 2);
+export const retryDelay = (failures: number, error?: unknown): number => {
+  const asked = error instanceof ApiError ? (error.retryAfter ?? 0) * 1_000 : 0;
+  return Math.max(asked, Math.min(1_000 * 2 ** failures, 30_000) * (0.75 + Math.random() / 2));
+};
+
+/** Nobody knows whether the change was made. */
+export const isUncertain = (error: unknown): boolean => error instanceof NoResponseError;
+
+export const hasCode = (error: unknown, ...codes: ErrorCode[]): error is ApiError =>
+  error instanceof ApiError && (codes as string[]).includes(error.code);

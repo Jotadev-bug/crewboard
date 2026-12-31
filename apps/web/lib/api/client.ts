@@ -1,23 +1,93 @@
 import type {
   BoardSnapshot,
+  ChangePasswordRequest,
+  CreateColumnRequest,
+  CreateInvitationRequest,
+  CreateInvitationResponse,
+  CreateProjectRequest,
   CreateTaskRequest,
+  DeleteColumnRequest,
+  InvitationListResponse,
+  InvitationPreviewResponse,
+  InvitationTokenRequest,
   MemberListResponse,
+  MemberResponse,
+  MeResponse,
   MoveTaskRequest,
   OrganizationListResponse,
+  OrganizationResponse,
   ProjectListResponse,
+  ProjectResponse,
+  RegisterRequest,
+  RemoveMemberRequest,
+  RenameColumnRequest,
+  ReorderColumnsRequest,
+  ResetPasswordRequest,
+  SignInRequest,
   TaskResponse,
+  UpdateMemberRequest,
+  UpdateProjectRequest,
   UpdateTaskRequest,
 } from '@crewboard/protocol';
 
 /**
- * What the board needs from the API, one method per route of docs/protocol/rest.md. Components only
+ * What the pages need from the API, one method per route of docs/protocol/rest.md. Components only
  * know this interface. An implementation validates every answer with its schema and rejects with
  * ApiError, or with NoResponseError if it cannot know what happened.
  */
 export interface CrewboardApi {
+  getMe(signal?: AbortSignal): Promise<MeResponse>;
+  register(body: RegisterRequest): Promise<MeResponse>;
+  signIn(body: SignInRequest): Promise<MeResponse>;
+  signOut(): Promise<void>;
+  changePassword(body: ChangePasswordRequest): Promise<void>;
+  revokeSessions(): Promise<void>;
+  resetPassword(body: ResetPasswordRequest): Promise<void>;
+
+  previewInvitation(
+    body: InvitationTokenRequest,
+    signal?: AbortSignal,
+  ): Promise<InvitationPreviewResponse>;
+  acceptInvitation(body: InvitationTokenRequest): Promise<OrganizationResponse>;
+
   listOrganizations(signal?: AbortSignal): Promise<OrganizationListResponse>;
-  listProjects(orgId: string, signal?: AbortSignal): Promise<ProjectListResponse>;
   listMembers(orgId: string, signal?: AbortSignal): Promise<MemberListResponse>;
+  updateMember(orgId: string, userId: string, body: UpdateMemberRequest): Promise<MemberResponse>;
+  removeMember(orgId: string, userId: string, body: RemoveMemberRequest): Promise<void>;
+  listInvitations(orgId: string, signal?: AbortSignal): Promise<InvitationListResponse>;
+  createInvitation(orgId: string, body: CreateInvitationRequest): Promise<CreateInvitationResponse>;
+  revokeInvitation(orgId: string, invitationId: string): Promise<void>;
+
+  listProjects(orgId: string, signal?: AbortSignal): Promise<ProjectListResponse>;
+  createProject(orgId: string, body: CreateProjectRequest): Promise<ProjectResponse>;
+  updateProject(
+    orgId: string,
+    projectId: string,
+    body: UpdateProjectRequest,
+  ): Promise<ProjectResponse>;
+  createColumn(
+    orgId: string,
+    projectId: string,
+    body: CreateColumnRequest,
+  ): Promise<ProjectResponse>;
+  renameColumn(
+    orgId: string,
+    projectId: string,
+    columnId: string,
+    body: RenameColumnRequest,
+  ): Promise<ProjectResponse>;
+  reorderColumns(
+    orgId: string,
+    projectId: string,
+    body: ReorderColumnsRequest,
+  ): Promise<ProjectResponse>;
+  deleteColumn(
+    orgId: string,
+    projectId: string,
+    columnId: string,
+    body: DeleteColumnRequest,
+  ): Promise<ProjectResponse>;
+
   getBoard(orgId: string, projectId: string, signal?: AbortSignal): Promise<BoardSnapshot>;
   getTask(orgId: string, taskId: string, signal?: AbortSignal): Promise<TaskResponse>;
   createTask(orgId: string, projectId: string, body: CreateTaskRequest): Promise<TaskResponse>;

@@ -3,9 +3,10 @@
 import { type BoardSnapshot, PROTOCOL_VERSION, type Task } from '@crewboard/protocol';
 import { useMutation, useMutationState, useQueryClient } from '@tanstack/react-query';
 import { useApi } from '../../lib/api/context';
-import { ApiError, isConflict, NoResponseError } from '../../lib/api/errors';
+import { isConflict, NoResponseError } from '../../lib/api/errors';
 import { queryKeys } from '../../lib/api/queries';
 import { text } from '../../lib/text';
+import { describeError } from '../shell/errors';
 import { applyMove, type Move, withTask } from './model';
 import { useBoardNotices } from './notices';
 
@@ -14,13 +15,6 @@ interface MoveVariables extends Move {
   /** The version the person saw. */
   expectedVersion: number;
 }
-
-export const describeError = (error: unknown): string =>
-  error instanceof ApiError
-    ? text.error.byCode(error.code)
-    : error instanceof NoResponseError
-      ? text.error.noResponse
-      : text.error.unexpected;
 
 export function useBoardChanges(orgId: string, board: BoardSnapshot, loadedAt: number) {
   const api = useApi();
@@ -78,10 +72,6 @@ export function useBoardChanges(orgId: string, board: BoardSnapshot, loadedAt: n
       const lost = error instanceof NoResponseError;
       const failedAt = lastLoad();
       if (lost) markUncertain(taskId, failedAt);
-      // The role shown may be out of date.
-      if (error instanceof ApiError && error.code === 'forbidden') {
-        void queryClient.invalidateQueries({ queryKey: queryKeys.organizations });
-      }
       report({
         project,
         title: lost ? text.change.uncertainTitle(title) : text.change.moveFailed(title),

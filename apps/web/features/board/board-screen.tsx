@@ -1,59 +1,41 @@
 'use client';
 
 import type { Organization } from '@crewboard/protocol';
-import { Button, Notice, Sheet } from '@crewboard/ui';
-import type { UseQueryResult } from '@tanstack/react-query';
+import { Sheet } from '@crewboard/ui';
 import { type ReactNode, useEffect, useState } from 'react';
-import { ApiError, isSignedOut, isTemporary } from '../../lib/api/errors';
+import { isSignedOut } from '../../lib/api/errors';
 import {
   queryProblem,
   useBoard,
   useConnectionLost,
   useMembers,
-  useOrganizations,
   useProjects,
 } from '../../lib/api/queries';
 import { text } from '../../lib/text';
+import { OrganizationGate } from '../shell/organization-gate';
+import { keepsData, LoadFailure, SiteHeader, StaleNotice } from '../shell/page';
 import { Board } from './board';
 import { ProblemList } from './notices';
 import { ProjectNav } from './project-nav';
-import { describeError } from './use-board-changes';
 
 export interface BoardScreenProps {
   slug: string;
   projectId: string;
 }
 
-/** The data on screen is still worth showing, as old. */
-const keepsData = (problem: Error) => isTemporary(problem) || isSignedOut(problem);
-
 export function BoardScreen({ slug, projectId }: BoardScreenProps) {
-  const organizations = useOrganizations();
-  const problem = queryProblem(organizations);
-  const organization = organizations.data?.find((candidate) => candidate.slug === slug);
-
-  if (organization && (!problem || keepsData(problem))) {
-    return <Workspace organization={organization} projectId={projectId} />;
-  }
   return (
-    <TopBar>
-      <main className="flex min-h-0 flex-1 flex-col">
+    <OrganizationGate
+      slug={slug}
+      loading={<BoardSkeleton />}
+      notices={
         <Notices>
           <ProblemList board={null} />
         </Notices>
-        {problem && (!organizations.data || !isTemporary(problem)) ? (
-          <LoadFailure query={organizations} problem={problem} />
-        ) : !organizations.data ? (
-          <BoardSkeleton />
-        ) : organizations.data.length === 0 ? (
-          <Message title={text.load.noOrganizationsTitle}>{text.load.noOrganizationsBody}</Message>
-        ) : (
-          <Message title={text.load.organizationMissingTitle}>
-            {text.load.organizationMissingBody}
-          </Message>
-        )}
-      </main>
-    </TopBar>
+      }
+    >
+      {(organization) => <Workspace organization={organization} projectId={projectId} />}
+    </OrganizationGate>
   );
 }
 
@@ -75,18 +57,19 @@ function Workspace({ organization, projectId }: { organization: Organization; pr
   }, [projectName]);
 
   return (
-    <TopBar
-      organization={organization.name}
-      actions={
-        <button
-          type="button"
-          onClick={() => setListOpen(true)}
-          className="min-h-8 rounded-sm border border-white/50 px-2.5 text-sm md:hidden"
-        >
-          {text.projects.title}
-        </button>
-      }
-    >
+    <>
+      <SiteHeader
+        organization={organization}
+        actions={
+          <button
+            type="button"
+            onClick={() => setListOpen(true)}
+            className="min-h-8 rounded-sm border border-white/50 px-2.5 text-sm md:hidden"
+          >
+            {text.projects.title}
+          </button>
+        }
+      />
       <div className="flex min-h-0 flex-1">
         <nav
           aria-labelledby="projects-title"
@@ -99,19 +82,7 @@ function Workspace({ organization, projectId }: { organization: Organization; pr
         </nav>
         <main className="flex min-w-0 flex-1 flex-col">
           <Notices>
-            {shown && (signedOut || lost) ? (
-              <Notice
-                tone="warning"
-                title={signedOut ? text.load.signedOutTitle : text.connection.title}
-                actions={<RetryButton query={board} />}
-              >
-                <p>
-                  {signedOut
-                    ? text.load.signedOutStale(board.dataUpdatedAt)
-                    : text.connection.stale(board.dataUpdatedAt)}
-                </p>
-              </Notice>
-            ) : null}
+            {shown ? <StaleNotice query={board} /> : null}
             <ProblemList board={shown ? { projectId, loadedAt: board.dataUpdatedAt } : null} />
           </Notices>
           {problem && !shown ? (
@@ -152,29 +123,6 @@ function Workspace({ organization, projectId }: { organization: Organization; pr
           </nav>
         </Sheet>
       ) : null}
-    </TopBar>
-  );
-}
-
-function TopBar({
-  organization,
-  actions,
-  children,
-}: {
-  organization?: string;
-  actions?: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <>
-      <header className="on-petrol flex min-h-11 items-center justify-between gap-4 bg-petrol px-4 text-white">
-        <p className="flex min-w-0 items-baseline gap-3">
-          <span className="font-semibold tracking-tight">{text.site.name}</span>
-          <span className="truncate text-sm text-white/80">{organization}</span>
-        </p>
-        {actions}
-      </header>
-      {children}
     </>
   );
 }
@@ -182,58 +130,6 @@ function TopBar({
 const Notices = ({ children }: { children: ReactNode }) => (
   <div className="mx-4 mt-3 grid gap-2 empty:hidden">{children}</div>
 );
-
-function RetryButton({ query }: { query: UseQueryResult<unknown> }) {
-  return (
-    <Button onClick={() => void query.refetch({ cancelRefetch: true })}>{text.error.retry}</Button>
-  );
-}
-
-function LoadFailure({
-  query,
-  problem,
-  project = false,
-}: {
-  query: UseQueryResult<unknown>;
-  problem: Error;
-  project?: boolean;
-}) {
-  const code = problem instanceof ApiError ? problem.code : null;
-  if (isSignedOut(problem)) {
-    return <Message title={text.load.signedOutTitle}>{text.load.signedOutBody}</Message>;
-  }
-  if (code === 'not_found' && project) {
-    return <Message title={text.load.projectMissingTitle}>{text.load.projectMissingBody}</Message>;
-  }
-  return (
-    <Message title={text.load.failedTitle} alert action={<RetryButton query={query} />}>
-      {describeError(problem)} {isTemporary(problem) ? text.load.retrying : null}{' '}
-      {problem instanceof ApiError && problem.requestId
-        ? text.error.reference(problem.requestId)
-        : null}
-    </Message>
-  );
-}
-
-function Message({
-  title,
-  alert = false,
-  action,
-  children,
-}: {
-  title: string;
-  alert?: boolean;
-  action?: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <div role={alert ? 'alert' : undefined} className="grid max-w-xl justify-items-start gap-3 p-6">
-      <h1 className="text-lg font-semibold">{title}</h1>
-      <p>{children}</p>
-      {action}
-    </div>
-  );
-}
 
 /** Same shape as the board, without inventing content. */
 function BoardSkeleton() {

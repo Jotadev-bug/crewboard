@@ -4,7 +4,7 @@ import type { Project } from '@crewboard/protocol';
 import { cx } from '@crewboard/ui';
 import type { UseQueryResult } from '@tanstack/react-query';
 import Link from 'next/link';
-import { boardPath } from '../../lib/routes';
+import { boardPath, paths } from '../../lib/routes';
 import { queryProblem } from '../../lib/api/queries';
 import { text } from '../../lib/text';
 
@@ -57,6 +57,13 @@ export function ProjectNav({ slug, currentId, projects, onNavigate }: ProjectNav
           <ul>{archived.map(link)}</ul>
         </details>
       ) : null}
+      <Link
+        href={paths.projects(slug)}
+        {...(onNavigate ? { onNavigate } : {})}
+        className="mt-3 block px-4 py-1 text-sm text-petrol hover:underline"
+      >
+        {text.projects.all}
+      </Link>
     </>
   );
 }
