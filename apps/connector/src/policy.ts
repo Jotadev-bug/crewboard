@@ -62,7 +62,10 @@ export interface PolicyInput {
     externalSessionId: string;
   }) => string | null;
   /** Recent launches of this connector that may be at work and are not among these sessions. */
-  unlistedLaunches: (adapterType: string, sessions: readonly RuntimeSession[]) => number;
+  unlistedLaunches: (
+    adapterType: string,
+    sessions: readonly Pick<RuntimeSession, 'externalId'>[],
+  ) => number;
 }
 
 /** One whose state is not known may be at work. */
@@ -111,11 +114,20 @@ export async function decide(
     if (!control.agentTypes.includes(command.payload.agentType)) {
       return reject('agent_type_not_allowed');
     }
+  }
+  // A message puts an agent to work as much as a launch, unless it already was.
+  if (command.kind !== 'cancel_agent') {
     try {
       const { sessions, omissions } = await readInventory(adapter);
+      const target = command.kind === 'send_message' ? command.payload.externalSessionId : null;
+      if (sessions.some((session) => session.externalId === target && mayBeAtWork(session))) {
+        return { accepted: true, command, adapter, repositoryRef };
+      }
       // Some are missing, so they cannot be counted.
       if (omissions.length > 0) return reject('adapter_unavailable');
-      const active = sessions.filter(mayBeAtWork).length + unlistedLaunches(adapter.id, sessions);
+      // The one that gets the message does not count against itself.
+      const known = target === null ? sessions : [...sessions, { externalId: target }];
+      const active = sessions.filter(mayBeAtWork).length + unlistedLaunches(adapter.id, known);
       if (active >= (config.maxActiveAgents ?? DEFAULT_MAX_ACTIVE_AGENTS)) {
         return reject('concurrency_limit');
       }

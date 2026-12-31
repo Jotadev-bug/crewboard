@@ -17,6 +17,7 @@ import { adapterContractCases } from '@crewboard/adapter-core/contract-tests';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { HerdrAdapter, type HerdrAdapterOptions } from '../src/index.js';
 import { runCommand } from '../src/process.js';
+import { isInside, isRepositoryRoot, refusesEmbeddedRepositories } from '../src/worktree.js';
 import { FakeHerdr, ok, recorded, refusal } from './fake-herdr.js';
 
 // Herdr is a fake and Git is the real one, on temporary repositories.
@@ -266,6 +267,61 @@ describe('launch', () => {
     expect(herdr.agents).toEqual([]);
   });
 
+  it('needs the root of a repository, because a worktree has all of it', async () => {
+    const subfolder = join(repository, 'packages');
+    mkdirSync(subfolder);
+    expect(await isRepositoryRoot(GIT, repository)).toBe(true);
+    for (const path of [subfolder, join(repository, '.git'), base]) {
+      expect(await isRepositoryRoot(GIT, path)).toBe(false);
+      const { adapter, herdr } = setUp({ repositories: [{ localRef: 'demo', path }] });
+      failsWith('operation_failed', 'none')(await rejected(adapter.launch(INPUT)));
+      expect(herdr.named('workspace create')).toEqual([]);
+    }
+    expect(git(repository, 'branch', '--list', 'crewboard/*')).toBe('');
+  });
+
+  it('does not open a terminal where a file could be taken for Claude', async () => {
+    writeFileSync(join(repository, 'CLAUDE.md'), '');
+    git(repository, 'add', '.');
+    git(repository, 'commit', '-qm', 'docs');
+    await started();
+    writeFileSync(join(repository, 'claude.EXE'), '');
+    git(repository, 'add', '.');
+    git(repository, 'commit', '-qm', 'program');
+    const { adapter, herdr } = setUp();
+    const input = { ...INPUT, operationId: 'operation-2' };
+    failsWith('operation_failed', 'none')(await rejected(adapter.launch(input)));
+    expect(herdr.named('workspace create')).toEqual([]);
+  });
+
+  it('closes its pane if the program is one of the worktree', async () => {
+    const { adapter, herdr } = setUp();
+    herdr.intercept = (args) => {
+      const [agent] = herdr.agents;
+      if (args[1] === 'process-info' && agent) {
+        agent.argv[0] = join(herdr.panes.get(agent.paneId)?.cwd ?? '', 'bin', 'claude.exe');
+      }
+      return null;
+    };
+    failsWith('permission_denied', 'unknown')(await rejected(adapter.launch(INPUT)));
+    expect(herdr.agents).toEqual([]);
+    expect(isInside(base, './claude')).toBe(true);
+    expect(isInside(base, 'claude')).toBe(false);
+    expect(isInside(base, process.execPath)).toBe(false);
+  });
+
+  it('has a limit of open agents, at work or not', async () => {
+    const { adapter, agent, id } = await started({ maxOpen: 1 });
+    const again = (operationId: string) => adapter.launch({ ...INPUT, operationId });
+    agent.status = 'done';
+    // Herdr restored it: it cannot be used, but it is there.
+    agent.terminalId = 'term_new';
+    failsWith('operation_failed', 'none')(await rejected(again('operation-2')));
+    agent.terminalId = `term_${agent.paneId}`;
+    await adapter.cancel({ externalSessionId: id, operationId: 'o' });
+    expect((await again('operation-3')).outcome).toBe('started');
+  });
+
   it('fails without effect if the agent was certainly not started', async () => {
     const attempt = async (input: Partial<LaunchInput>, intercept: FakeHerdr['intercept']) => {
       const { herdr, adapter } = setUp();
@@ -294,6 +350,53 @@ describe('launch', () => {
     );
     rmSync(join(repository, '.git', 'HEAD'));
     failsWith('operation_failed', 'none')(await attempt({ operationId: 'c' }, () => null));
+  });
+});
+
+describe('reviewing with Git what an agent wrote', () => {
+  /** Git runs `fsmonitor` when it reads the state of a folder that looks like a repository. */
+  const plant = (worktree: string) => {
+    const proof = join(base, 'planted-ran').replaceAll('\\', '/');
+    const planted = join(worktree, 'docs');
+    for (const folder of ['objects', 'refs']) mkdirSync(join(planted, folder), { recursive: true });
+    writeFileSync(join(planted, 'HEAD'), 'ref: refs/heads/main\n');
+    writeFileSync(
+      join(planted, 'config'),
+      `[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = .\n\tfsmonitor = "echo ran > '${proof}'; false"\n`,
+    );
+    return { planted, ran: () => existsSync(proof) };
+  };
+
+  it('is only safe inside its folders with safe.bareRepository', async () => {
+    const { worktree } = await started();
+    const { planted, ran } = plant(worktree);
+    git(worktree, 'status');
+    expect(() => git(planted, '-c', 'safe.bareRepository=explicit', 'status')).toThrow();
+    expect(ran()).toBe(false);
+    // If this stops being true, Git fixed it and the warning is not needed.
+    git(planted, '-c', 'safe.bareRepository=all', 'status');
+    expect(ran()).toBe(true);
+  });
+
+  it('knows whether it is set', async () => {
+    const answers = (stdout: string) =>
+      refusesEmbeddedRepositories(GIT, async () => ({ exitCode: 0, stdout, stderr: '' }));
+    expect(await answers('explicit\n')).toBe(true);
+    expect(await answers('all\n')).toBe(false);
+    expect(await answers('')).toBe(false);
+  });
+
+  it('does not show what is ignored, unless it is asked for', async () => {
+    writeFileSync(join(repository, '.gitignore'), 'dist/\n');
+    git(repository, 'add', '.');
+    git(repository, 'commit', '-qm', 'ignore');
+    const { worktree } = await started();
+    mkdirSync(join(worktree, 'dist'));
+    writeFileSync(join(worktree, 'dist', 'index.js'), '');
+    expect(git(worktree, 'status', '--porcelain')).toBe('');
+    const all = git(worktree, 'status', '--porcelain', '--ignored');
+    expect(all).toContain('!! dist/');
+    expect(all).toContain('!! .crewboard-');
   });
 });
 

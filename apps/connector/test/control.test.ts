@@ -142,6 +142,15 @@ describe('accepting an order', () => {
     expect(await check({ kind: 'launch_agent' })).toBeNull();
   });
 
+  it('counts the agents at work before a message, unless it goes to one of them', async () => {
+    const [target, other] = [session('s-1', 'done'), session('a', 'working')];
+    expect(await check(message(), {}, { sessions: [target] })).toBe('demo');
+    expect(await check(message(), {}, { sessions: [target, other] })).toBe('concurrency_limit');
+    expect(await check(message(), {}, { sessions: [session('s-1', 'working'), other] })).toBe(
+      'demo',
+    );
+  });
+
   it('does not control a version of the runtime that was not tested', async () => {
     const mock = new MockAdapter({ capabilities: ALL });
     vi.spyOn(mock, 'probe').mockResolvedValue({

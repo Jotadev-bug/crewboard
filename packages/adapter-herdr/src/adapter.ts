@@ -14,10 +14,10 @@ import {
   type SessionInventory,
 } from '@crewboard/adapter-core';
 import { AdapterUnavailableReasonSchema } from '@crewboard/protocol';
-import { herdrCli, refusedWith, withoutEffect, type HerdrAgent } from './herdr.js';
+import { herdrCli, READ_MS, refusedWith, withoutEffect, type HerdrAgent } from './herdr.js';
 import { runCommand, type RunCommand } from './process.js';
 import { openRegistry, type Launch } from './registry.js';
-import { createWorktree, leaveMessage } from './worktree.js';
+import { createWorktree, hasClaude, isInside, isRepositoryRoot, leaveMessage } from './worktree.js';
 
 export interface HerdrRepository {
   localRef: string;
@@ -31,8 +31,10 @@ export interface HerdrAdapterOptions {
   git: string;
   /** Model of the agents. Without it, the one Claude Code uses by default. */
   model?: string | undefined;
+  /** No agent is launched while this many of ours are open, at work or not. */
+  maxOpen?: number | undefined;
   repositories: readonly HerdrRepository[];
-  /** Folder for the worktrees of the agents. Not one that holds secrets. */
+  /** Private folder for the worktrees of the agents. Not one that holds secrets. */
   worktrees: string;
   /** File, in a private folder, that remembers which agents are ours. */
   registry: string;
@@ -47,6 +49,8 @@ export interface HerdrAdapterEnvironment {
 
 /** One entry per directory in `fixtures/`. */
 const TESTED = new Set(['0.9.5/win32']);
+
+const DEFAULT_MAX_OPEN = 10;
 
 /** How long an agent that was cancelled is still listed, so that its end is seen. */
 const CLOSED_LISTED_MS = 24 * 60 * 60_000;
@@ -199,6 +203,10 @@ export class HerdrAdapter implements AgentAdapter {
     if (previous) return resultOf(previous);
 
     const launch = await this.#prepare(async () => {
+      await this.#assertRoom();
+      if (!(await isRepositoryRoot(git, repository.path, this.#environment.run))) {
+        throw new AdapterError('operation_failed', 'none');
+      }
       const worktree = join(worktrees, name);
       const branch = `crewboard/${name}`;
       await createWorktree(this.#environment.run, git, {
@@ -206,6 +214,7 @@ export class HerdrAdapter implements AgentAdapter {
         folder: worktree,
         branch,
       });
+      if (await hasClaude(worktree)) throw new AdapterError('operation_failed', 'none');
       const file = await leaveMessage(
         worktree,
         `# ${input.taskTitle}\n\n${input.taskInstructions}\n`,
@@ -314,6 +323,21 @@ export class HerdrAdapter implements AgentAdapter {
     );
   }
 
+  /** Counts by name: one that Herdr restored is no longer ours to use, but it is still open. */
+  async #assertRoom(): Promise<void> {
+    const { agents, invalid } = await this.#herdr.agents(READ_MS);
+    const names = new Set(
+      this.#registry
+        .all()
+        .filter(({ closedAt }) => closedAt === undefined)
+        .map(({ name }) => name),
+    );
+    const open = agents.filter(({ name }) => name !== undefined && names.has(name)).length;
+    if (open + invalid >= (this.#options.maxOpen ?? DEFAULT_MAX_OPEN)) {
+      throw new AdapterError('operation_failed', 'none');
+    }
+  }
+
   /** What comes before the effect. Files and a branch may be left behind, but no agent. */
   async #prepare<T>(work: () => Promise<T>): Promise<T> {
     try {
@@ -340,8 +364,10 @@ export class HerdrAdapter implements AgentAdapter {
       throw error;
     }
     if (!isIn(launch, agent)) return 'other';
-    const running = await this.#herdr.argumentsIn(launch.paneId);
-    return running.some((args) => equal(args, launch.args)) ? agent : 'other';
+    const running = await this.#herdr.commandsIn(launch.paneId);
+    const isOurs = ([program = '', ...args]: string[]) =>
+      equal(args, launch.args) && !isInside(launch.worktree, program);
+    return running.some(isOurs) ? agent : 'other';
   }
 
   async #ours(name: string): Promise<{ launch: Launch; agent: HerdrAgent }> {

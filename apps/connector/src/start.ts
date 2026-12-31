@@ -10,7 +10,13 @@ import {
   type HostMode,
   type SessionInventory,
 } from '@crewboard/protocol';
-import { collectInventory, contentOf, onlyPublished, statusOf } from './adapters.js';
+import {
+  collectInventory,
+  contentOf,
+  onlyPublished,
+  statusOf,
+  worktreesFolder,
+} from './adapters.js';
 import { RequestError, sendHeartbeat, sendInventory } from './client.js';
 import { commandLoop } from './commands.js';
 import { configFile, describeControl, readConfig } from './config.js';
@@ -24,7 +30,7 @@ import {
 import { Device } from './device.js';
 import { ConnectorError } from './errors.js';
 import { allowedKinds, controlOf } from './policy.js';
-import { assertPrivate } from './private-folder.js';
+import { assertPrivate, preparePrivateFolder } from './private-folder.js';
 import { Activity, pause, retryDelay, type Session, type Timing } from './session.js';
 import { lockControl, openStore } from './store.js';
 
@@ -254,6 +260,8 @@ export async function start(
     );
   }
   const adapters = context.createAdapters(config, folder);
+  // It has the instructions of the tasks and what the agents write.
+  if (mode === 'control' && config.herdr) await preparePrivateFolder(worktreesFolder(folder));
   // Two connectors would take the orders of the other for interrupted ones.
   const unlock = mode === 'control' ? lockControl(folder) : null;
 

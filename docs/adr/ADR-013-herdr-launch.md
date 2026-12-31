@@ -14,13 +14,14 @@ Orca no permite lanzar un agente con permisos restringidos (ADR-005). Herdr sí:
 
 1. **El texto remoto nunca pasa por la terminal ni por un argumento.** Va a `.crewboard-<azar>/message.md`, dentro del worktree del agente. Lo que se envía es una frase fija que pide leerlo y trabajar en la raíz del repositorio; sin lo segundo, el agente escribía junto al mensaje, donde Git lo ignora. La carpeta es nueva en cada mensaje, así que no se sigue nada que el agente dejara allí, y lleva un `.gitignore` con `*`, para que `git add -A` no la incluya.
 2. **Permisos fijos: leer y editar en su carpeta.** `--permission-mode acceptEdits --restricted --setting-sources "" --strict-mcp-config --tools "Read,Write,Edit"`. Sin shell, red, MCP ni ajustes o hooks del usuario o del repositorio. No hay opción para cambiarlos. El dueño solo puede elegir el modelo.
-3. **Se verifican.** Tras lanzar, y antes de cada mensaje o cancelación, se comparan los argumentos del proceso (`pane process-info`) con los pedidos, que incluyen un id de sesión que solo conoce el conector. Si al lanzar no coinciden, se cierra ese panel y el resultado es `unknown`.
-4. **Un worktree y una rama por lanzamiento** (`crewboard/cb-…`), desde el commit que el dueño tenga abierto, en `<carpeta del conector>-worktrees`: fuera de la carpeta de la credencial. Los crea Git con los hooks desactivados; `herdr worktree create` los ejecuta. Después el conector no vuelve a ejecutar Git ni nada en esa carpeta, y no la borra.
-5. **Solo lo suyo.** `herdr.json` recuerda qué lanzó. Un agente es nuestro si coinciden nombre, panel y terminal. Los demás ni se publican ni se tocan. Si Herdr se reinicia, los restaura en otra terminal y dejan de ser nuestros.
+3. **Se verifican.** Tras lanzar, y antes de cada mensaje o cancelación, se comparan los argumentos del proceso (`pane process-info`) con los pedidos, que incluyen un id de sesión que solo conoce el conector. El programa no puede ser un archivo del worktree, y no se lanza si en su raíz hay un `claude` ejecutable: `cmd.exe` lo preferiría al del PATH. Si al lanzar no coinciden, se cierra ese panel y el resultado es `unknown`.
+4. **Un worktree y una rama por lanzamiento** (`crewboard/cb-…`), desde el commit que el dueño tenga abierto, en `<carpeta del conector>-worktrees`: fuera de la carpeta de la credencial y con los mismos permisos privados. El repositorio configurado tiene que ser la raíz de uno de Git: un worktree lo trae entero. Los crea Git con los hooks desactivados; `herdr worktree create` los ejecuta. Después el conector no vuelve a ejecutar Git ni nada en esa carpeta, y no la borra.
+5. **Solo lo suyo.** `herdr.json` recuerda qué lanzó. Un agente es nuestro si coinciden nombre, panel y terminal. Los demás ni se publican ni se tocan. Si Herdr se reinicia, los restaura en otra terminal y dejan de ser nuestros, aunque cuentan para el tope.
 6. **Nunca se responde a un aviso.** Si Claude pide confianza en el repositorio o un permiso, la sesión queda en `waiting_input` hasta que el dueño conteste en Herdr. La primera frase es un argumento del lanzamiento: espera detrás del aviso y no hay que reenviarla. No se envían mensajes a un agente que espera o cuyo estado no se conoce.
 7. **Cancelar cierra su panel** y comprueba que ya no existe. `Escape` no sirve: contestaría a un aviso y dejaría el agente vivo. El trabajo queda en el worktree.
 8. **No se lee la terminal** ni se usa `agent read`.
-9. **Ante la duda, `unknown`.** Solo es `failed` si es seguro que no se lanzó. No se reintenta nada.
+9. **Dos topes.** `maxActiveAgents` cuenta los ocupados, al lanzar y al escribir a uno parado. `maxOpen`, 10 por defecto, cuenta en Herdr los lanzados y sin cerrar, trabajen o no; al superarlo el lanzamiento falla sin efecto.
+10. **Ante la duda, `unknown`.** Solo es `failed` si es seguro que no se lanzó. No se reintenta nada.
 
 ### Estados
 
@@ -28,7 +29,7 @@ Orca no permite lanzar un agente con permisos restringidos (ADR-005). Herdr sí:
 |---|---|---|
 | `blocked` | `waiting_input` | Observado, con el aviso de confianza |
 | `working`, `done` | El mismo | Observado |
-| `idle` | `idle` | Documentado por Herdr: es `done` cuando el dueño ya lo ha visto |
+| `idle` | `idle` | Observado antes del primer turno. Según Herdr, también es un `done` que el dueño ya ha visto |
 | Otro | `unknown` | – |
 | Panel cerrado por una cancelación | `done`, con `cancelled` si estaba ocupado, durante 24 h | Observado |
 
@@ -62,10 +63,14 @@ Por decidir: cómo se representan los hijos como runs (ADR-008), si se cancelan 
 - El dueño tiene que haber confiado antes en el repositorio en Claude Code. Si no, el primer lanzamiento espera.
 - No es un sandbox: el límite lo aplica Claude Code, con el usuario del dueño. `CLAUDE.md` del repositorio puede influir en el agente, no en sus herramientas.
 - **Los archivos que escribe son código no revisado.** Quien ejecute algo en ese worktree lo ejecuta con sus permisos.
+- **Revisar con Git también puede ejecutar código.** El agente puede escribir en una subcarpeta un repositorio falso cuya configuración ejecuta una orden (`core.fsmonitor`) con un `git status` dentro de ella. Comprobado; lo evita `safe.bareRepository=explicit`, que el conector recomienda y no cambia, porque es la configuración del dueño.
+- Lo que Git ignora no sale en la revisión. El README pide `git status --ignored` y ejecutar lo revisado en otro checkout.
 - El panel abre el shell del dueño y Herdr puede consultar Git en el worktree. Ambos quedan fuera del control del conector.
 - Entre comprobar el estado y escribir pasan milisegundos. Herdr rechaza el envío si reconoce un aviso; uno que no reconociera recibiría la frase fija y un Intro.
-- El límite de agentes solo cuenta, en Herdr, los que lanzó el conector.
-- Un repositorio que tarda más de 25 s en crear el worktree no se puede usar.
+- Si el dueño dejó texto a medio escribir en el panel, la frase fija se envía detrás de él. Comprobado: si ese texto empieza por `!`, se ejecuta como orden, con la frase como argumento. El conector no lo detecta, porque no lee la terminal.
+- **Riesgo sin comprobar:** tras reiniciarse, Herdr podría reanudar un agente sin sus restricciones. El conector no le escribe ni lo cierra, porque ya no es suyo; tiene que cerrarlo el dueño.
+- El límite de agentes ocupados solo cuenta, en Herdr, los que lanzó el conector.
+- Un repositorio que tarda más de 20 s en crear el worktree no se puede usar.
 - Los worktrees y ramas se acumulan hasta que el dueño los borra.
 
 **Se revisa si** cambia la versión de Herdr, si Claude Code cambia estas opciones o si se prueba en Linux o macOS.

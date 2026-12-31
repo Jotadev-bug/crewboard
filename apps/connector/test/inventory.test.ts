@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -9,7 +9,7 @@ import { collectInventory, contentOf, createAdapters, statusOf } from '../src/ad
 import type { Context } from '../src/context.js';
 import { writeCredentials } from '../src/credentials.js';
 import { main } from '../src/main.js';
-import { preparePrivateFolder } from '../src/private-folder.js';
+import { isPrivateFolder, preparePrivateFolder } from '../src/private-folder.js';
 import type { Timing } from '../src/session.js';
 import { start } from '../src/start.js';
 import { openStore } from '../src/store.js';
@@ -384,19 +384,64 @@ describe('the local policy', () => {
     expect(await main(['herdr', executable], value)).toBe(1);
     expect(output()).toContain('Git was not found');
 
+    // It cannot run, so it cannot say that it refuses embedded repositories.
     await writeFile(git, '');
     expect(await main(['herdr', executable, '--model', '--other'], value)).toBe(2);
     expect(await main(['herdr', executable, '--model=--other'], value)).toBe(1);
-    expect(await main(['herdr', executable, '--model', 'haiku'], value)).toBe(0);
+    expect(await main(['herdr', executable, '--max-open', '0'], value)).toBe(1);
+    expect(output()).not.toContain('safe.bareRepository');
+    const herdr = ['herdr', executable, '--model', 'haiku', '--max-open', '3'];
+    expect(await main(herdr, value)).toBe(0);
+    expect(output()).toContain('git config --global safe.bareRepository explicit');
     const saved = () => readFile(join(folder, 'config.json'), 'utf8').then(JSON.parse);
     expect(await saved()).toEqual({
       version: 1,
       repositories: [],
-      herdr: { executable, git, model: 'haiku' },
+      herdr: { executable, git, model: 'haiku', maxOpen: 3 },
     });
     expect(createAdapters(await saved(), folder).map(({ id }) => id)).toEqual(['herdr']);
+
+    const repository = join(base, 'demo');
+    await mkdir(repository);
+    expect(await main(['repositories', 'add', repository, '--ref', 'demo'], value)).toBe(0);
+    const allow = ['control', 'demo', '--allow', 'launch_agent', '--agents', 'claude'];
+    expect(await main(allow, value)).toBe(0);
+    expect(output()).toContain('"demo" is not the root of a Git repository');
+
+    expect(await main(['repositories', 'remove', 'demo'], value)).toBe(0);
     expect(await main(['herdr', 'off'], value)).toBe(0);
     expect(await saved()).toEqual({ version: 1, repositories: [] });
+  });
+
+  it('keeps the folder of the worktrees private', async () => {
+    await setUp();
+    const control = { allowed: ['launch_agent'], agentTypes: ['claude'] };
+    await writeFile(
+      join(folder, 'config.json'),
+      JSON.stringify({
+        version: 1,
+        herdr: { executable: join(base, 'herdr.exe'), git: join(base, 'git.exe') },
+        repositories: [{ localRef: 'demo', path: base, control }],
+      }),
+    );
+    const worktrees = `${folder}-worktrees`;
+    const started = async () => {
+      const { value, stop, output } = context();
+      const running = main(['start', '--control'], value);
+      await Promise.race([running, until(() => expect(output()).toContain('Connected'))]);
+      stop.abort();
+      return { code: await running, output: output() };
+    };
+    expect((await started()).code).toBe(0);
+    expect(await isPrivateFolder(worktrees)).toBe(true);
+
+    await rm(worktrees, { recursive: true });
+    await mkdir(worktrees);
+    if (process.platform !== 'win32') await chmod(worktrees, 0o755);
+    await writeFile(join(worktrees, 'file'), '');
+    const refused = await started();
+    expect(refused.code).toBe(1);
+    expect(refused.output).toContain('others may read it');
   });
 
   it('is refused whole if it has something unknown', async () => {

@@ -183,7 +183,7 @@ export function openStore(folder: string) {
      */
     unlistedLaunches(
       adapterType: string,
-      sessions: readonly RuntimeSession[],
+      sessions: readonly Pick<RuntimeSession, 'externalId'>[],
       now = Date.now(),
     ): number {
       const listed = new Set(sessions.map(({ externalId }) => externalId));

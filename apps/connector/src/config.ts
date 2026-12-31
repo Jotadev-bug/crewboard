@@ -1,5 +1,6 @@
 import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { delimiter, isAbsolute, join, resolve } from 'node:path';
+import { isRepositoryRoot, refusesEmbeddedRepositories } from '@crewboard/adapter-herdr';
 import {
   AgentTypeSchema,
   CommandKindListSchema,
@@ -25,6 +26,8 @@ const ControlSchema = z
 /** An alias, such as `haiku`, or a full name. It becomes an argument: it cannot look like an option. */
 const ModelSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._[\]-]{0,63}$/);
 
+const MaxOpenSchema = z.int().min(1).max(50);
+
 const MaxActiveAgentsSchema = z.int().min(1).max(20);
 
 /**
@@ -40,6 +43,8 @@ const ConfigSchema = z.strictObject({
       executable: z.string().min(1).max(4_096),
       git: z.string().min(1).max(4_096),
       model: ModelSchema.optional(),
+      /** Agents of Herdr that can be open at once, at work or not. */
+      maxOpen: MaxOpenSchema.optional(),
     })
     .optional(),
   /** No agent is launched while there are this many at work. One, if it is not set. */
@@ -178,8 +183,13 @@ async function findGit(env: NodeJS.ProcessEnv): Promise<string> {
 export async function setHerdr(
   context: Context,
   executable: string,
-  model: string | undefined,
+  { model, maxOpen: openText }: { model?: string | undefined; maxOpen?: string | undefined } = {},
 ): Promise<void> {
+  const maxOpen =
+    openText === undefined ? undefined : /^\d+$/.test(openText) ? Number(openText) : 0;
+  if (maxOpen !== undefined && !MaxOpenSchema.safeParse(maxOpen).success) {
+    throw new ConnectorError('--max-open must be a number from 1 to 50.');
+  }
   if (model !== undefined && !ModelSchema.safeParse(model).success) {
     throw new ConnectorError('--model takes the name of a model, such as "haiku".');
   }
@@ -190,6 +200,7 @@ export async function setHerdr(
           executable: await requireKind(executable, 'file'),
           git: await findGit(context.env),
           ...(model !== undefined && { model }),
+          ...(maxOpen !== undefined && { maxOpen }),
         };
   await change(context, (config) => {
     const next = { ...config };
@@ -201,6 +212,26 @@ export async function setHerdr(
   context.out(
     'Agents start only with "crewboard start --control", where you allow it. They can read and edit files in a folder of their own, and nothing else.',
   );
+  if (!(await refusesEmbeddedRepositories(herdr.git))) {
+    context.err(
+      'Warning: an agent can write files that make Git run a command when you use it in their folder. ' +
+        'Prevent it with "git config --global safe.bareRepository explicit".',
+    );
+  }
+  await warnAboutSubfolders(context);
+}
+
+/** Herdr refuses to launch in these. */
+async function warnAboutSubfolders({ env, err }: Context): Promise<void> {
+  const { herdr, repositories } = await readConfig(connectorFolder(env));
+  if (!herdr) return;
+  for (const { localRef, path, control } of repositories) {
+    if (!control?.allowed.includes('launch_agent')) continue;
+    if (await isRepositoryRoot(herdr.git, path)) continue;
+    err(
+      `Warning: "${localRef}" is not the root of a Git repository. Herdr will launch no agents in it, because they would get the whole repository.`,
+    );
+  }
 }
 
 export const describeControl = ({ allowed, agentTypes }: z.infer<typeof ControlSchema>): string =>
@@ -259,6 +290,7 @@ export async function setControl(
   context.out(
     'An agent runs as your user. Its folder does not isolate it from the rest of this machine.',
   );
+  await warnAboutSubfolders(context);
 }
 
 export async function setMaxAgents(context: Context, text: string): Promise<void> {

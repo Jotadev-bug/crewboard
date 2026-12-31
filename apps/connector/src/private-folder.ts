@@ -86,7 +86,7 @@ async function isPrivatePosix(path: string): Promise<boolean> {
   return (mode & 0o077) === 0 && uid === process.getuid?.();
 }
 
-const isPrivateFolder = async (folder: string): Promise<boolean> =>
+export const isPrivateFolder = async (folder: string): Promise<boolean> =>
   isWindows
     ? isPrivateAcl((await readAcls([folder]))[0] ?? '', await currentSid())
     : isPrivatePosix(folder);

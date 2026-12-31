@@ -17,6 +17,9 @@ import {
 import type { Config } from './config.js';
 import { ConnectorError } from './errors.js';
 
+/** Where the agents work. Not inside the folder of the connector: the credential is there. */
+export const worktreesFolder = (folder: string): string => `${folder}-worktrees`;
+
 /** `folder` is the private one of the connector. */
 export function createAdapters(
   { orca, herdr, repositories }: Config,
@@ -31,8 +34,7 @@ export function createAdapters(
               ...herdr,
               repositories,
               registry: join(folder, 'herdr.json'),
-              // Next to it and not inside: the credential is there.
-              worktrees: `${folder}-worktrees`,
+              worktrees: worktreesFolder(folder),
             }),
           ]
         : []),

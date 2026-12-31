@@ -247,8 +247,8 @@ El conector rechaza con el primer fallo, **antes** de `acknowledged`:
 | El repositorio está configurado y tiene `control`. En mensajes y cancelaciones, el del lanzamiento | `repository_not_allowed` |
 | `allowed` incluye esa acción | `policy_denied` |
 | Lanzar: `agentTypes` incluye el tipo | `agent_type_not_allowed` |
-| Lanzar: el inventario leído en ese momento está completo, sin `omissions` | `adapter_unavailable` |
-| Lanzar: menos de `maxActiveAgents` agentes. Cuentan las sesiones en `working`, `waiting_input` o `unknown` de ese inventario, las lanzara quien las lanzara, y los lanzamientos del diario en `succeeded` o `unknown` de los últimos 15 minutos que no figuran en él y cuyo fin (`done` o `failed`) no se ha visto | `concurrency_limit` |
+| Lanzar, o escribir a un agente que no figure en `working`, `waiting_input` ni `unknown`: el inventario leído en ese momento está completo, sin `omissions` | `adapter_unavailable` |
+| En los mismos casos: menos de `maxActiveAgents` agentes. Cuentan las sesiones en `working`, `waiting_input` o `unknown` de ese inventario, las lanzara quien las lanzara, y los lanzamientos del diario en `succeeded` o `unknown` de los últimos 15 minutos que no figuran en él y cuyo fin (`done` o `failed`) no se ha visto | `concurrency_limit` |
 
 #### Diario del conector
 

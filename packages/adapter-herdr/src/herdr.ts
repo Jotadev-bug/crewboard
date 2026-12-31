@@ -90,7 +90,7 @@ function answerOf({ exitCode, stdout, stderr }: CommandOutput): unknown {
   throw new HerdrRefusal(parse(ErrorSchema, parseJson(stderr.trim() || stdout)).error.code);
 }
 
-const READ_MS = 3_000;
+export const READ_MS = 3_000;
 const LIST_MS = 10_000;
 const CHANGE_MS = 5_000;
 /** How long Herdr waits for the agent, and how long this waits for Herdr. */
@@ -117,8 +117,8 @@ export function herdrCli(run: RunCommand, executable: string) {
       parse(StatusSchema, answerOf(await run(executable, ['status', '--json'], LIST_MS))).server,
 
     /** `invalid` is how many rows could not be understood. */
-    async agents(): Promise<{ agents: HerdrAgent[]; invalid: number }> {
-      const { agents: rows } = await call(AgentListSchema, LIST_MS, 'agent', 'list');
+    async agents(timeoutMs = LIST_MS): Promise<{ agents: HerdrAgent[]; invalid: number }> {
+      const { agents: rows } = await call(AgentListSchema, timeoutMs, 'agent', 'list');
       const agents = rows.flatMap((row) => {
         const parsed = AgentSchema.safeParse(row);
         return parsed.success ? [parsed.data] : [];
@@ -129,11 +129,11 @@ export function herdrCli(run: RunCommand, executable: string) {
     agent: async (name: string): Promise<HerdrAgent> =>
       (await call(AgentInfoSchema, READ_MS, 'agent', 'get', name)).agent,
 
-    /** Arguments of the programs in the foreground of a pane, without the program itself. */
-    argumentsIn: async (paneId: string): Promise<string[][]> =>
+    /** Program and arguments of what is in the foreground of a pane. */
+    commandsIn: async (paneId: string): Promise<string[][]> =>
       (
         await call(ProcessInfoSchema, READ_MS, 'pane', 'process-info', '--pane', paneId)
-      ).process_info.foreground_processes.map(({ argv }) => argv?.slice(1) ?? []),
+      ).process_info.foreground_processes.map(({ argv }) => argv ?? []),
 
     createWorkspace: async (cwd: string, label: string) =>
       (

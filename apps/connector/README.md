@@ -19,9 +19,9 @@ Desde la raíz, después de `pnpm turbo run build --filter=@crewboard/connector`
 | `repositories remove <nombre>`                           | Deja de publicarlos                                                                                                                      |
 | `control <nombre> --allow <acciones> [--agents <tipos>]` | Permite órdenes en ese repositorio: `launch_agent`, `send_message` y `cancel_agent`, separadas por comas. Lanzar exige decir qué agentes |
 | `control <nombre> --off`                                 | No acepta órdenes en él. Es lo que hay por defecto                                                                                       |
-| `control --max-agents <n>`                               | No lanza si ya hay `n` agentes ocupados, los lanzara quien los lanzara. De 1 a 20; por defecto, 1                                        |
+| `control --max-agents <n>`                               | No lanza, ni escribe a uno parado, si ya hay `n` agentes ocupados, los lanzara quien los lanzara. De 1 a 20; por defecto, 1              |
 | `orca <ejecutable>`                                      | Dónde está Orca, con ruta completa (en Windows, `orca.exe`). `off` deja de usarlo                                                        |
-| `herdr <ejecutable> [--model <nombre>]`                  | Dónde está Herdr, para lanzar agentes de Claude Code. Guarda también qué Git hay en el PATH. `off` deja de usarlo                        |
+| `herdr <ejecutable> [--model <nombre>] [--max-open <n>]` | Dónde está Herdr, para lanzar agentes de Claude Code. Guarda también qué Git hay en el PATH. `off` deja de usarlo                        |
 
 Códigos de salida: 0, bien; 1, error, explicado en la salida de error; 2, uso incorrecto.
 
@@ -55,11 +55,24 @@ Motivos y límites: [ADR-013](../../docs/adr/ADR-013-herdr-launch.md). Probado c
 - Herdr tiene que estar abierto y Claude Code, en el PATH de sus paneles.
 - Cada lanzamiento crea una rama `crewboard/cb-…` y su carpeta en `<carpeta del conector>-worktrees`, desde el commit que tengas abierto, y abre un workspace en Herdr.
 - El agente solo puede leer y editar archivos de esa carpeta: no ejecuta órdenes, ni pruebas, ni hace commits. Ninguna orden cambia eso.
-- **Revisa lo que escribió antes de ejecutar nada en esa carpeta.** Bórrala cuando acabes, con `git worktree remove`; el conector no lo hace.
+- El repositorio configurado tiene que ser la raíz de uno de Git: el agente recibe el repositorio entero, así que con una subcarpeta no se lanza nada.
+- No se lanza si en la raíz hay un archivo que el shell pueda tomar por Claude, como `claude.exe` o `claude.cmd`.
+- Puede haber 10 agentes abiertos a la vez, trabajen o no; `--max-open` lo cambia, de 1 a 50. Para dejar sitio, cancélalos o cierra sus paneles.
+- Si dejas texto a medio escribir en el panel de un agente y llega un mensaje, se envían juntos.
+- **Si Herdr se reinicia, puede reabrir los agentes sin estas restricciones.** Ciérralos y lánzalos de nuevo.
 - Si Claude pregunta si confías en el repositorio, o pide un permiso, contesta tú en Herdr. Mientras tanto figura como esperando respuesta y no recibe mensajes.
 - Cancelar cierra el panel del agente. Su carpeta se conserva.
 - Solo se publican los agentes que lanzó este conector. Los demás paneles no se miran ni se tocan, y no cuentan para el límite.
 - `herdr.json` recuerda cuáles son. Si se borra, o si Herdr se reinicia, el conector deja de manejarlos.
+
+#### Revisar lo que hizo
+
+Todo lo que hay en esa carpeta lo ha podido escribir el agente, y **Git también puede ejecutarlo**: basta con que una subcarpeta parezca un repositorio, con su propia configuración, y uses Git dentro de ella, a mano o con un editor o un prompt que lo haga por ti.
+
+1. Una vez, en tu equipo: `git config --global safe.bareRepository explicit`. `crewboard herdr` avisa si falta.
+2. Mira los cambios desde la raíz del worktree, con `git status --ignored` y `git diff`. Sin `--ignored` no sale lo que Git ignora, como `node_modules`, `dist` o la carpeta de los mensajes.
+3. No instales, compiles ni pruebes nada ahí. Confirma lo revisado y ejecútalo en otro checkout limpio: así no llega lo ignorado.
+4. Borra el worktree con `git worktree remove`; el conector no lo hace.
 
 ### Órdenes
 
