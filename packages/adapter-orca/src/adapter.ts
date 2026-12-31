@@ -77,7 +77,14 @@ function configuredRepositories(
 
 /**
  * Orca through its CLI, read-only (ADR-005). `launch`, `sendMessage` and `cancel` are absent, not
- * just disabled.
+ * just disabled:
+ *
+ * - `agent launch` has no option for the permissions of the agent, which are full by default.
+ * - `agent send` can write to a chat that is already open, but only sessions launched by the
+ *   connector accept messages (ADR-006), and there are none without `launch`. When there are: it
+ *   refuses terminals, "accepted" is not an answer, and the message goes in the command line, which
+ *   other processes can read and Windows limits to 32,767 characters.
+ * - There is no command to cancel a session.
  */
 export class OrcaAdapter implements AgentAdapter {
   readonly id = 'orca';

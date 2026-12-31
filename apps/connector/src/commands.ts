@@ -43,7 +43,15 @@ function receiptOf(leaseId: string, outcome: Outcome): CommandReceipt {
 
 /** What the owner of the machine has to know about how an order ended. Empty if nothing. */
 function noteOn(kind: string, receipt: CommandReceipt): string {
-  if (kind !== 'launch_agent') return '';
+  const succeeded = receipt.status === 'succeeded';
+  // Accepted by the runtime, which is not an answer of the agent nor proof that it stopped.
+  if (kind === 'send_message') {
+    if (succeeded) return ' Delivered. It does not mean that the agent has answered.';
+    return receipt.status === 'unknown' ? ' It may have been delivered. It is not sent again.' : '';
+  }
+  if (kind === 'cancel_agent') {
+    return succeeded || receipt.status === 'unknown' ? ' The agent may still be working.' : '';
+  }
   if (receipt.status === 'unknown') {
     return ' The agent may have started. It is not launched again: look for it, and settle the run on the web.';
   }

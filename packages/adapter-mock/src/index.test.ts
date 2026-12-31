@@ -108,6 +108,21 @@ describe('MockAdapter', () => {
     });
   });
 
+  it('takes a message once, and leaves the agent working when the result is uncertain', async () => {
+    const idle: MockSession = { ...working, state: 'idle' };
+    const adapter = create({ capabilities: ALL, sessions: [idle], requestOutcome: 'unknown' })();
+    const message = {
+      externalSessionId: working.externalId,
+      message: 'hi',
+      operationId: 'operation-4',
+    };
+    expect(await adapter.sendMessage(message)).toEqual({ outcome: 'unknown' });
+    adapter.update({ sessions: [idle], requestOutcome: 'accepted' });
+    expect(await adapter.sendMessage(message)).toEqual({ outcome: 'unknown' });
+    expect((await adapter.listSessions()).sessions[0]?.state).toBe('idle');
+    expect(adapter.requested.size).toBe(1);
+  });
+
   it('fails without effect on an unknown session', async () => {
     const adapter = create({ capabilities: ALL })();
     await expect(

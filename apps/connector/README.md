@@ -41,6 +41,8 @@ Motivos y riesgos: [ADR-006](../../docs/adr/ADR-006-remote-control-policy.md).
 - Decide `config.json` y nada más: ningún mensaje del servidor lo cambia ni activa el control. Los cambios se aplican al reiniciar `start`.
 - Mensajes y cancelaciones llegan solo a los agentes que lanzó este conector.
 - **Orca no puede lanzar agentes todavía**: los inicia con acceso total y su CLI no permite restringirlo (ADR-005). Con él, `--control` no añade nada.
+- **Tampoco recibe mensajes ni cancelaciones con Orca.** Su CLI sabe escribir en un chat abierto (`agent send`), pero solo aceptan mensajes los agentes que lanzó este conector, y con Orca no hay ninguno. No tiene orden para cancelar.
+- **Entregado no es respondido.** Un mensaje aceptado significa que el runtime lo tomó; una cancelación aceptada, que se pidió parar. El estado del agente lo da el inventario.
 - Al conectar, `start --control` dice qué has permitido y el runtime no admite.
 
 ### Órdenes
@@ -70,7 +72,7 @@ Motivos: [ADR-008](../../docs/adr/ADR-008-durable-commands.md).
 
 ## Agentes simulados
 
-Solo para desarrollo: `pnpm --filter @crewboard/connector crewboard:mock start` usa `adapter-mock` en lugar de Orca, con un agente por repositorio configurado, y todo sale etiquetado como simulado. `CREWBOARD_MOCK_SCENARIO` puede señalar un JSON con `sessions`, `omissions`, `unavailable` y `launchOutcome`, que se aplica cada vez que cambia.
+Solo para desarrollo: `pnpm --filter @crewboard/connector crewboard:mock start` usa `adapter-mock` en lugar de Orca, con un agente por repositorio configurado, y todo sale etiquetado como simulado. `CREWBOARD_MOCK_SCENARIO` puede señalar un JSON con `sessions`, `omissions`, `unavailable`, `launchOutcome` y `requestOutcome` (`unknown` simula un mensaje o una cancelación con duda), que se aplica cada vez que cambia.
 
 Con `--control` acepta órdenes, pero lanzar solo crea una sesión simulada, que se pierde al cerrar el conector. Los agentes simulados del principio cuentan como ocupados: sube el límite con `control --max-agents`.
 

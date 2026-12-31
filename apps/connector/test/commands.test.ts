@@ -2,7 +2,7 @@ import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { AdapterError, type LaunchResult } from '@crewboard/adapter-core';
+import { AdapterError, type LaunchResult, type RequestResult } from '@crewboard/adapter-core';
 import { MockAdapter } from '@crewboard/adapter-mock';
 import {
   canTransitionCommand,
@@ -342,6 +342,78 @@ describe('orders', () => {
     // The owner is told what a person has to settle.
     expect(output().includes('It is not launched again')).toBe(orders.state() === 'unknown');
     expect(output().includes('choose it on the web')).toBe(orders.state() === 'succeeded');
+  });
+
+  const target = { runId: RUN_ID, adapterType: 'mock', externalSessionId: 's-1' };
+  const message = {
+    commandId: OTHER_ID,
+    kind: 'send_message',
+    payload: { ...target, message: 'Hello' },
+  };
+  const launchedBefore = () =>
+    leftBehind({
+      stage: 'finished',
+      accepted: true,
+      receipt: {
+        schemaVersion: 1,
+        leaseId: leaseOf(9),
+        occurredAt: '2026-12-31T10:00:00.000Z',
+        status: 'succeeded',
+        result: { kind: 'launch_agent', externalSessionId: 's-1' },
+      },
+    });
+
+  it.each<[string, () => Promise<RequestResult>, object, string]>([
+    [
+      'accepted',
+      () => Promise.resolve({ outcome: 'accepted' }),
+      { status: 'succeeded', result: { kind: 'send_message' } },
+      'Delivered. It does not mean that the agent has answered.',
+    ],
+    [
+      'unknown',
+      () => Promise.resolve({ outcome: 'unknown' }),
+      { status: 'unknown' },
+      'It may have been delivered. It is not sent again.',
+    ],
+    [
+      'silence',
+      () => new Promise(() => undefined),
+      { status: 'unknown', code: 'timeout' },
+      'It may have been delivered. It is not sent again.',
+    ],
+    [
+      'a missing session',
+      () => Promise.reject(new AdapterError('session_not_found', 'none')),
+      { status: 'failed', code: 'session_not_found' },
+      'send_message in demo (SIMULATED): failed.',
+    ],
+  ])('sends a message once and reports %s as what it is', async (_name, effect, expected, said) => {
+    const { orders, mock, run } = await setUp();
+    // Launched before this connector was restarted.
+    launchedBefore();
+    const sent = vi.spyOn(mock, 'sendMessage').mockImplementation(effect);
+    const { output } = run('control', { effectMs: 50 });
+    orders.enqueue(message);
+    const final = () => orders.receipts.filter(({ leaseId }) => leaseId === leaseOf(1))[2];
+    await until(() => expect(final()).toMatchObject(expected));
+    expect(output()).toContain(said);
+    await aWhile();
+    expect(sent).toHaveBeenCalledOnce();
+  });
+
+  it('refuses a message that the runtime does not support', async () => {
+    const { orders, mock, run } = await setUp();
+    launchedBefore();
+    mock.update({
+      capabilities: { listSessions: true, launch: true, sendMessage: false, cancel: false },
+    });
+    const sent = vi.spyOn(mock, 'sendMessage');
+    run();
+    orders.enqueue(message);
+    await until(() => expect(orders.state(OTHER_ID)).toBe('rejected'));
+    expect(orders.receipts.at(-1)).toMatchObject({ reason: 'unsupported_capability' });
+    expect(sent).not.toHaveBeenCalled();
   });
 
   it('takes no more orders until the result of the last one is delivered', async () => {

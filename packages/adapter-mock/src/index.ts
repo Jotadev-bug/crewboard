@@ -24,6 +24,8 @@ export interface MockScenario {
   capabilities: AdapterCapabilities;
   /** How `launch` answers. With `unknown` the session is created but the caller is not told. */
   launchOutcome: LaunchResult['outcome'];
+  /** How `sendMessage` and `cancel` answer. With `unknown` they take effect all the same. */
+  requestOutcome: RequestResult['outcome'];
   now: () => Date;
 }
 
@@ -44,6 +46,8 @@ export class MockAdapter implements AgentAdapter {
 
   /** Launches that took effect, by operation id. */
   readonly launched = new Map<string, LaunchResult>();
+  /** Messages and cancellations that took effect, by operation id. */
+  readonly requested = new Map<string, RequestResult>();
   #scenario: MockScenario;
 
   constructor(scenario: Partial<MockScenario> = {}) {
@@ -56,6 +60,7 @@ export class MockAdapter implements AgentAdapter {
       unavailable: undefined,
       capabilities: READ_ONLY,
       launchOutcome: 'started',
+      requestOutcome: 'accepted',
       now: () => new Date(),
       ...scenario,
     };
@@ -111,14 +116,24 @@ export class MockAdapter implements AgentAdapter {
 
   async sendMessage(input: SendMessageInput): Promise<RequestResult> {
     this.#assertCan('sendMessage');
-    this.#change(input.externalSessionId, { state: 'working' });
-    return { outcome: 'accepted' };
+    return this.#request(input, { state: 'working' });
   }
 
   async cancel(input: CancelInput): Promise<RequestResult> {
     this.#assertCan('cancel');
-    this.#change(input.externalSessionId, { state: 'done', lastTurnOutcome: 'cancelled' });
-    return { outcome: 'accepted' };
+    return this.#request(input, { state: 'done', lastTurnOutcome: 'cancelled' });
+  }
+
+  #request(
+    { externalSessionId, operationId }: CancelInput,
+    changes: Partial<MockSession>,
+  ): RequestResult {
+    const previous = this.requested.get(operationId);
+    if (previous) return previous;
+    this.#change(externalSessionId, changes);
+    const result: RequestResult = { outcome: this.#scenario.requestOutcome };
+    this.requested.set(operationId, result);
+    return result;
   }
 
   #assertCan(capability: keyof AdapterCapabilities): void {

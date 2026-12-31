@@ -9,8 +9,8 @@ import { runCli } from './run-cli.js';
 
 /**
  * One agent at work in each configured repository or, if CREWBOARD_MOCK_SCENARIO names a JSON file,
- * what it says: `sessions`, `omissions`, `unavailable` and `launchOutcome`. It is applied when it
- * changes, so that the agents launched meanwhile stay. Launching only creates a simulated session.
+ * what it says: `sessions`, `omissions`, `unavailable`, `launchOutcome` and `requestOutcome`. It is
+ * applied when it changes, so that the agents launched meanwhile stay. Launching only creates a simulated session.
  */
 function createMockAdapters({ repositories }: Config): AgentAdapter[] {
   const capabilities = { listSessions: true, launch: true, sendMessage: true, cancel: true };
@@ -31,7 +31,13 @@ function createMockAdapters({ repositories }: Config): AgentAdapter[] {
     const text = readFileSync(file, 'utf8');
     if (text === applied) return;
     const scenario = JSON.parse(text) as Partial<MockScenario>;
-    mock.update({ unavailable: undefined, omissions: [], launchOutcome: 'started', ...scenario });
+    mock.update({
+      unavailable: undefined,
+      omissions: [],
+      launchOutcome: 'started',
+      requestOutcome: 'accepted',
+      ...scenario,
+    });
     applied = text;
   };
   return [
