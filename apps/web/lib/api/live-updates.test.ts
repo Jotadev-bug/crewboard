@@ -134,6 +134,27 @@ it('reads the sessions again when one changes, or its link or its host, and not 
   expect(getBoard).toHaveBeenCalledTimes(1);
 });
 
+it('reads the runs and the grants again when one changes, and not the board', async () => {
+  const getRuns = vi.fn().mockResolvedValue({ runs: [] });
+  const getGrants = vi.fn().mockResolvedValue({ grants: [] });
+  watchBoard();
+  watch(queryKeys.projectRuns(ORG, PROJECT), getRuns);
+  watch(queryKeys.hostGrants(ORG, ORG), getGrants);
+  await wait(0);
+  live.start(ORG, '10');
+  sources[0]!.onopen();
+  sources[0]!.emit('run.state.changed', { taskId: ORG, state: 'UNKNOWN' });
+  await wait(1_000);
+  sources[0]!.emit('command.state.changed', { runId: ORG, state: 'leased' });
+  await wait(1_000);
+  expect(getRuns).toHaveBeenCalledTimes(3);
+  expect(getGrants).toHaveBeenCalledTimes(1);
+  sources[0]!.emit('host.control.changed', {});
+  await wait(1_000);
+  expect(getGrants).toHaveBeenCalledTimes(2);
+  expect(getBoard).toHaveBeenCalledTimes(1);
+});
+
 it('reads again if something changes during a read, without interrupting it', async () => {
   watchBoard();
   await wait(0);

@@ -105,6 +105,49 @@ export function useHostSessions(orgId: string, hostId: string) {
   });
 }
 
+export function useHostGrants(orgId: string, hostId: string) {
+  const api = useApi();
+  return useQuery({
+    queryKey: queryKeys.hostGrants(orgId, hostId),
+    queryFn: ({ signal }) => api.listHostGrants(orgId, hostId, signal),
+    select: ({ grants }) => grants,
+  });
+}
+
+// A run carries the status of its host, and going offline has no event: read like the sessions.
+
+/** The runs without a final state of a board, one per task at most. After it, like the sessions. */
+export function useProjectRuns(orgId: string, projectId: string, enabled: boolean) {
+  const api = useApi();
+  return useQuery({
+    queryKey: queryKeys.projectRuns(orgId, projectId),
+    queryFn: ({ signal }) => api.listRuns(orgId, { projectId }, signal),
+    select: ({ runs }) => runs,
+    refetchInterval: SESSIONS_INTERVAL_MS,
+    enabled,
+  });
+}
+
+export function useTaskRuns(orgId: string, taskId: string) {
+  const api = useApi();
+  return useQuery({
+    queryKey: queryKeys.taskRuns(orgId, taskId),
+    queryFn: ({ signal }) => api.listRuns(orgId, { taskId }, signal),
+    select: ({ runs }) => runs,
+    refetchInterval: SESSIONS_INTERVAL_MS,
+  });
+}
+
+export function useRun(orgId: string, runId: string) {
+  const api = useApi();
+  return useQuery({
+    queryKey: queryKeys.run(orgId, runId),
+    queryFn: ({ signal }) => api.getRun(orgId, runId, signal),
+    select: ({ run }) => run,
+    refetchInterval: SESSIONS_INTERVAL_MS,
+  });
+}
+
 export function useTask(orgId: string, taskId: string) {
   const api = useApi();
   return useQuery({

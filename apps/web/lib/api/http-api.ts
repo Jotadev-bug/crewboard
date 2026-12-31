@@ -3,6 +3,7 @@ import {
   CreateInvitationResponseSchema,
   CreatePairingCodeResponseSchema,
   ErrorResponseSchema,
+  HostGrantListResponseSchema,
   HostListResponseSchema,
   IdSchema,
   InvitationListResponseSchema,
@@ -14,6 +15,8 @@ import {
   OrganizationResponseSchema,
   ProjectListResponseSchema,
   ProjectResponseSchema,
+  RunListResponseSchema,
+  RunResponseSchema,
   SessionListResponseSchema,
   TaskResponseSchema,
 } from '@crewboard/protocol';
@@ -73,6 +76,10 @@ export class HttpApi implements CrewboardApi {
     post(path`/organizations/${orgId}/pairing-codes`, CreatePairingCodeResponseSchema);
   revokeHost: CrewboardApi['revokeHost'] = async (orgId, hostId) =>
     post(path`/organizations/${orgId}/hosts/${hostId}/revoke`, null);
+  listHostGrants: CrewboardApi['listHostGrants'] = async (orgId, hostId, signal) =>
+    get(path`/organizations/${orgId}/hosts/${hostId}/grants`, HostGrantListResponseSchema, signal);
+  setHostGrants: CrewboardApi['setHostGrants'] = async (orgId, hostId, userId, body) =>
+    request('PUT', path`/organizations/${orgId}/hosts/${hostId}/grants/${userId}`, null, body);
 
   listSessions: CrewboardApi['listSessions'] = async (orgId, { projectId, hostId }, signal) => {
     const filter =
@@ -88,6 +95,28 @@ export class HttpApi implements CrewboardApi {
     request('PUT', path`/organizations/${orgId}/tasks/${taskId}/sessions/${sessionId}`, null);
   unlinkSession: CrewboardApi['unlinkSession'] = async (orgId, taskId, sessionId) =>
     request('DELETE', path`/organizations/${orgId}/tasks/${taskId}/sessions/${sessionId}`, null);
+
+  listRuns: CrewboardApi['listRuns'] = async (orgId, { projectId, taskId }, signal) => {
+    const filter =
+      projectId !== undefined ? path`projectId=${projectId}` : path`taskId=${taskId ?? ''}`;
+    const url = `${path`/organizations/${orgId}/runs`}?${filter}`;
+    return get(url, RunListResponseSchema, signal);
+  };
+  getRun: CrewboardApi['getRun'] = async (orgId, runId, signal) =>
+    get(path`/organizations/${orgId}/runs/${runId}`, RunResponseSchema, signal);
+  createRun: CrewboardApi['createRun'] = async (orgId, taskId, body, idempotencyKey) =>
+    request(
+      'POST',
+      path`/organizations/${orgId}/tasks/${taskId}/runs`,
+      RunResponseSchema,
+      body,
+      undefined,
+      { 'idempotency-key': idempotencyKey },
+    );
+  attachRunSession: CrewboardApi['attachRunSession'] = async (orgId, runId, body) =>
+    post(path`/organizations/${orgId}/runs/${runId}/attach`, RunResponseSchema, body);
+  closeRun: CrewboardApi['closeRun'] = async (orgId, runId, body) =>
+    post(path`/organizations/${orgId}/runs/${runId}/close`, RunResponseSchema, body);
 
   listProjects: CrewboardApi['listProjects'] = async (orgId, signal) =>
     get(path`/organizations/${orgId}/projects`, ProjectListResponseSchema, signal);
@@ -147,6 +176,7 @@ async function request<T>(
   schema: Schema<T> | null,
   body?: object,
   signal?: AbortSignal,
+  headers?: Record<string, string>,
 ): Promise<T> {
   const timeout = AbortSignal.timeout(TIMEOUT_MS);
   let response: Response;
@@ -157,7 +187,7 @@ async function request<T>(
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       cache: 'no-store',
       ...(body && {
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...headers },
         body: JSON.stringify(body),
       }),
     });

@@ -1,7 +1,7 @@
 'use client';
 
 import { useDraggable } from '@dnd-kit/core';
-import type { AgentSession, TaskCard, TaskPriority } from '@crewboard/protocol';
+import type { AgentSession, Run, TaskCard, TaskPriority } from '@crewboard/protocol';
 import {
   AgentIcon,
   Avatar,
@@ -16,6 +16,7 @@ import {
 import { memo } from 'react';
 import { text } from '../../lib/text';
 import { needsAttention, type StaleReason } from './sessions';
+import { isRunStateOld } from '../../lib/runs';
 import { SimulatedTag } from './task-agent';
 
 function Priority({ level }: { level: TaskPriority }) {
@@ -86,6 +87,32 @@ function Agent({ session, staleReason, observedAgo }: CardAgent) {
   );
 }
 
+/** The one that has not ended. Apart from the agent: it may be uncertain, or not have one yet. */
+function ActiveRun({ run, lost }: { run: Run; lost: boolean }) {
+  const { state, adapter, host } = run;
+  const attention = state === 'UNKNOWN' || state === 'WAITING_INPUT';
+  return (
+    <div
+      role="group"
+      aria-label={text.run.label}
+      className="mt-1.5 border-t border-line pt-1.5 text-xs"
+    >
+      <p className="[overflow-wrap:anywhere]">
+        <span className="text-muted">
+          {text.run.label}. {lost || isRunStateOld(run) ? `${text.agent.lastKnown} ` : null}
+        </span>
+        <span className={cx('font-semibold', attention && 'text-alarm')}>
+          {text.run.state(state)}
+        </span>{' '}
+        {adapter.simulated ? <SimulatedTag /> : null}
+      </p>
+      <p className="truncate text-muted" title={host.label}>
+        {host.label}
+      </p>
+    </div>
+  );
+}
+
 // Relative: it holds the texts for screen readers, which would otherwise widen the page.
 const SURFACE = 'relative rounded-sm border bg-white px-2.5 pt-2 pb-1';
 
@@ -112,6 +139,10 @@ export interface CardProps {
   session: AgentSession | undefined;
   staleReason: StaleReason | null;
   observedAgo: string | null;
+  /** Undefined: none without a final state, or it is not known. The board says which. */
+  run: Run | undefined;
+  /** The runs could not be refreshed. */
+  runsLost: boolean;
   handlers: CardHandlers;
 }
 
@@ -161,6 +192,8 @@ const CardContent = memo(function CardContent({
   session,
   staleReason,
   observedAgo,
+  run,
+  runsLost,
   handlers,
   gripRef,
   gripHelpId,
@@ -195,6 +228,7 @@ const CardContent = memo(function CardContent({
       {session ? (
         <Agent session={session} staleReason={staleReason} observedAgo={observedAgo} />
       ) : null}
+      {run ? <ActiveRun run={run} lost={runsLost} /> : null}
       <div className="flex min-h-7 items-center">
         <Assignee name={assigneeName} known={assigneeKnown} />
         {readOnly ? null : (

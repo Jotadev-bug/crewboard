@@ -1,13 +1,20 @@
 import {
   type AgentSession,
+  AttachRunSessionRequestSchema,
   type BoardColumn,
   BoardSnapshotSchema,
   canTransitionTask,
+  CloseRunRequestSchema,
+  COMMAND_TTL_SECONDS,
   CreatePairingCodeResponseSchema,
+  CreateRunRequestSchema,
   CreateTaskRequestSchema,
   type Host,
+  HostGrantListResponseSchema,
   HostListResponseSchema,
+  IdempotencyKeySchema,
   InvitationListResponseSchema,
+  isTerminalRunState,
   LIMITS,
   MemberListResponseSchema,
   type MemberRole,
@@ -16,16 +23,28 @@ import {
   OrganizationListResponseSchema,
   PROTOCOL_VERSION,
   ProjectListResponseSchema,
+  RunListQuerySchema,
+  RunListResponseSchema,
+  RunResponseSchema,
+  type RunState,
   SessionListQuerySchema,
   SessionListResponseSchema,
+  SetHostGrantsRequestSchema,
   type Task,
   TaskCardSchema,
   TaskResponseSchema,
   UpdateTaskRequestSchema,
 } from '@crewboard/protocol';
+import { closeOutcomes, launchOf } from '../../runs';
 import type { CrewboardApi } from '../client';
 import { ApiError, NoResponseError } from '../errors';
-import { createDemoData, type DemoData, type DemoProject, type DemoSession } from './demo-data';
+import {
+  createDemoData,
+  type DemoData,
+  type DemoProject,
+  type DemoRun,
+  type DemoSession,
+} from './demo-data';
 
 /** Situations that are hard to provoke by hand. `collision` and `lost` affect only one change. */
 export const SCENARIOS = [
@@ -59,6 +78,8 @@ export class MemoryApi implements CrewboardApi {
   #data: DemoData;
   #latencyMs: number;
   #cursor = 1;
+  /** What each Idempotency-Key made, and for which request. */
+  readonly #requests = new Map<string, { runId: string; same: string }>();
   /** Their sessions keep showing on the tasks they are linked to. */
   readonly #revokedHosts: (Omit<Host, 'status'> & Pick<AgentSession['host'], 'status'>)[] = [];
 
@@ -70,7 +91,7 @@ export class MemoryApi implements CrewboardApi {
   /** The first person of the demo. */
   getMe(signal?: AbortSignal) {
     return this.#read(signal, MeResponseSchema, () => {
-      const { userId, displayName, email } = this.#data.members[0]!;
+      const { userId, displayName, email } = this.#me();
       return { user: { id: userId, displayName, email: email ?? 'demo@example.test' } };
     });
   }
@@ -110,7 +131,191 @@ export class MemoryApi implements CrewboardApi {
       if (!host) return;
       this.#revokedHosts.push({ ...host, status: 'revoked' });
       this.#data.hosts = this.#data.hosts.filter(({ id }) => id !== hostId);
+      this.#data.grants = this.#data.grants.filter((grant) => grant.hostId !== hostId);
+      for (const run of this.#data.runs) {
+        if (run.hostId === hostId && run.state === 'QUEUED') finish(run, 'EXPIRED');
+      }
     });
+  }
+
+  listHostGrants(orgId: string, hostId: string, signal?: AbortSignal) {
+    return this.#read(signal, HostGrantListResponseSchema, () => {
+      this.#authorize(orgId, 'viewer');
+      this.#host(hostId);
+      const grants = this.#data.grants
+        .filter((grant) => grant.hostId === hostId)
+        .map(({ userId, repositoryRef, allowed }) => {
+          const { displayName } = this.#data.members.find((member) => member.userId === userId)!;
+          return { userId, displayName, repositoryRef, allowed };
+        })
+        .sort(
+          (a, b) =>
+            a.displayName.localeCompare(b.displayName) ||
+            a.repositoryRef.localeCompare(b.repositoryRef),
+        );
+      return { grants };
+    });
+  }
+
+  setHostGrants(orgId: string, hostId: string, userId: string, input: unknown) {
+    return this.#change(() => {
+      this.#authorize(orgId, 'member');
+      const { grants } = valid(SetHostGrantsRequestSchema, input);
+      const { ownerUserId } = this.#host(hostId);
+      if (ownerUserId !== this.#me().userId && grants.length > 0) throw new ApiError('forbidden');
+      if (ownerUserId === userId) throw new ApiError('validation_failed');
+      const member = this.#data.members.find((other) => other.userId === userId);
+      if (grants.length > 0 && (!member || member.role === 'viewer')) {
+        throw new ApiError('grantee_not_member');
+      }
+      this.#data.grants = [
+        ...this.#data.grants.filter((grant) => grant.hostId !== hostId || grant.userId !== userId),
+        ...grants.map((grant) => ({ ...grant, hostId, userId })),
+      ];
+    });
+  }
+
+  listRuns(orgId: string, input: unknown, signal?: AbortSignal) {
+    return this.#read(signal, RunListResponseSchema, () => {
+      this.#authorize(orgId, 'viewer');
+      const { projectId, taskId } = valid(RunListQuerySchema, input);
+      if (projectId) this.#project(projectId);
+      if (taskId) this.#task(taskId);
+      return {
+        runs: this.#data.runs
+          .map((run) => this.#run(run))
+          .filter((run) =>
+            taskId
+              ? run.taskId === taskId
+              : !isTerminalRunState(run.state) && this.#task(run.taskId).projectId === projectId,
+          ),
+      };
+    });
+  }
+
+  getRun(orgId: string, runId: string, signal?: AbortSignal) {
+    return this.#read(signal, RunResponseSchema, () => {
+      this.#authorize(orgId, 'viewer');
+      return { run: this.#run(this.#storedRun(runId)) };
+    });
+  }
+
+  async createRun(orgId: string, taskId: string, input: unknown, idempotencyKey: string) {
+    const run = await this.#change(() => {
+      this.#authorize(orgId, 'member');
+      const key = valid(IdempotencyKeySchema, idempotencyKey);
+      const body = valid(CreateRunRequestSchema, input);
+      const { hostId, adapterType, repositoryRef, agentType } = body;
+      const task = this.#task(taskId);
+      const host = this.#host(hostId);
+      const policy = host.control?.find((entry) => entry.repositoryRef === repositoryRef);
+      // The demo is one person: without being the owner, there is no grant of hers to look for.
+      if (host.ownerUserId !== this.#me().userId) throw new ApiError('forbidden');
+      const same = JSON.stringify([taskId, hostId, adapterType, repositoryRef, agentType]);
+      const before = this.#requests.get(key);
+      if (before) {
+        if (before.same !== same) throw new ApiError('idempotency_key_reused');
+        return this.#run(this.#storedRun(before.runId));
+      }
+      this.#writable(taskId, body.expectedVersion);
+      const previous = this.#data.runs.filter((other) => other.taskId === taskId);
+      if (previous.some(({ state }) => !isTerminalRunState(state))) {
+        throw new ApiError('active_run_exists');
+      }
+      if (host.status !== 'online') throw new ApiError('host_offline');
+      const availability = host.adapters.find(
+        (adapter) => adapter.adapterType === adapterType,
+      )?.availability;
+      if (
+        host.mode !== 'control' ||
+        !availability?.available ||
+        !availability.capabilities.launch ||
+        !policy?.allowed.includes('launch_agent') ||
+        !policy.agentTypes.includes(agentType)
+      ) {
+        throw new ApiError('unsupported_capability');
+      }
+      const { userId, displayName } = this.#me();
+      const requestedBy = { userId, displayName };
+      const createdAt = new Date().toISOString();
+      const stored: DemoRun = {
+        id: crypto.randomUUID(),
+        taskId: task.id,
+        attempt: previous.length + 1,
+        state: 'QUEUED',
+        hostId,
+        repositoryRef,
+        agentType,
+        requestedBy,
+        sessionId: null,
+        createdAt,
+        startedAt: null,
+        finishedAt: null,
+        commands: [
+          {
+            id: crypto.randomUUID(),
+            kind: 'launch_agent',
+            state: 'queued',
+            requestedBy,
+            createdAt,
+            expiresAt: new Date(Date.now() + COMMAND_TTL_SECONDS * 1_000).toISOString(),
+          },
+        ],
+      };
+      this.#data.runs.unshift(stored);
+      this.#requests.set(key, { runId: stored.id, same });
+      return this.#run(stored);
+    });
+    return answer(RunResponseSchema, { run });
+  }
+
+  async attachRunSession(orgId: string, runId: string, input: unknown) {
+    const run = await this.#change(() => {
+      this.#authorize(orgId, 'member');
+      const { sessionId } = valid(AttachRunSessionRequestSchema, input);
+      const stored = this.#storedRun(runId);
+      const { host } = this.#run(stored);
+      if (host.ownerUserId !== this.#me().userId) throw new ApiError('forbidden');
+      if (stored.sessionId === sessionId) return this.#run(stored);
+      const session = this.#storedSession(sessionId);
+      if (!session.listed || session.hostId !== stored.hostId) throw new ApiError('not_found');
+      const launch = launchOf(stored)?.state;
+      if (
+        stored.sessionId !== null ||
+        !['STARTING', 'UNKNOWN'].includes(stored.state) ||
+        (launch !== 'succeeded' && launch !== 'unknown')
+      ) {
+        throw new ApiError('invalid_transition');
+      }
+      const { taskId } = stored;
+      if (
+        (session.taskId !== null && session.taskId !== taskId) ||
+        this.#data.sessions.some((other) => other.taskId === taskId && other.id !== sessionId)
+      ) {
+        throw new ApiError('already_linked');
+      }
+      session.taskId = taskId;
+      stored.sessionId = sessionId;
+      stored.state = 'RUNNING';
+      stored.startedAt = new Date().toISOString();
+      return this.#run(stored);
+    });
+    return answer(RunResponseSchema, { run });
+  }
+
+  async closeRun(orgId: string, runId: string, input: unknown) {
+    const run = await this.#change(() => {
+      this.#authorize(orgId, 'member');
+      const { outcome } = valid(CloseRunRequestSchema, input);
+      const stored = this.#storedRun(runId);
+      const { state } = stored;
+      const same = state === outcome || (state === 'EXPIRED' && outcome === 'CANCELLED');
+      if (same) return this.#run(stored);
+      if (!closeOutcomes(stored).includes(outcome)) throw new ApiError('invalid_transition');
+      if (state === 'QUEUED') launchOf(stored)!.state = 'expired';
+      return this.#run(finish(stored, outcome));
+    });
+    return answer(RunResponseSchema, { run });
   }
 
   listSessions(orgId: string, input: unknown, signal?: AbortSignal) {
@@ -379,6 +584,34 @@ export class MemoryApi implements CrewboardApi {
     if (minimum === 'member' && this.#role() === 'viewer') throw new ApiError('forbidden');
   }
 
+  #me() {
+    return this.#data.members[0]!;
+  }
+
+  #host(hostId: string): Host {
+    const host = this.#data.hosts.find(({ id }) => id === hostId);
+    if (!host) throw new ApiError('not_found');
+    return host;
+  }
+
+  #storedRun(runId: string): DemoRun {
+    const run = this.#data.runs.find(({ id }) => id === runId);
+    if (!run) throw new ApiError('not_found');
+    return run;
+  }
+
+  #run({ hostId, ...run }: DemoRun) {
+    const { id, label, ownerUserId, status, lastSeenAt } = [
+      ...this.#data.hosts,
+      ...this.#revokedHosts,
+    ].find((host) => host.id === hostId)!;
+    return {
+      ...run,
+      host: { id, label, ownerUserId, status, lastSeenAt },
+      adapter: { type: 'mock', simulated: true },
+    };
+  }
+
   #project(projectId: string): DemoProject {
     const found = this.#data.projects.find(({ project }) => project.id === projectId);
     if (!found) throw new ApiError('not_found');
@@ -449,6 +682,12 @@ export class MemoryApi implements CrewboardApi {
   #cards(columnId: string): Task[] {
     return this.#data.tasks.filter((task) => task.columnId === columnId && !task.archivedAt);
   }
+}
+
+function finish(run: DemoRun, state: RunState): DemoRun {
+  run.state = state;
+  run.finishedAt = new Date().toISOString();
+  return run;
 }
 
 function touch(task: Task): Task {

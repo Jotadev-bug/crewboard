@@ -102,6 +102,28 @@ describe('MemoryApi follows rest.md', () => {
     expect(await link(first!.id, done!.id)).toBe('not_found');
   });
 
+  it('makes one run per key and per task, and only a person resolves an unknown one', async () => {
+    const { runs, sessions, hosts, tasks } = data;
+    const [unknown] = runs;
+    const body = {
+      ...{ ...v1, expectedVersion: 1, hostId: hosts[0]!.id, adapterType: 'mock' },
+      ...{ repositoryRef: 'partes-marea', agentType: 'claude' },
+    };
+    const free = tasks[0]!.id;
+    const { run } = await api.createRun(org, free, body, 'first-key');
+    expect((await api.createRun(org, free, body, 'first-key')).run.id).toBe(run.id);
+    expect(await code(api.createRun(org, free, body, 'other-key'))).toBe('active_run_exists');
+    expect(await code(api.createRun(org, unknown!.taskId, body, 'third-key'))).toBe(
+      'active_run_exists',
+    );
+    const failed = { ...v1, outcome: 'FAILED' } as const;
+    expect(await code(api.closeRun(org, run.id, failed))).toBe('invalid_transition');
+    const idle = sessions.find(({ state }) => state === 'done')!;
+    const attached = await api.attachRunSession(org, unknown!.id, { ...v1, sessionId: idle.id });
+    expect(attached.run).toMatchObject({ state: 'RUNNING', sessionId: idle.id });
+    expect((await api.closeRun(org, unknown!.id, failed)).run.state).toBe('FAILED');
+  });
+
   it('applies the change even when the answer is lost', async () => {
     api.scenario = 'lost';
     const { id } = data.tasks[0]!;

@@ -1,6 +1,6 @@
 'use client';
 
-import type { AgentSession, Organization } from '@crewboard/protocol';
+import type { AgentSession, Organization, Run } from '@crewboard/protocol';
 import { Notice, Sheet } from '@crewboard/ui';
 import type { UseQueryResult } from '@tanstack/react-query';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
@@ -11,6 +11,7 @@ import {
   useBoard,
   useConnectionLost,
   useMembers,
+  useProjectRuns,
   useProjects,
   useProjectSessions,
 } from '../../lib/api/queries';
@@ -28,7 +29,7 @@ import {
 import { Board } from './board';
 import { ProblemList } from './notices';
 import { ProjectNav } from './project-nav';
-import type { BoardSessions } from './sessions';
+import type { BoardRuns, BoardSessions } from './sessions';
 
 export interface BoardScreenProps {
   slug: string;
@@ -60,6 +61,8 @@ function Workspace({ organization, projectId }: { organization: Organization; pr
   const members = useMembers(orgId, settled);
   const sessionList = useProjectSessions(orgId, projectId, settled);
   const sessions = useBoardSessions(sessionList);
+  const runList = useProjectRuns(orgId, projectId, settled);
+  const runs = useBoardRuns(runList);
   const [listOpen, setListOpen] = useState(false);
   const problem = queryProblem(board);
   const lost = useConnectionLost(board);
@@ -99,7 +102,20 @@ function Workspace({ organization, projectId }: { organization: Organization; pr
           <Notices>
             {shown ? <StaleNotice query={board} /> : null}
             {/* When everything fails, one notice is enough. */}
-            {shown && !lost && !signedOut ? <SessionsNotice query={sessionList} /> : null}
+            {shown && !lost && !signedOut ? (
+              <>
+                <PartNotice
+                  query={sessionList}
+                  title={text.agent.failedTitle}
+                  empty={text.agent.failedEmpty}
+                />
+                <PartNotice
+                  query={runList}
+                  title={text.run.failedTitle}
+                  empty={text.run.failedEmpty}
+                />
+              </>
+            ) : null}
             <ProblemList board={shown ? { projectId, loadedAt: board.dataUpdatedAt } : null} />
           </Notices>
           {problem && !shown ? (
@@ -117,6 +133,7 @@ function Workspace({ organization, projectId }: { organization: Organization; pr
                 members={members.data}
                 membersFailed={queryProblem(members) !== null}
                 sessions={sessions}
+                runs={runs}
               />
             </div>
           ) : (
@@ -163,15 +180,31 @@ function useBoardSessions(query: UseQueryResult<AgentSession[]>): BoardSessions 
   };
 }
 
-/** Without it, a board without agents would look like nobody is working. */
-function SessionsNotice({ query }: { query: UseQueryResult<unknown> }) {
+function useBoardRuns(query: UseQueryResult<Run[]>): BoardRuns {
+  const lost = useConnectionLost(query);
+  const problem = queryProblem(query);
+  const list = problem === null || keepsData(problem) ? query.data : undefined;
+  const byTask = useMemo(() => list && new Map(list.map((run) => [run.taskId, run])), [list]);
+  return { byTask, lost: lost || problem !== null };
+}
+
+/** Without it, a board without agents or runs would look like nobody is working. */
+function PartNotice({
+  query,
+  title,
+  empty,
+}: {
+  query: UseQueryResult<unknown>;
+  title: string;
+  empty: string;
+}) {
   const problem = queryProblem(query);
   if (!problem) return null;
   const kept = query.data !== undefined && keepsData(problem);
   return (
     <Notice
       tone="warning"
-      title={text.agent.failedTitle}
+      title={title}
       actions={
         <>
           {isSignedOut(problem) ? <SignInElsewhere /> : null}
@@ -180,8 +213,7 @@ function SessionsNotice({ query }: { query: UseQueryResult<unknown> }) {
       }
     >
       <p>
-        {describeError(problem)}{' '}
-        {kept ? text.agent.failedStale(query.dataUpdatedAt) : text.agent.failedEmpty}
+        {describeError(problem)} {kept ? text.agent.failedStale(query.dataUpdatedAt) : empty}
       </p>
     </Notice>
   );

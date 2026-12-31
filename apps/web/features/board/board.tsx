@@ -25,7 +25,8 @@ import {
   parseFilters,
   writeFilters,
 } from './model';
-import { type BoardSessions, staleReason } from './sessions';
+import { type BoardRuns, type BoardSessions, staleReason } from './sessions';
+import { TaskRuns } from '../runs/task-runs';
 import { TaskAgent } from './task-agent';
 import { CreateTaskSheet, EditTaskSheet } from './task-sheet';
 import { useBoardChanges } from './use-board-changes';
@@ -39,6 +40,7 @@ export interface BoardProps {
   members: readonly Member[] | undefined;
   membersFailed: boolean;
   sessions: BoardSessions;
+  runs: BoardRuns;
 }
 
 interface Drag {
@@ -60,7 +62,7 @@ interface Following {
 type OpenSheet = { taskId: string } | 'create' | null;
 
 export function Board(props: BoardProps) {
-  const { organization, board, loadedAt, members, membersFailed, sessions } = props;
+  const { organization, board, loadedAt, members, membersFailed, sessions, runs } = props;
   const changes = useBoardChanges(organization.id, board, loadedAt);
   const params = useSearchParams();
   const [filters, setFilters] = useState(() => parseFilters(params));
@@ -458,6 +460,8 @@ export function Board(props: BoardProps) {
                     task={task}
                     {...assigneeOf(task)}
                     {...agentOf(task.id)}
+                    run={runs.byTask?.get(task.id)}
+                    runsLost={runs.lost}
                     saving={changes.saving.has(task.id)}
                     uncertain={changes.isUncertain(task.id)}
                     readOnly={readOnly}
@@ -512,14 +516,23 @@ export function Board(props: BoardProps) {
           taskId={sheet.taskId}
           readOnly={readOnly}
           agent={
-            <TaskAgent
-              organization={organization}
-              taskId={sheet.taskId}
-              project={board.project}
-              sessions={sessions}
-              members={members}
-              now={now}
-            />
+            <>
+              <TaskAgent
+                organization={organization}
+                taskId={sheet.taskId}
+                project={board.project}
+                sessions={sessions}
+                members={members}
+                now={now}
+              />
+              <TaskRuns
+                organization={organization}
+                taskId={sheet.taskId}
+                project={board.project}
+                members={members}
+                now={now}
+              />
+            </>
           }
           members={members}
           membersFailed={membersFailed}

@@ -33,6 +33,27 @@ describe('the HTTP client', () => {
     await expect(api.listOrganizations()).rejects.toMatchObject({ code: 'invalid_answer' });
   });
 
+  it('sends the key of a run in its header, and a lost answer is never a failure', async () => {
+    const fetched = answers('<html>', { status: 502 });
+    const body = {
+      schemaVersion: 1,
+      expectedVersion: 1,
+      hostId: ORG,
+      adapterType: 'mock',
+      repositoryRef: 'app',
+      agentType: 'claude',
+    } as const;
+    await expect(api.createRun(ORG, TASK, body, 'key-12345')).rejects.toThrow(NoResponseError);
+    expect(fetched).toHaveBeenCalledTimes(1);
+    expect(fetched).toHaveBeenCalledWith(
+      `/api/v1/organizations/${ORG}/tasks/${TASK}/runs`,
+      expect.objectContaining({
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'idempotency-key': 'key-12345' },
+      }),
+    );
+  });
+
   it('keeps the code, the reference and the wait of an error', async () => {
     answers(failure('rate_limited'), { status: 429, headers: { 'retry-after': '40' } });
     const error = await api.getMe().catch((reason: unknown) => reason);

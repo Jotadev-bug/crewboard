@@ -2,19 +2,25 @@ import {
   type AdapterStatus,
   type AdapterUnavailableReason,
   type AgentSession,
+  type CloseRunRequest,
+  type CommandKind,
   type ErrorCode,
   type Host,
   type HostMode,
   type HostOs,
+  type HostRepositoryControl,
   type HostStatus,
   LIMITS,
   type MemberRole,
+  type RunCommand,
+  type RunState,
   type RuntimeState,
   type TaskPriority,
   type TaskState,
 } from '@crewboard/protocol';
 import type { StaleReason } from '../features/board/sessions';
 import type { Scenario } from './api/memory/memory-api';
+import type { LaunchObstacle } from './runs';
 
 // Every text of the interface. Names of projects, columns and people come from the API.
 
@@ -61,6 +67,63 @@ const CAPABILITIES = {
   launch: 'iniciarlos',
   sendMessage: 'escribirles',
   cancel: 'detenerlos',
+};
+
+const ACTIONS: Record<CommandKind, string> = {
+  launch_agent: 'iniciar agentes',
+  send_message: 'escribirles',
+  cancel_agent: 'detenerlos',
+};
+
+const actions = (kinds: readonly CommandKind[]) =>
+  new Intl.ListFormat('es').format(kinds.map((kind) => ACTIONS[kind]));
+
+const RUN_STATES: Record<RunState, string> = {
+  QUEUED: 'En cola',
+  DISPATCHED: 'Enviada al equipo',
+  STARTING: 'Arrancando',
+  RUNNING: 'En marcha',
+  WAITING_INPUT: 'Pide una respuesta',
+  SUCCEEDED: 'Terminó bien',
+  FAILED: 'Falló',
+  CANCELLED: 'Cancelada',
+  REJECTED: 'Rechazada por el equipo',
+  EXPIRED: 'Caducada sin empezar',
+  UNKNOWN: 'Requiere reconciliación',
+};
+
+const RUN_REASONS: Record<NonNullable<RunCommand['reason']>, string> = {
+  policy_denied: 'La configuración de ese equipo no permite esta acción.',
+  repository_not_allowed: 'La configuración de ese equipo no permite acciones en ese repositorio.',
+  agent_type_not_allowed: 'La configuración de ese equipo no permite ese agente.',
+  concurrency_limit: 'El equipo ya tenía en marcha el máximo de agentes que admite.',
+  unsupported_capability: 'La herramienta de agentes de ese equipo no puede hacerlo.',
+  adapter_unavailable: 'La herramienta de agentes de ese equipo no estaba disponible.',
+  session_not_launched_here: 'Ese agente no se inició desde Crewboard.',
+  unsupported_command: 'El conector de ese equipo no entiende la petición. Puede ser antiguo.',
+  not_installed: 'La herramienta de agentes no está instalada en ese equipo.',
+  runtime_unreachable: 'La herramienta de agentes no respondió.',
+  incompatible_version: 'La versión de la herramienta de agentes no es compatible.',
+  permission_denied: 'El conector no tenía permiso para usar la herramienta de agentes.',
+  unexpected_response: 'La herramienta de agentes dio una respuesta que el conector no entiende.',
+  timeout: 'La herramienta de agentes no contestó a tiempo.',
+  unsupported: 'La herramienta de agentes no puede hacerlo.',
+  session_not_found: 'La herramienta de agentes no encontró la sesión.',
+  operation_failed: 'La herramienta de agentes no pudo hacerlo.',
+};
+
+const LAUNCH_OBSTACLES: Record<LaunchObstacle, string> = {
+  offline: 'sin conexión',
+  monitor: 'solo observa',
+  policy: 'su configuración local no permite iniciar agentes',
+  not_granted: 'quien es dueño no te ha dado permiso',
+  adapter: 'ninguna herramienta suya puede iniciar agentes ahora',
+};
+
+const OUTCOMES: Record<CloseRunRequest['outcome'], string> = {
+  SUCCEEDED: 'Terminó bien',
+  FAILED: 'Falló',
+  CANCELLED: 'Se canceló',
 };
 
 const UNAVAILABLE: Record<AdapterUnavailableReason, string> = {
@@ -118,6 +181,13 @@ const ERRORS: Partial<Record<ErrorCode | OwnCode, string>> = {
   reset_token_invalid: 'El enlace ya no sirve: se ha usado o ha caducado.',
   email_taken: 'Ya hay una cuenta con este correo.',
   already_linked: 'La tarea o el agente ya tienen otro vínculo.',
+  active_run_exists: 'La tarea ya tiene una ejecución sin cerrar.',
+  host_offline: 'El equipo está sin conexión: no se ha pedido nada.',
+  unsupported_capability: 'Ese equipo no admite esta acción ahora.',
+  idempotency_key_reused:
+    'Esta confirmación ya se usó para otra petición. Vuelve atrás y repítela.',
+  grantee_not_member:
+    'Esa persona ya no está en la organización o es de solo lectura: no puede tener permisos.',
   already_member: 'Esa persona ya pertenece a la organización.',
   last_owner: 'La organización necesita al menos una persona propietaria.',
   column_not_empty: 'La columna tiene tareas. Muévelas antes de borrarla.',
@@ -373,6 +443,88 @@ export const text = {
       'Las tarjetas no muestran qué agente trabaja en cada una. No significa que no haya ninguno.',
   },
 
+  run: {
+    title: 'Ejecuciones',
+    label: 'Ejecución',
+    state: (state: RunState) => RUN_STATES[state],
+    none: 'Todavía no se ha pedido ninguna desde Crewboard.',
+    listFailed: 'No se ha podido comprobar si hay alguna ejecución.',
+    detailFailed: 'No se ha podido cargar el detalle.',
+    old: 'El equipo está sin conexión. No significa que el agente se haya detenido.',
+    pageOld: 'Esta página no ha podido actualizarse.',
+    reason: (reason: NonNullable<RunCommand['reason']>) => RUN_REASONS[reason],
+    queued: (iso: string) =>
+      `Si el equipo no la empieza antes de las ${time.format(new Date(iso))}, caduca.`,
+    starting: 'El equipo la está arrancando. En un par de minutos se sabrá el resultado.',
+    unknown:
+      'No sabemos si el agente llegó a arrancar o cómo acabó: puede estar en marcha. No se repite sola, y no se puede pedir otra hasta que una persona lo aclare o su agente aparezca en la lista del equipo.',
+    unidentified:
+      'El agente arrancó, pero el equipo no sabe decir cuál es. Indícalo, o cierra la ejecución si ya acabó.',
+    requestedBy: 'Pedida por',
+    requested: (name: string, iso: string, now: number) => `${name}, ${ago(iso, now)}`,
+    attempt: 'Intento',
+    past: (count: number) => `Anteriores (${count})`,
+    pastItem: (attempt: number, state: RunState, host: string, iso: string, now: number) =>
+      `Intento ${attempt}: ${RUN_STATES[state].toLowerCase()}. En ${host}, ${ago(iso, now)}.`,
+    viewer: 'Tu rol es de solo lectura: no permite pedir ni cerrar ejecuciones.',
+    archived: 'El proyecto está archivado y no admite ejecuciones nuevas.',
+
+    launch: 'Pedir una ejecución',
+    noHosts: 'No hay ningún equipo emparejado donde iniciar un agente.',
+    noneAble: 'Ahora no puedes iniciar un agente en ningún equipo:',
+    obstacle: (label: string, reason: LaunchObstacle) => `${label}: ${LAUNCH_OBSTACLES[reason]}`,
+    tool: 'Herramienta',
+    simulatedTool: 'Es una herramienta simulada: no se iniciará ningún agente real.',
+    review: 'Revisar la petición',
+    confirmTitle: '¿Iniciar este agente?',
+    confirmBody: (label: string, owner: string | undefined) =>
+      `Trabajará en «${label}»${owner ? `, el ordenador de ${owner}` : ''}, con estas instrucciones:`,
+    savedOnly: 'Es el texto guardado de la tarea: no incluye cambios sin guardar.',
+    taskChanged:
+      'La tarea cambió mientras tanto y no se ha pedido nada. Este es el texto de ahora: revísalo y confirma otra vez.',
+    back: 'Volver',
+    confirm: 'Iniciar agente',
+    confirming: 'Pidiendo…',
+    requestedDone: 'Ejecución pedida.',
+    launchForbidden: 'No tienes permiso para iniciar agentes en ese equipo.',
+    launchUncertain:
+      'No sabemos si se pidió: no llegó la respuesta. Repetirlo desde aquí es seguro: no se inicia dos veces.',
+
+    attach: 'Indicar su agente',
+    attachBody: 'Elige el agente que pertenece a esta ejecución. Quedará vinculado a la tarea.',
+    attachSubmit: 'Es este',
+    attaching: 'Guardando…',
+    attached: 'Agente indicado.',
+    attachOwner: (owner: string | undefined) =>
+      `Cuál es su agente solo puede decirlo ${owner ?? 'quien es dueño del equipo'}.`,
+    attachRevoked: 'El equipo se ha revocado: ya no se puede indicar cuál es su agente.',
+    attachTaken:
+      'La tarea o ese agente ya tienen otro vínculo. Desvincúlalo antes si no es correcto.',
+    changed: 'La ejecución cambió mientras tanto. Se ha vuelto a cargar: comprueba cómo está.',
+    attachUncertain: 'No sabemos si se guardó: no llegó la respuesta. Repetirlo es seguro.',
+
+    close: 'Cerrar la ejecución',
+    withdraw: 'Anular la petición',
+    withdrawTitle: '¿Anular esta petición?',
+    withdrawBody:
+      'El agente no se iniciará. Si el equipo ya había empezado, no se anula y te lo diremos.',
+    closeTitle: '¿Cómo acabó?',
+    closeBody:
+      'Cerrarla solo lo anota aquí: el agente no se detiene. Si sigue en marcha, hay que pararlo en su equipo.',
+    outcome: (outcome: CloseRunRequest['outcome']) => OUTCOMES[outcome],
+    closing: 'Guardando…',
+    closed: 'Ejecución cerrada.',
+    closeOthers:
+      'Puede cerrarla quien la pidió, quien es dueño del equipo o alguien con rol de administración.',
+    closeForbidden: 'No puedes cerrar esta ejecución.',
+    closeUncertain: 'No sabemos si se cerró: no llegó la respuesta. Repetirlo es seguro.',
+
+    awayFailed: 'No se ha cambiado la ejecución de la tarea',
+    awayUncertain: 'La ejecución de la tarea requiere reconciliación',
+    failedTitle: 'No se ha podido actualizar el estado de las ejecuciones',
+    failedEmpty: 'Las tarjetas no muestran las que hay sin cerrar. No significa que no haya.',
+  },
+
   menu: {
     edit: 'Abrir y editar',
     view: 'Abrir',
@@ -598,6 +750,11 @@ export const text = {
       return `${name}: ${can.length > 0 ? `permite ${can.join(', ')}` : 'disponible, sin acciones permitidas'}${versionTested ? '' : ' (versión no probada)'}.`;
     },
     simulated: 'Simulado',
+    noControl: 'Ningún repositorio admite acciones desde Crewboard.',
+    control: ({ repositoryRef, allowed, agentTypes }: HostRepositoryControl) =>
+      `${repositoryRef}: permite ${actions(allowed)}.${agentTypes.length > 0 ? ` Agentes: ${agentTypes.join(', ')}.` : ''}`,
+    allowedToMe: (kinds: readonly CommandKind[]) =>
+      kinds.length > 0 ? `Tú puedes ${actions(kinds)}.` : 'Tú no puedes pedir nada en él.',
     pairTitle: 'Emparejar un equipo',
     pairBody:
       'Se genera un código de un solo uso. Generar otro anula el anterior que tengas en esta organización.',
@@ -626,6 +783,47 @@ export const text = {
       'Deja de conectarse con esta organización y se anulan sus comandos pendientes. No detiene los agentes: los que estén en marcha en ese equipo siguen trabajando. Para volver a conectarlo hay que emparejarlo de nuevo.',
     revokeUncertain:
       'No sabemos si se revocó: no llegó la respuesta. Hemos vuelto a cargar la lista: si sigue aquí, puedes repetirlo sin riesgo.',
+  },
+
+  grants: {
+    title: 'Permisos de otras personas',
+    policy:
+      'Qué permite cada repositorio solo se decide en ese equipo, con las órdenes «crewboard control» y «crewboard start --control». Aquí se ve, pero no se cambia. Un permiso nunca va más allá de lo que el equipo permita.',
+    owner: (name: string | undefined) => `Los permisos los da solo ${name ?? 'quien es su dueño'}.`,
+    empty: 'Nadie más tiene permisos en este equipo.',
+    item: (repositoryRef: string, kinds: readonly CommandKind[]) =>
+      `${repositoryRef}: ${actions(kinds)}`,
+    give: 'Dar permisos',
+    giveOf: (label: string) => `Dar permisos en «${label}»`,
+    noRepositories:
+      'Para dar permisos, el equipo tiene que haber informado de algún repositorio que admita acciones.',
+    change: 'Cambiar',
+    changeOf: (name: string) => `Cambiar los permisos de ${name}`,
+    remove: 'Quitar',
+    removeOf: (name: string) => `Quitar los permisos de ${name}`,
+    removeConfirm: (name: string) => `¿Quitar todos los permisos de ${name} en este equipo?`,
+    removeBody:
+      'Se anulan sus peticiones que no hayan empezado. Los agentes que ya estén en marcha no se detienen.',
+    removing: 'Quitando…',
+    person: 'Persona',
+    choosePerson: 'Elige a una persona',
+    personMissing: 'Elige a quién le das permisos.',
+    nobody: 'No hay nadie más en la organización a quien dar permisos.',
+    kind: (kind: CommandKind) => {
+      const name = ACTIONS[kind];
+      return `${name[0]!.toUpperCase()}${name.slice(1)}`;
+    },
+    notAllowedNow: 'el equipo no lo permite ahora',
+    nothingChosen: 'Elige al menos una acción.',
+    warningTitle: 'Podrá ejecutar agentes en tu ordenador',
+    warning:
+      'Esa persona decide qué instrucciones reciben. Dale permiso solo si confías en ella. Puedes quitárselo cuando quieras, pero eso no detiene lo que ya esté en marcha.',
+    save: 'Guardar permisos',
+    saving: 'Guardando…',
+    limit: `El equipo ha llegado al máximo de ${LIMITS.grantsPerHost} permisos.`,
+    forbidden: 'Solo quien es dueño del equipo puede dar permisos.',
+    uncertain:
+      'No sabemos si el cambio se guardó: no llegó la respuesta. Se ha vuelto a cargar la lista; repetirlo es seguro.',
   },
 
   settings: {

@@ -255,7 +255,7 @@ function LinkedAgent({
   );
 }
 
-const Fact = ({ label, children }: { label: string; children: ReactNode }) => (
+export const Fact = ({ label, children }: { label: string; children: ReactNode }) => (
   <>
     <dt className="text-muted">{label}</dt>
     <dd className="min-w-0">{children}</dd>
@@ -263,7 +263,7 @@ const Fact = ({ label, children }: { label: string; children: ReactNode }) => (
 );
 
 /** An error is not an empty list, and what was read before still helps to choose. */
-const ListProblem = ({ problem }: { problem: Error | null }) =>
+export const ListProblem = ({ problem }: { problem: Error | null }) =>
   problem ? (
     <Notice tone="warning">
       <p>
@@ -272,7 +272,7 @@ const ListProblem = ({ problem }: { problem: Error | null }) =>
     </Notice>
   ) : null;
 
-const Loading = () => (
+export const Loading = () => (
   <p role="status" className="text-muted">
     {text.site.loading}
   </p>
@@ -346,7 +346,20 @@ function Picker(props: PickerProps) {
   );
 }
 
-function HostAgents({
+interface HostAgentsProps extends Pick<
+  PickerProps,
+  'orgId' | 'now' | 'busy' | 'onLink' | 'problem'
+> {
+  host: Host;
+  cancel: ReactNode;
+  /** The one of a run: only agents of its adapter, and the one its task already has can be it. */
+  run?: { taskId: string; adapterType: string };
+  submit?: string;
+  submitting?: string;
+}
+
+/** The agents that one host lists, to choose one. */
+export function HostAgents({
   orgId,
   host,
   now,
@@ -354,7 +367,10 @@ function HostAgents({
   onLink,
   problem,
   cancel,
-}: PickerProps & { host: Host; cancel: ReactNode }) {
+  run,
+  submit = text.agent.linkSubmit,
+  submitting = text.agent.linking,
+}: HostAgentsProps) {
   const query = useHostSessions(orgId, host.id);
   const lost = useConnectionLost(query);
   const [selected, setSelected] = useState<string | null>(null);
@@ -363,13 +379,16 @@ function HostAgents({
   const failure = queryProblem(query);
   const data = failure && !keepsData(failure) ? undefined : query.data;
   // The API refuses the ones that its host no longer lists.
-  const listed = data?.sessions.filter((session) => session.listed);
+  const listed = data?.sessions.filter(
+    (session) => session.listed && (!run || session.adapter.type === run.adapterType),
+  );
+  const isFree = ({ task }: AgentSession) => task === null || task.id === run?.taskId;
   // First the ones that can be chosen.
   const list = listed && [
-    ...listed.filter(({ task }) => task === null),
-    ...listed.filter(({ task }) => task !== null),
+    ...listed.filter(isFree),
+    ...listed.filter((session) => !isFree(session)),
   ];
-  const target = list?.find(({ id, task }) => id === selected && task === null);
+  const target = list?.find((session) => session.id === selected && isFree(session));
   const unreadable = host.adapters.filter(
     ({ availability }) => !availability.available || !availability.capabilities.listSessions,
   );
@@ -403,6 +422,7 @@ function HostAgents({
                 key={session.id}
                 group={group}
                 session={session}
+                free={isFree(session)}
                 lost={lost}
                 now={now}
                 checked={session.id === target?.id}
@@ -430,7 +450,7 @@ function HostAgents({
               if (target) onLink(target.id);
             }}
           >
-            {busy ? text.agent.linking : text.agent.linkSubmit}
+            {busy ? submitting : submit}
           </Button>
         ) : null}
       </div>
@@ -441,6 +461,7 @@ function HostAgents({
 function Choice({
   group,
   session,
+  free,
   lost,
   now,
   checked,
@@ -448,6 +469,7 @@ function Choice({
 }: {
   group: string;
   session: AgentSession;
+  free: boolean;
   lost: boolean;
   now: number;
   checked: boolean;
@@ -459,14 +481,14 @@ function Choice({
     <label
       className={cx(
         'flex items-start gap-2 px-2 py-1.5',
-        task ? 'cursor-not-allowed text-muted' : 'cursor-pointer hover:bg-ground',
+        !free ? 'cursor-not-allowed text-muted' : 'cursor-pointer hover:bg-ground',
       )}
     >
       <input
         type="radio"
         name={group}
         checked={checked}
-        disabled={task !== null}
+        disabled={!free}
         onChange={onChoose}
         className="mt-[3px] shrink-0 accent-petrol"
       />

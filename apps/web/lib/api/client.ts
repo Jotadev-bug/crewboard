@@ -1,13 +1,17 @@
 import type {
+  AttachRunSessionRequest,
   BoardSnapshot,
   ChangePasswordRequest,
+  CloseRunRequest,
   CreateColumnRequest,
   CreateInvitationRequest,
   CreateInvitationResponse,
   CreatePairingCodeResponse,
   CreateProjectRequest,
+  CreateRunRequest,
   CreateTaskRequest,
   DeleteColumnRequest,
+  HostGrantListResponse,
   HostListResponse,
   InvitationListResponse,
   InvitationPreviewResponse,
@@ -25,8 +29,12 @@ import type {
   RenameColumnRequest,
   ReorderColumnsRequest,
   ResetPasswordRequest,
+  RunListQuery,
+  RunListResponse,
+  RunResponse,
   SessionListQuery,
   SessionListResponse,
+  SetHostGrantsRequest,
   SignInRequest,
   TaskResponse,
   UpdateMemberRequest,
@@ -65,6 +73,18 @@ export interface CrewboardApi {
   listHosts(orgId: string, signal?: AbortSignal): Promise<HostListResponse>;
   createPairingCode(orgId: string): Promise<CreatePairingCodeResponse>;
   revokeHost(orgId: string, hostId: string): Promise<void>;
+  listHostGrants(
+    orgId: string,
+    hostId: string,
+    signal?: AbortSignal,
+  ): Promise<HostGrantListResponse>;
+  /** Replaces every grant of that person on that host. */
+  setHostGrants(
+    orgId: string,
+    hostId: string,
+    userId: string,
+    body: SetHostGrantsRequest,
+  ): Promise<void>;
 
   listSessions(
     orgId: string,
@@ -73,6 +93,22 @@ export interface CrewboardApi {
   ): Promise<SessionListResponse>;
   linkSession(orgId: string, taskId: string, sessionId: string): Promise<void>;
   unlinkSession(orgId: string, taskId: string, sessionId: string): Promise<void>;
+
+  listRuns(orgId: string, query: RunListQuery, signal?: AbortSignal): Promise<RunListResponse>;
+  getRun(orgId: string, runId: string, signal?: AbortSignal): Promise<RunResponse>;
+  /** The same key for the same request never makes a second run (ADR-008). */
+  createRun(
+    orgId: string,
+    taskId: string,
+    body: CreateRunRequest,
+    idempotencyKey: string,
+  ): Promise<RunResponse>;
+  attachRunSession(
+    orgId: string,
+    runId: string,
+    body: AttachRunSessionRequest,
+  ): Promise<RunResponse>;
+  closeRun(orgId: string, runId: string, body: CloseRunRequest): Promise<RunResponse>;
 
   listProjects(orgId: string, signal?: AbortSignal): Promise<ProjectListResponse>;
   createProject(orgId: string, body: CreateProjectRequest): Promise<ProjectResponse>;

@@ -1,6 +1,6 @@
 'use client';
 
-import type { Host, Organization } from '@crewboard/protocol';
+import type { Host, Member, Organization } from '@crewboard/protocol';
 import { Button, cx, Notice } from '@crewboard/ui';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -12,6 +12,7 @@ import { text } from '../../lib/text';
 import { useNow } from '../board/use-now';
 import { OrganizationGate } from '../shell/organization-gate';
 import { ChangeProblem, Loaded, PageBody, SiteHeader } from '../shell/page';
+import { HostControl } from './host-control';
 import { PairHost } from './pair-host';
 
 export function HostsScreen({ slug }: { slug: string }) {
@@ -55,12 +56,10 @@ function Hosts({ organization }: { organization: Organization }) {
               {all.map((host) => (
                 <Row
                   key={host.id}
-                  orgId={orgId}
+                  organization={organization}
                   host={host}
-                  owner={
-                    members.data?.find(({ userId }) => userId === host.ownerUserId)?.displayName
-                  }
-                  revocable={canRevokeHost(role, host.ownerUserId === me.data?.id)}
+                  members={members.data}
+                  own={host.ownerUserId === me.data?.id}
                   now={now}
                 />
               ))}
@@ -75,23 +74,24 @@ function Hosts({ organization }: { organization: Organization }) {
 }
 
 function Row({
-  orgId,
+  organization: { id: orgId, role },
   host,
-  owner,
-  revocable,
+  members,
+  own,
   now,
 }: {
-  orgId: string;
+  organization: Organization;
   host: Host;
-  owner: string | undefined;
-  revocable: boolean;
+  members: readonly Member[] | undefined;
+  own: boolean;
   now: number;
 }) {
   const api = useApi();
   const queryClient = useQueryClient();
   const [asking, setAsking] = useState(false);
-  const { id, label, status, lastSeenAt, mode, adapters } = host;
+  const { id, label, status, lastSeenAt, mode, adapters, control } = host;
   const online = status === 'online';
+  const owner = members?.find(({ userId }) => userId === host.ownerUserId)?.displayName;
   const revoke = useMutation({
     mutationFn: () => api.revokeHost(orgId, id),
     // Pending until the list is loaded again: a revoked host is no longer in it.
@@ -124,7 +124,7 @@ function Row({
             {owner ? text.hosts.owner(owner) : null} {text.hosts.detail(host)}
           </p>
         </div>
-        {revocable && !asking ? (
+        {canRevokeHost(role, own) && !asking ? (
           <Button aria-label={text.hosts.revokeOf(label)} onClick={() => setAsking(true)}>
             {text.hosts.revoke}
           </Button>
@@ -146,8 +146,22 @@ function Row({
               {text.hosts.adapter(adapter)}
             </p>
           ))}
+          {mode === 'control' && !control?.length ? <p>{text.hosts.noControl}</p> : null}
+          {control?.map((entry) => (
+            <p key={entry.repositoryRef}>
+              {text.hosts.control(entry)} {own ? null : text.hosts.allowedToMe(entry.allowedToMe)}
+            </p>
+          ))}
         </div>
       )}
+      <HostControl
+        orgId={orgId}
+        role={role}
+        host={host}
+        own={own}
+        owner={owner}
+        members={members}
+      />
       {asking ? (
         <Notice
           tone="warning"

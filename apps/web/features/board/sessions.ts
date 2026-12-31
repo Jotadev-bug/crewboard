@@ -1,4 +1,4 @@
-import { type AgentSession, isSessionCurrent } from '@crewboard/protocol';
+import { type AgentSession, isSessionCurrent, type Run } from '@crewboard/protocol';
 
 /** Why the state of an agent is only the last known one. `page`: ours could not be refreshed. */
 export type StaleReason = 'page' | 'revoked' | 'offline' | 'adapter' | 'unlisted';
@@ -20,6 +20,12 @@ export const needsAttention = ({
   lastTurnOutcome,
 }: Pick<AgentSession, 'state' | 'lastTurnOutcome'>): boolean =>
   state === 'failed' || state === 'waiting_input' || lastTurnOutcome === 'failed';
+
+/** The same for the runs of its tasks that have not ended. */
+export interface BoardRuns {
+  byTask: ReadonlyMap<string, Run> | undefined;
+  lost: boolean;
+}
 
 /** What the board knows about the agents of its tasks. */
 export interface BoardSessions {

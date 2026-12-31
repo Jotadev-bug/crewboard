@@ -150,6 +150,8 @@ export class LiveUpdates {
           queryKeys.invitations(this.#orgId),
           queryKeys.hosts(this.#orgId),
           queryKeys.sessions(this.#orgId),
+          queryKeys.runs(this.#orgId),
+          queryKeys.grants(this.#orgId),
           queryKeys.organizations,
         );
         return this.#open(board.state.data.cursor);
@@ -236,7 +238,12 @@ function keysOf({ type, orgId, resourceId, payload }: EventEnvelope): QueryKey[]
         queryKeys.organizations,
       ];
     case 'host.status.changed':
-      return [queryKeys.hosts(orgId), queryKeys.sessions(orgId)];
+      return [queryKeys.hosts(orgId), queryKeys.sessions(orgId), queryKeys.runs(orgId)];
+    case 'host.control.changed':
+      return [queryKeys.hosts(orgId), queryKeys.grants(orgId)];
+    case 'run.state.changed':
+    case 'command.state.changed':
+      return [queryKeys.runs(orgId)];
     case 'agent.session.updated':
     case 'task.session.changed':
       return [queryKeys.sessions(orgId)];

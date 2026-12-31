@@ -2,9 +2,11 @@ import type {
   AgentSession,
   BoardColumn,
   Host,
+  HostGrant,
   Member,
   Organization,
   Project,
+  RunDetail,
   Task,
 } from '@crewboard/protocol';
 
@@ -28,6 +30,16 @@ export interface DemoSession extends Omit<AgentSession, 'host' | 'adapter' | 'ta
   taskId: string | null;
 }
 
+/** Its host is looked up when it is read. */
+export interface DemoRun extends Omit<RunDetail, 'host' | 'adapter'> {
+  hostId: string;
+}
+
+export interface DemoGrant extends HostGrant {
+  hostId: string;
+  userId: string;
+}
+
 export interface DemoData {
   organization: Organization;
   members: Member[];
@@ -36,6 +48,9 @@ export interface DemoData {
   tasks: Task[];
   hosts: Host[];
   sessions: DemoSession[];
+  /** Newest first. */
+  runs: DemoRun[];
+  grants: DemoGrant[];
 }
 
 const PEOPLE = ['Irene Salvatierra', 'Mateo Quiroga', 'Nadia Benali', 'Tomás Arrieta'];
@@ -129,7 +144,15 @@ export function createDemoData(now = Date.now()): DemoData {
       ownerUserId: id(4, 1),
       status: 'online',
       lastSeenAt: ago(0),
-      mode: 'monitor',
+      mode: 'control',
+      control: [
+        {
+          repositoryRef: 'partes-marea',
+          allowed: ['launch_agent', 'cancel_agent'],
+          agentTypes: ['claude', 'codex'],
+          allowedToMe: ['launch_agent', 'cancel_agent'],
+        },
+      ],
       connectorVersion: '0.0.0',
       pairedAt: ago(60 * 24 * 6),
       adapters: [
@@ -140,7 +163,7 @@ export function createDemoData(now = Date.now()): DemoData {
             available: true,
             version: '0.0.0',
             versionTested: true,
-            capabilities: { listSessions: true, launch: false, sendMessage: false, cancel: false },
+            capabilities: { listSessions: true, launch: true, sendMessage: false, cancel: true },
           },
         },
       ],
@@ -195,7 +218,63 @@ export function createDemoData(now = Date.now()): DemoData {
     repositoryRef: 'partes-marea',
     ...rest,
   });
+  const run = (
+    n: number,
+    taskNumber: number,
+    state: DemoRun['state'],
+    minutes: number,
+    launch: Partial<DemoRun['commands'][number]>,
+    rest: Partial<DemoRun> = {},
+  ): DemoRun => {
+    const requestedBy = { userId: id(4, 1), displayName: PEOPLE[0]! };
+    return {
+      id: id(8, n),
+      taskId: id(5, taskNumber),
+      attempt: 1,
+      state,
+      hostId: id(6, 1),
+      repositoryRef: 'partes-marea',
+      agentType: 'claude',
+      requestedBy,
+      sessionId: null,
+      createdAt: ago(minutes),
+      startedAt: null,
+      finishedAt: null,
+      commands: [
+        {
+          id: id(9, n),
+          kind: 'launch_agent',
+          state: 'succeeded',
+          requestedBy,
+          createdAt: ago(minutes),
+          expiresAt: ago(minutes - 5),
+          ...launch,
+        },
+      ],
+      ...rest,
+    };
+  };
   return {
+    runs: [
+      run(1, 9, 'UNKNOWN', 25, { state: 'unknown', reason: 'timeout' }),
+      run(2, 6, 'RUNNING', 90, {}, { attempt: 2, sessionId: id(7, 1), startedAt: ago(89) }),
+      run(
+        3,
+        6,
+        'REJECTED',
+        120,
+        { state: 'rejected', reason: 'concurrency_limit' },
+        { finishedAt: ago(120) },
+      ),
+    ],
+    grants: [
+      {
+        hostId: id(6, 1),
+        userId: id(4, 2),
+        repositoryRef: 'partes-marea',
+        allowed: ['launch_agent'],
+      },
+    ],
     hosts,
     sessions: [
       session(1, 1, 'claude', 'working', 6, { branch: 'feat/lecturas-particionadas' }),
