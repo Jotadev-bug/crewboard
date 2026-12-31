@@ -17,6 +17,8 @@ export default defineConfig({
     include: ['test/integration/**/*.test.ts'],
     globalSetup: ['test/integration/global-setup.ts'],
     reporters: ['default', failOnSkipped],
+    // They share one PostgreSQL. With a file per core, a burst waits so long that the API answers 503.
+    maxWorkers: 4,
     testTimeout: 30_000,
     hookTimeout: 60_000,
   },

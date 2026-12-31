@@ -4,17 +4,12 @@ import { and, asc, desc, eq, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { type Db, inTransaction, type Queryable, type Tx } from '../../database.js';
 import { ApiError } from '../../errors.js';
 import { recordEvents } from '../events/record.js';
-import { isOnline } from '../hosts/hosts.js';
-import { lockActor } from '../organizations/locks.js';
-import { lockProject } from '../projects/projects.js';
-import { findTask } from '../tasks/tasks.js';
+import { type HostRef, hostRef, isOnline, toHostRef } from '../hosts/hosts.js';
+import { lockTask } from '../tasks/tasks.js';
 
 interface SessionRow {
   session: typeof agentSessions.$inferSelect;
-  host: Pick<
-    typeof hosts.$inferSelect,
-    'id' | 'label' | 'ownerUserId' | 'lastSeenAt' | 'revokedAt'
-  >;
+  host: HostRef;
   online: boolean;
   adapter: { type: string; simulated: boolean; available: boolean };
   task: AgentSession['task'];
@@ -26,13 +21,7 @@ function toAgentSession({ session, host, online, adapter, task }: SessionRow): A
   if (kind === undefined || agentType === undefined) throw new Error('A session lacks its details');
   return {
     id: session.id,
-    host: {
-      id: host.id,
-      label: host.label,
-      ownerUserId: host.ownerUserId,
-      status: host.revokedAt ? 'revoked' : online ? 'online' : 'offline',
-      lastSeenAt: host.lastSeenAt?.toISOString() ?? null,
-    },
+    host: toHostRef(host, online),
     adapter,
     kind,
     agentType,
@@ -49,7 +38,11 @@ function toAgentSession({ session, host, online, adapter, task }: SessionRow): A
 const isSession = (orgId: string, sessionId: string) =>
   and(eq(agentSessions.orgId, orgId), eq(agentSessions.id, sessionId));
 
-async function assertProjectExists(db: Queryable, orgId: string, projectId: string): Promise<void> {
+export async function assertProjectExists(
+  db: Queryable,
+  orgId: string,
+  projectId: string,
+): Promise<void> {
   const rows = await db
     .select({ id: projects.id })
     .from(projects)
@@ -63,20 +56,6 @@ async function assertHostIsActive(db: Queryable, orgId: string, hostId: string):
     .from(hosts)
     .where(and(eq(hosts.orgId, orgId), eq(hosts.id, hostId), isNull(hosts.revokedAt)));
   if (rows.length === 0) throw new ApiError('not_found');
-}
-
-/** What both changes lock before the session. While it lasts, nobody else links this task. */
-async function lockTask(tx: Tx, orgId: string, actorId: string, taskId: string) {
-  await lockActor(tx, orgId, actorId, 'member');
-  const { projectId } = await findTask(tx, orgId, taskId);
-  const project = await lockProject(tx, orgId, projectId, 'share');
-  const [task] = await tx
-    .select({ archivedAt: tasks.archivedAt })
-    .from(tasks)
-    .where(and(eq(tasks.orgId, orgId), eq(tasks.id, taskId)))
-    .for('no key update');
-  if (!task) throw new ApiError('not_found');
-  return { projectId, isArchived: Boolean(project.archivedAt ?? task.archivedAt) };
 }
 
 async function lockSession(tx: Tx, orgId: string, sessionId: string) {
@@ -140,13 +119,7 @@ export function createSessionService(db: Db, offlineAfterSeconds: number) {
           return tx
             .select({
               session: agentSessions,
-              host: {
-                id: hosts.id,
-                label: hosts.label,
-                ownerUserId: hosts.ownerUserId,
-                lastSeenAt: hosts.lastSeenAt,
-                revokedAt: hosts.revokedAt,
-              },
+              host: hostRef,
               online: isOnline(offlineAfterSeconds),
               adapter: {
                 type: hostAdapters.adapterType,

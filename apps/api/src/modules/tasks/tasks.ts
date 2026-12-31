@@ -51,6 +51,23 @@ export async function findTask(db: Queryable, orgId: string, taskId: string): Pr
   return row;
 }
 
+/**
+ * What sessions and runs lock before anything of a host. While it lasts, nobody else links the task,
+ * asks for a run of it or archives it.
+ */
+export async function lockTask(tx: Tx, orgId: string, actorId: string, taskId: string) {
+  await lockActor(tx, orgId, actorId, 'member');
+  const { projectId } = await findTask(tx, orgId, taskId);
+  const project = await lockProject(tx, orgId, projectId, 'share');
+  const [task] = await tx
+    .select(fields)
+    .from(tasks)
+    .where(isTask(orgId, taskId))
+    .for('no key update');
+  if (!task) throw new ApiError('not_found');
+  return { ...task, isArchived: Boolean(project.archivedAt ?? task.archivedAt) };
+}
+
 /** Cards of a column in order, without the archived ones or `exceptId`. */
 async function cardsOf(
   tx: Tx,

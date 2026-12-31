@@ -4,6 +4,7 @@ import { and, eq, inArray, or, sql } from 'drizzle-orm';
 import type { Tx } from '../../database.js';
 import { ApiError } from '../../errors.js';
 import { type NewEvent, recordEvents } from '../events/record.js';
+import { followSessions } from '../runs/following.js';
 
 type Row = typeof agentSessions.$inferSelect;
 type Metadata = Row['metadata'];
@@ -156,6 +157,9 @@ export async function applyInventory(
     changed.push(...unlisted);
   }
 
-  await recordEvents(tx, orgId, { kind: 'host', id: hostId }, changed.map(sessionEvent));
+  await recordEvents(tx, orgId, { kind: 'host', id: hostId }, [
+    ...changed.map(sessionEvent),
+    ...(await followSessions(tx, { orgId, hostId, adapterType })),
+  ]);
   return true;
 }

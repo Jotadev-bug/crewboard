@@ -1,5 +1,5 @@
 import { hostAdapters, hostControlGrants, hosts, pairingCodes } from '@crewboard/database';
-import type { AdapterStatus, Host, MemberRole } from '@crewboard/protocol';
+import type { AdapterStatus, AgentSession, Host, MemberRole } from '@crewboard/protocol';
 import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import { type Db, inTransaction } from '../../database.js';
 import { ApiError } from '../../errors.js';
@@ -14,6 +14,24 @@ const CODE_MINUTES = 10;
 /** With the clock of PostgreSQL. False before the first heartbeat. */
 export const isOnline = (offlineAfterSeconds: number) =>
   sql<boolean>`coalesce(${hosts.lastSeenAt} > now() - make_interval(secs => ${offlineAfterSeconds}), false)`;
+
+/** What sessions and runs say about their host, which may be revoked. */
+export const hostRef = {
+  id: hosts.id,
+  label: hosts.label,
+  ownerUserId: hosts.ownerUserId,
+  lastSeenAt: hosts.lastSeenAt,
+  revokedAt: hosts.revokedAt,
+};
+export type HostRef = Pick<typeof hosts.$inferSelect, keyof typeof hostRef>;
+
+export const toHostRef = (host: HostRef, online: boolean): AgentSession['host'] => ({
+  id: host.id,
+  label: host.label,
+  ownerUserId: host.ownerUserId,
+  status: host.revokedAt ? 'revoked' : online ? 'online' : 'offline',
+  lastSeenAt: host.lastSeenAt?.toISOString() ?? null,
+});
 
 function toAdapterStatus(row: typeof hostAdapters.$inferSelect): AdapterStatus {
   const { adapterType, simulated, runtimeVersion, versionTested, capabilities } = row;

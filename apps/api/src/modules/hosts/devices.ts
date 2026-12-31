@@ -66,6 +66,18 @@ const usableCredentials = (db: Queryable) =>
     )
     .$dynamic();
 
+/** For a request that lasts: the token may have been revoked since the guard saw it. */
+export async function checkDevice(db: Queryable, device: Device): Promise<void> {
+  const [usable] = await usableCredentials(db).where(
+    and(
+      eq(hostCredentials.orgId, device.orgId),
+      eq(hostCredentials.id, device.credentialId),
+      isUsable,
+    ),
+  );
+  if (!usable) throw new ApiError('unauthenticated');
+}
+
 /**
  * Every write of a device starts here. A revocation locks the same row, so nothing is saved after
  * one has been confirmed (ADR-010, point 3). The credential is read once the lock is obtained: a
@@ -77,14 +89,7 @@ export async function lockDevice(tx: Tx, device: Device): Promise<void> {
     .from(hosts)
     .where(and(eq(hosts.orgId, device.orgId), eq(hosts.id, device.hostId)))
     .for('no key update');
-  const [usable] = await usableCredentials(tx).where(
-    and(
-      eq(hostCredentials.orgId, device.orgId),
-      eq(hostCredentials.id, device.credentialId),
-      isUsable,
-    ),
-  );
-  if (!usable) throw new ApiError('unauthenticated');
+  await checkDevice(tx, device);
 }
 
 async function issueToken(tx: Tx, orgId: string, hostId: string): Promise<string> {

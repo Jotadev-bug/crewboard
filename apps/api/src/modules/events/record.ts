@@ -23,7 +23,12 @@ export type AuditAction =
   | 'host.paired'
   | 'host.token_rotated'
   | 'host.revoked'
-  | 'host.grants_changed';
+  | 'host.grants_changed'
+  | 'run.requested'
+  | 'run.message_requested'
+  | 'run.cancel_requested'
+  | 'run.attached'
+  | 'run.closed';
 
 export interface NewAuditEntry {
   action: AuditAction;

@@ -1,10 +1,13 @@
 import {
+  CommandReceiptResponseSchema,
+  CommandReceiptSchema,
   CreatePairingCodeResponseSchema,
   HeartbeatRequestSchema,
   HostGrantListResponseSchema,
   HostListResponseSchema,
   InventoryRequestSchema,
   InventoryResponseSchema,
+  LeasedCommandSchema,
   LIMITS,
   PairRequestSchema,
   PairResponseSchema,
@@ -15,6 +18,7 @@ import {
 import type { FastifyInstance } from 'fastify';
 import { deviceOf, type Guards, paramOf, personOf, roleOf } from '../../plugins/guards.js';
 import { parseBody, send } from '../../plugins/http.js';
+import type { CommandQueue } from '../runs/queue.js';
 import type { DeviceService } from './devices.js';
 import type { GrantService } from './grants.js';
 import type { HostService } from './hosts.js';
@@ -92,7 +96,12 @@ export function hostRoutes(
  * They never read a cookie, and human routes never read `Authorization`. Every one but `pair` uses
  * the `device` guard, which also has the limit that they share.
  */
-export function connectorRoutes(app: FastifyInstance, devices: DeviceService, guards: Guards) {
+export function connectorRoutes(
+  app: FastifyInstance,
+  devices: DeviceService,
+  queue: CommandQueue,
+  guards: Guards,
+): void {
   const { device } = guards;
   const bodyLimit = LIMITS.connectorBodyBytes;
 
@@ -129,4 +138,24 @@ export function connectorRoutes(app: FastifyInstance, devices: DeviceService, gu
     const applied = await devices.inventory(deviceOf(request), inventory);
     return send(reply, 200, InventoryResponseSchema, { schemaVersion, applied });
   });
+
+  app.post('/connector/commands/next', { bodyLimit, onRequest: device }, async (request, reply) => {
+    // Nobody waits for a client that has gone: a command would be leased for nothing.
+    const gone = new AbortController();
+    reply.raw.once('close', () => gone.abort());
+    const command = await queue.next(deviceOf(request), gone.signal);
+    if (!command) return reply.status(204).send();
+    return send(reply, 200, LeasedCommandSchema, command);
+  });
+
+  app.post(
+    '/connector/commands/:commandId/result',
+    { bodyLimit, onRequest: device },
+    async (request, reply) => {
+      const commandId = paramOf(request, 'commandId');
+      const receipt = parseBody(CommandReceiptSchema, request.body);
+      const state = await queue.report(deviceOf(request), commandId, receipt);
+      return send(reply, 200, CommandReceiptResponseSchema, { schemaVersion, commandId, state });
+    },
+  );
 }

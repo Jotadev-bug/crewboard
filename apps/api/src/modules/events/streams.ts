@@ -3,7 +3,7 @@ import type { FastifyBaseLogger } from 'fastify';
 import type { OutgoingHttpHeaders, ServerResponse } from 'node:http';
 import { connect, type Db } from '../../database.js';
 import { ApiError } from '../../errors.js';
-import { createListener } from './listener.js';
+import type { Listener } from './listener.js';
 import { createEventLog, type StoredEvent, type Subscriber } from './log.js';
 
 /** ADR-002, point 9, and ADR-004. With these, a stream outlives its permission by 4.5 s at most. */
@@ -51,6 +51,8 @@ export function createEventStreams(
   /** Of the rest of the API. Only for opening, when the guards have just used it. */
   db: Db,
   databaseUrl: string,
+  /** Shared with the rest of the API. Whoever created it closes it. */
+  listener: Listener,
   log: FastifyBaseLogger,
   overrides: Partial<StreamTimings> = {},
 ) {
@@ -67,11 +69,9 @@ export function createEventStreams(
   );
   const eventLog = createEventLog(database.db);
   const { stateFor } = createEventLog(db);
-  const listener = createListener(
-    databaseUrl,
-    (orgId) => void deliver(orgId),
-    (err) => log.warn({ event: 'events.listener_lost', err }, 'events will arrive later'),
-  );
+  const unsubscribe = listener.subscribe((orgId) => {
+    if (orgId !== undefined) void deliver(orgId);
+  });
 
   const streams = new Set<Stream>();
   /** Organizations being read. True if something else has happened meanwhile. */
@@ -289,11 +289,12 @@ export function createEventStreams(
     /** Ends every stream. The browsers open another one with the cursor they have. */
     async close(): Promise<void> {
       closed = true;
+      unsubscribe();
       timers?.forEach(clearInterval);
       clearTimeout(nextCheck);
       for (const stream of streams) stream.response.end();
       streams.clear();
-      await Promise.all([listener.close(), database.close()]);
+      await database.close();
     },
   };
 }

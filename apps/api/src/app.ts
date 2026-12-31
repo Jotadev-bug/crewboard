@@ -12,6 +12,7 @@ import { publicCodeOf, sendError } from './errors.js';
 import { loggerOptions } from './logging.js';
 import { createAccountService } from './modules/auth/accounts.js';
 import { authRoutes } from './modules/auth/routes.js';
+import { createListener } from './modules/events/listener.js';
 import { eventRoutes } from './modules/events/routes.js';
 import { createEventStreams, type StreamTimings } from './modules/events/streams.js';
 import { createDeviceService } from './modules/hosts/devices.js';
@@ -23,6 +24,9 @@ import { createMemberService } from './modules/organizations/members.js';
 import { organizationRoutes } from './modules/organizations/routes.js';
 import { createProjectService } from './modules/projects/projects.js';
 import { projectRoutes } from './modules/projects/routes.js';
+import { createCommandQueue } from './modules/runs/queue.js';
+import { runRoutes } from './modules/runs/routes.js';
+import { createRunService } from './modules/runs/runs.js';
 import { sessionRoutes } from './modules/sessions/routes.js';
 import { createSessionService } from './modules/sessions/sessions.js';
 import { createCommentService } from './modules/tasks/comments.js';
@@ -40,9 +44,12 @@ export interface AppOptions {
   onRoute?: (route: RouteOptions) => void;
   /** So that a test does not have to wait for a heartbeat. */
   streamTimings?: Partial<StreamTimings>;
+  /** How long a connector waits for a command. */
+  claimWaitMs?: number;
 }
 
-export async function buildApp({ config, db, logStream, onRoute, streamTimings }: AppOptions) {
+export async function buildApp(options: AppOptions) {
+  const { config, db, logStream, onRoute, streamTimings, claimWaitMs } = options;
   const app: FastifyInstance = Fastify({
     logger: loggerOptions(config.logLevel, logStream),
     genReqId: () => randomUUID(),
@@ -86,9 +93,18 @@ export async function buildApp({ config, db, logStream, onRoute, streamTimings }
   const comments = createCommentService(db);
   const sessions = createSessionService(db, config.deviceOfflineAfterSeconds);
 
-  const streams = createEventStreams(db, config.databaseUrl, app.log, streamTimings);
+  const runs = createRunService(db, config.deviceOfflineAfterSeconds);
+
+  const listener = createListener(config.databaseUrl, (err) =>
+    app.log.warn({ event: 'events.listener_lost', err }, 'events will arrive later'),
+  );
+  const streams = createEventStreams(db, config.databaseUrl, listener, app.log, streamTimings);
+  const queue = createCommandQueue(db, listener, claimWaitMs);
   // Before the server stops listening: it waits for the connections that are open.
-  app.addHook('preClose', streams.close);
+  app.addHook('preClose', async () => {
+    queue.close();
+    await Promise.all([streams.close(), listener.close()]);
+  });
 
   await app.register(
     async (api) => {
@@ -99,7 +115,8 @@ export async function buildApp({ config, db, logStream, onRoute, streamTimings }
       eventRoutes(api, streams, guards);
       hostRoutes(api, hosts, createGrantService(db), guards);
       sessionRoutes(api, sessions, guards);
-      connectorRoutes(api, devices, guards);
+      runRoutes(api, runs, guards);
+      connectorRoutes(api, devices, queue, guards);
     },
     { prefix: '/api/v1' },
   );

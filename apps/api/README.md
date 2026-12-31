@@ -2,7 +2,7 @@
 
 API HTTP de Crewboard (Fastify). Contrato: [rest.md](../../docs/protocol/rest.md). Cuentas, sesiones y permisos: [ADR-002](../../docs/adr/ADR-002-auth-sessions-memberships.md).
 
-Hoy incluye cuentas, sesiones, lectura de organizaciones, miembros, roles, invitaciones, proyectos, columnas, tareas, comentarios, el flujo de eventos, los hosts con su emparejamiento y los comandos del operador.
+Hoy incluye cuentas, sesiones, lectura de organizaciones, miembros, roles, invitaciones, proyectos, columnas, tareas, comentarios, el flujo de eventos, los hosts con su emparejamiento, los runs con sus órdenes y los comandos del operador.
 
 ## Arrancar
 
@@ -40,11 +40,21 @@ En `modules/hosts/`. Decisiones y límites en [ADR-010](../../docs/adr/ADR-010-d
 - Toda escritura de un conector empieza por `lockDevice`, que bloquea el host y repite la comprobación del token.
 - Un host solo se revoca con `revokeHostsAndCommands`.
 - Offline se calcula al leer, con `isOnline` y `DEVICE_OFFLINE_AFTER_SECONDS` (45 por defecto, de 30 a 3600). No emite evento.
-- `inventory.ts` guarda la foto completa de un adaptador y emite un evento por cada sesión en la que cambia algo visible. Conserva el vínculo con la tarea y no cambia el estado de un run.
+- `inventory.ts` guarda la foto completa de un adaptador y emite un evento por cada sesión en la que cambia algo visible. Después, `followSessions` pone al día los runs de esas sesiones. Una sesión ausente o desconocida no cambia su run.
 - En `modules/sessions/` están la lista de sesiones y su vínculo con una tarea ([ADR-011](../../docs/adr/ADR-011-session-task-link.md)). Vincula solo el dueño del host; desvincula cualquier `member`.
 - `hosts.control` es la copia de la política local que envía el latido: solo sirve para mostrarla y para rechazar pronto. Quien decide es el conector.
 - `grants.ts` guarda qué puede pedir cada persona en un host ajeno, por repositorio ([ADR-006](../../docs/adr/ADR-006-remote-control-policy.md)). Las cambia solo el dueño del host; ser `admin` no da ninguna.
-- Falta `/connector/commands/*` (DEV-014).
+
+## Runs y órdenes
+
+En `modules/runs/`. Decisiones en [ADR-008](../../docs/adr/ADR-008-durable-commands.md); casos de cada ruta en [rest.md](../../docs/protocol/rest.md#runs-dev-014) y de los recibos en el [protocolo](../../docs/protocol/README.md#comandos).
+
+- `runs.ts` es lo que piden las personas; `queue.ts`, el reclamo y los recibos del conector; `following.ts`, la búsqueda de la sesión de un run; `expiry.ts`, el vencimiento.
+- Quien cambie órdenes de un host lo bloquea antes. La excepción es quitar a quien las pidió: por eso, tras bloquear una orden se vuelve a mirar su estado.
+- Una orden en `executing` no vuelve nunca a la cola: acaba con su recibo o en `unknown`, y su run en `UNKNOWN` hasta que haya evidencia o decida una persona.
+- Las órdenes sin empezar se anulan con `expireNotStarted`, que también termina el run que iban a lanzar.
+- `commands/next` espera hasta 20 s sin retener conexión. La despierta el mismo aviso que a los flujos de eventos. El proxy no debe cortar antes.
+- `server.ts` vence órdenes y leases al arrancar y cada 10 s. `buildApp` no lo hace: una prueba llama a `expireCommands`.
 
 ## Añadir una ruta
 
@@ -72,7 +82,7 @@ En `modules/hosts/`. Decisiones y límites en [ADR-010](../../docs/adr/ADR-010-d
 
 ## Pendiente en proyectos y tareas
 
-- **DEV-014.** Quien cree un run debe bloquear antes su tarea: si no, alguien podría archivarla a la vez. Archivar un **proyecto** con runs activos hoy se permite, a diferencia de archivar una tarea: hay que decidirlo ahí.
+- Archivar un **proyecto** con runs activos se permite, a diferencia de archivar una tarea. Sus runs siguen y se pueden cerrar; no admite otros nuevos.
 - **DEV-019.** Borrar una columna no deja auditoría, solo su evento `project.updated`.
 
 Lo que se pierde al expulsar a alguien o pasarlo a `viewer`, como sus concesiones en hosts ajenos, se quita en `revokeHostsAndCommands`, en `modules/hosts/revocation.ts`. El código de emparejamiento se borra aparte, antes que la membresía y las tareas, por el orden de bloqueo.

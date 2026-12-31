@@ -2,6 +2,7 @@ import { buildApp } from './app.js';
 import { ConfigError, loadConfig } from './config.js';
 import { connect } from './database.js';
 import { serializeError } from './logging.js';
+import { EXPIRY_INTERVAL_MS, expireCommands } from './modules/runs/expiry.js';
 import { deleteExpired } from './modules/auth/sessions.js';
 
 /** Docker kills the process after 10 seconds. */
@@ -21,6 +22,20 @@ async function main(): Promise<void> {
   const timer = setInterval(cleanUp, DAY_MS);
   app.addHook('onClose', () => clearInterval(timer));
 
+  // One round after another, never two at once.
+  let expiry: NodeJS.Timeout | undefined;
+  let closing = false;
+  const expire = async () => {
+    await expireCommands(db, app.log).catch((err: unknown) =>
+      app.log.error({ event: 'commands.expiry_failed', err }, 'commands not expired'),
+    );
+    if (!closing) expiry = setTimeout(() => void expire(), EXPIRY_INTERVAL_MS);
+  };
+  app.addHook('preClose', async () => {
+    closing = true;
+    clearTimeout(expiry);
+  });
+
   const stop = () => {
     // A query may outlive the request that started it. PostgreSQL undoes what was not committed.
     setTimeout(() => process.exit(1), EXIT_DEADLINE_MS).unref();
@@ -34,6 +49,7 @@ async function main(): Promise<void> {
     throw error;
   }
   void cleanUp();
+  void expire();
 }
 
 main().catch((error: unknown) => {

@@ -107,6 +107,7 @@ export interface Harness {
     overrides?: Partial<Config>,
     onRoute?: (route: RouteOptions) => void,
     streamTimings?: Partial<StreamTimings>,
+    claimWaitMs?: number,
   ) => Promise<App>;
   /** The default app, in `open` mode. */
   app: App;
@@ -131,7 +132,12 @@ export async function createHarness(): Promise<Harness> {
   const lines: string[] = [];
   const apps: App[] = [];
 
-  const start: Harness['start'] = async (overrides = {}, onRoute, streamTimings) => {
+  const start: Harness['start'] = async (
+    overrides = {},
+    onRoute,
+    streamTimings,
+    claimWaitMs = 100,
+  ) => {
     const connection = connect(overrides.databaseUrl ?? database.url, () => {});
     const app = await buildApp({
       config: {
@@ -147,6 +153,7 @@ export async function createHarness(): Promise<Harness> {
         ...overrides,
       },
       db: connection.db,
+      claimWaitMs,
       logStream: { write: (line) => void lines.push(line) },
       ...(onRoute && { onRoute }),
       ...(streamTimings && { streamTimings }),
