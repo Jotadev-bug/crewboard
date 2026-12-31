@@ -1,7 +1,14 @@
 import type { CommandState, Host, RunState } from '@crewboard/protocol';
 import { describe, expect, it } from 'vitest';
 import { createDemoData } from './api/memory/demo-data';
-import { canStateSession, closeOutcomes, launchObstacle, needsReconciliation } from './runs';
+import {
+  canStateSession,
+  closeOutcomes,
+  isBeingFound,
+  launchObstacle,
+  needsReconciliation,
+  orderObstacle,
+} from './runs';
 
 const run = (state: RunState, launch: CommandState, sessionId: string | null = null) => {
   const [stored] = createDemoData().runs;
@@ -31,6 +38,15 @@ describe('a run', () => {
     expect(canStateSession(run('UNKNOWN', 'unknown'))).toBe(true);
     expect(canStateSession(run('UNKNOWN', 'unknown', 'one'))).toBe(false);
   });
+
+  it('does not ask for a person while its agent is still expected to show up', () => {
+    const launched = run('STARTING', 'succeeded');
+    const asked = Date.parse(launched.createdAt);
+    expect(isBeingFound(launched, asked + 30_000)).toBe(true);
+    expect(isBeingFound(launched, asked + 121_000)).toBe(false);
+    expect(isBeingFound(run('STARTING', 'executing'), asked)).toBe(false);
+    expect(isBeingFound(run('UNKNOWN', 'unknown'), asked)).toBe(false);
+  });
 });
 
 it('says the first thing that prevents launching', () => {
@@ -47,4 +63,36 @@ it('says the first thing that prevents launching', () => {
   for (const [change, obstacle] of cases) {
     expect(launchObstacle({ ...host, ...change })).toBe(obstacle);
   }
+});
+
+it('says the first thing that prevents asking an agent for something', () => {
+  const { hosts, runs } = createDemoData();
+  const host = hosts[0]!;
+  const its = {
+    ...runs.find(({ state }) => state === 'RUNNING')!,
+    adapter: { type: 'mock', simulated: true },
+  };
+  const [entry] = host.control!;
+  const [adapter] = host.adapters;
+  const { availability } = adapter!;
+  if (!availability.available) throw new Error('The demo has an adapter');
+  const without = {
+    ...availability,
+    capabilities: { ...availability.capabilities, sendMessage: false },
+  };
+  const of = (change: Partial<Host>, run = its) =>
+    orderObstacle('send_message', run, { ...host, ...change });
+  expect(of({})).toBeNull();
+  expect(orderObstacle('send_message', its, undefined)).toBe('revoked');
+  expect(of({ status: 'offline' })).toBe('offline');
+  expect(of({ mode: 'monitor', control: [] })).toBe('monitor');
+  expect(of({ control: [{ ...entry!, allowed: ['cancel_agent'] }] })).toBe('policy');
+  expect(of({ control: [{ ...entry!, allowedToMe: ['cancel_agent'] }] })).toBe('not_granted');
+  expect(of({ adapters: [] })).toBe('adapter');
+  const unable = { adapters: [{ ...adapter!, availability: without }] };
+  expect(of(unable)).toBe('unsupported');
+  expect(orderObstacle('cancel_agent', its, { ...host, ...unable })).toBeNull();
+  // A person stated its agent: the connector did not launch it.
+  const [launch] = its.commands;
+  expect(of({}, { ...its, commands: [{ ...launch!, state: 'unknown' }] })).toBe('other');
 });

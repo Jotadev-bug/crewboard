@@ -113,6 +113,24 @@ export class HttpApi implements CrewboardApi {
       undefined,
       { 'idempotency-key': idempotencyKey },
     );
+  sendRunMessage: CrewboardApi['sendRunMessage'] = async (orgId, runId, body, idempotencyKey) =>
+    request(
+      'POST',
+      path`/organizations/${orgId}/runs/${runId}/messages`,
+      RunResponseSchema,
+      body,
+      undefined,
+      { 'idempotency-key': idempotencyKey },
+    );
+  cancelRun: CrewboardApi['cancelRun'] = async (orgId, runId, idempotencyKey) =>
+    request(
+      'POST',
+      path`/organizations/${orgId}/runs/${runId}/cancel`,
+      RunResponseSchema,
+      undefined,
+      undefined,
+      { 'idempotency-key': idempotencyKey },
+    );
   attachRunSession: CrewboardApi['attachRunSession'] = async (orgId, runId, body) =>
     post(path`/organizations/${orgId}/runs/${runId}/attach`, RunResponseSchema, body);
   closeRun: CrewboardApi['closeRun'] = async (orgId, runId, body) =>
@@ -186,10 +204,8 @@ async function request<T>(
       method,
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       cache: 'no-store',
-      ...(body && {
-        headers: { 'content-type': 'application/json', ...headers },
-        body: JSON.stringify(body),
-      }),
+      headers: { ...(body && { 'content-type': 'application/json' }), ...headers },
+      ...(body && { body: JSON.stringify(body) }),
     });
     content = await response.text();
   } catch {

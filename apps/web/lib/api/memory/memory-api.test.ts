@@ -124,6 +124,24 @@ describe('MemoryApi follows rest.md', () => {
     expect((await api.closeRun(org, unknown!.id, failed)).run.state).toBe('FAILED');
   });
 
+  it('takes a message once per key, and only where the agent can be asked', async () => {
+    const [running, waiting] = ['RUNNING', 'WAITING_INPUT'].map(
+      (state) => data.runs.find((run) => run.state === state)!.id,
+    );
+    const hello = { ...v1, message: 'Hola' };
+    const { run } = await api.sendRunMessage(org, running!, hello, 'first-key');
+    expect(run.commands[0]).toMatchObject({ kind: 'send_message', state: 'queued' });
+    await api.sendRunMessage(org, running!, hello, 'first-key');
+    const read = await api.getRun(org, running!);
+    expect(read.run.commands.map(({ state }) => state)).toEqual(['succeeded', 'succeeded']);
+    const other = api.sendRunMessage(org, running!, { ...v1, message: 'Otra' }, 'first-key');
+    expect(await code(other)).toBe('idempotency_key_reused');
+    expect(await code(api.cancelRun(org, waiting!, 'other-key'))).toBe('unsupported_capability');
+    expect(await code(api.cancelRun(org, data.runs[0]!.id, 'third-key'))).toBe(
+      'invalid_transition',
+    );
+  });
+
   it('applies the change even when the answer is lost', async () => {
     api.scenario = 'lost';
     const { id } = data.tasks[0]!;

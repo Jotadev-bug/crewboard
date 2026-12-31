@@ -54,6 +54,19 @@ describe('the HTTP client', () => {
     );
   });
 
+  it('sends the key of a cancellation, which has no body', async () => {
+    const fetched = answers(failure('host_offline'), { status: 409 });
+    await expect(api.cancelRun(ORG, TASK, 'key-12345')).rejects.toMatchObject({
+      code: 'host_offline',
+    });
+    expect(fetched).toHaveBeenCalledWith(`/api/v1/organizations/${ORG}/runs/${TASK}/cancel`, {
+      method: 'POST',
+      headers: { 'idempotency-key': 'key-12345' },
+      cache: 'no-store',
+      signal: expect.anything(),
+    });
+  });
+
   it('keeps the code, the reference and the wait of an error', async () => {
     answers(failure('rate_limited'), { status: 429, headers: { 'retry-after': '40' } });
     const error = await api.getMe().catch((reason: unknown) => reason);

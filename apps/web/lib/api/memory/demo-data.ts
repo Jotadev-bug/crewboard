@@ -148,9 +148,15 @@ export function createDemoData(now = Date.now()): DemoData {
       control: [
         {
           repositoryRef: 'partes-marea',
-          allowed: ['launch_agent', 'cancel_agent'],
+          allowed: ['launch_agent', 'send_message', 'cancel_agent'],
           agentTypes: ['claude', 'codex'],
-          allowedToMe: ['launch_agent', 'cancel_agent'],
+          allowedToMe: ['launch_agent', 'send_message', 'cancel_agent'],
+        },
+        {
+          repositoryRef: 'avisos-oleaje',
+          allowed: ['launch_agent'],
+          agentTypes: ['codex'],
+          allowedToMe: ['launch_agent'],
         },
       ],
       connectorVersion: '0.0.0',
@@ -163,7 +169,7 @@ export function createDemoData(now = Date.now()): DemoData {
             available: true,
             version: '0.0.0',
             versionTested: true,
-            capabilities: { listSessions: true, launch: true, sendMessage: false, cancel: true },
+            capabilities: { listSessions: true, launch: true, sendMessage: true, cancel: true },
           },
         },
       ],
@@ -258,6 +264,20 @@ export function createDemoData(now = Date.now()): DemoData {
     runs: [
       run(1, 9, 'UNKNOWN', 25, { state: 'unknown', reason: 'timeout' }),
       run(2, 6, 'RUNNING', 90, {}, { attempt: 2, sessionId: id(7, 1), startedAt: ago(89) }),
+      // Its repository does not take messages.
+      run(
+        4,
+        8,
+        'WAITING_INPUT',
+        70,
+        {},
+        {
+          repositoryRef: 'avisos-oleaje',
+          agentType: 'codex',
+          sessionId: id(7, 2),
+          startedAt: ago(69),
+        },
+      ),
       run(
         3,
         6,
@@ -278,7 +298,10 @@ export function createDemoData(now = Date.now()): DemoData {
     hosts,
     sessions: [
       session(1, 1, 'claude', 'working', 6, { branch: 'feat/lecturas-particionadas' }),
-      session(2, 1, 'codex', 'waiting_input', 8, { branch: 'feat/umbral-bocana' }),
+      session(2, 1, 'codex', 'waiting_input', 8, {
+        branch: 'feat/umbral-bocana',
+        repositoryRef: 'avisos-oleaje',
+      }),
       session(3, 2, 'claude', 'working', 10, {
         branch: 'fix/reintento-correo',
         observedAt: ago(60 * 3),

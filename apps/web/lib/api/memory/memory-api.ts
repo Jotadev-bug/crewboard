@@ -23,10 +23,12 @@ import {
   OrganizationListResponseSchema,
   PROTOCOL_VERSION,
   ProjectListResponseSchema,
+  type RunDetail,
   RunListQuerySchema,
   RunListResponseSchema,
   RunResponseSchema,
   type RunState,
+  SendRunMessageRequestSchema,
   SessionListQuerySchema,
   SessionListResponseSchema,
   SetHostGrantsRequestSchema,
@@ -35,7 +37,7 @@ import {
   TaskResponseSchema,
   UpdateTaskRequestSchema,
 } from '@crewboard/protocol';
-import { closeOutcomes, launchOf } from '../../runs';
+import { closeOutcomes, launchOf, orderObstacle, type OrderKind, takesOrders } from '../../runs';
 import type { CrewboardApi } from '../client';
 import { ApiError, NoResponseError } from '../errors';
 import {
@@ -63,6 +65,10 @@ export type Scenario = (typeof SCENARIOS)[number];
 interface Schema<T> {
   safeParse(value: unknown): { success: true; data: T } | { success: false };
 }
+
+/** From the request of a simulated run: long enough to withdraw it, and to see it start. */
+const LAUNCH_MS = 20_000;
+const DISCOVERY_MS = 40_000;
 
 const notSimulated = (): Promise<never> => Promise.reject(new ApiError('not_simulated'));
 
@@ -196,7 +202,9 @@ export class MemoryApi implements CrewboardApi {
   getRun(orgId: string, runId: string, signal?: AbortSignal) {
     return this.#read(signal, RunResponseSchema, () => {
       this.#authorize(orgId, 'viewer');
-      return { run: this.#run(this.#storedRun(runId)) };
+      const run = this.#storedRun(runId);
+      this.#carryOut(run);
+      return { run: this.#run(run) };
     });
   }
 
@@ -267,6 +275,91 @@ export class MemoryApi implements CrewboardApi {
       return this.#run(stored);
     });
     return answer(RunResponseSchema, { run });
+  }
+
+  sendRunMessage(orgId: string, runId: string, input: unknown, idempotencyKey: string) {
+    return this.#order(orgId, runId, 'send_message', idempotencyKey, () => [
+      valid(SendRunMessageRequestSchema, input).message,
+    ]);
+  }
+
+  cancelRun(orgId: string, runId: string, idempotencyKey: string) {
+    return this.#order(orgId, runId, 'cancel_agent', idempotencyKey, () => []);
+  }
+
+  async #order(
+    orgId: string,
+    runId: string,
+    kind: OrderKind,
+    idempotencyKey: string,
+    content: () => string[],
+  ) {
+    const run = await this.#change(() => {
+      this.#authorize(orgId, 'member');
+      const key = valid(IdempotencyKeySchema, idempotencyKey);
+      const same = JSON.stringify([runId, kind, ...content()]);
+      const stored = this.#storedRun(runId);
+      const host = this.#host(stored.hostId);
+      if (host.ownerUserId !== this.#me().userId) throw new ApiError('forbidden');
+      const before = this.#requests.get(key);
+      if (before) {
+        if (before.same !== same) throw new ApiError('idempotency_key_reused');
+        return this.#run(stored);
+      }
+      if (!takesOrders(stored)) throw new ApiError('invalid_transition');
+      const obstacle = orderObstacle(kind, this.#run(stored), host);
+      if (obstacle === 'offline') throw new ApiError('host_offline');
+      // The API cannot tell the last one: there, the connector rejects it.
+      if (obstacle !== null) throw new ApiError('unsupported_capability');
+      const { userId, displayName } = this.#me();
+      stored.commands.unshift({
+        id: crypto.randomUUID(),
+        kind,
+        state: 'queued',
+        requestedBy: { userId, displayName },
+        createdAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + COMMAND_TTL_SECONDS * 1_000).toISOString(),
+      });
+      this.#requests.set(key, { runId, same });
+      return this.#run(stored);
+    });
+    return answer(RunResponseSchema, { run });
+  }
+
+  /** What a connector would do meanwhile. There are no events here: it is seen on reading again. */
+  #carryOut(run: DemoRun) {
+    const launch = launchOf(run)!;
+    const age = Date.now() - Date.parse(run.createdAt);
+    if (run.state === 'QUEUED' && age > LAUNCH_MS) {
+      run.state = 'STARTING';
+      launch.state = 'succeeded';
+    }
+    if (run.state === 'STARTING' && age > DISCOVERY_MS) {
+      const { hostId, taskId, agentType, repositoryRef } = run;
+      const linked = this.#data.sessions.some((session) => session.taskId === taskId);
+      const now = new Date().toISOString();
+      const session: DemoSession = {
+        id: crypto.randomUUID(),
+        hostId,
+        taskId: linked ? null : taskId,
+        kind: 'chat',
+        agentType,
+        state: 'working',
+        observedAt: now,
+        listed: true,
+        repositoryRef,
+      };
+      this.#data.sessions.push(session);
+      Object.assign(run, { state: 'RUNNING', sessionId: session.id, startedAt: now });
+    }
+    const session = this.#data.sessions.find(({ id }) => id === run.sessionId);
+    for (const command of [...run.commands].reverse()) {
+      if (command.kind === 'launch_agent' || command.state !== 'queued') continue;
+      command.state = 'succeeded';
+      if (!session) continue;
+      session.state = command.kind === 'send_message' ? 'working' : 'done';
+      if (command.kind === 'cancel_agent') session.lastTurnOutcome = 'cancelled';
+    }
   }
 
   async attachRunSession(orgId: string, runId: string, input: unknown) {
@@ -600,7 +693,7 @@ export class MemoryApi implements CrewboardApi {
     return run;
   }
 
-  #run({ hostId, ...run }: DemoRun) {
+  #run({ hostId, ...run }: DemoRun): RunDetail {
     const { id, label, ownerUserId, status, lastSeenAt } = [
       ...this.#data.hosts,
       ...this.#revokedHosts,

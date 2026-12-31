@@ -4,6 +4,7 @@ import {
   type AgentSession,
   type CloseRunRequest,
   type CommandKind,
+  type CommandState,
   type ErrorCode,
   type Host,
   type HostMode,
@@ -20,7 +21,7 @@ import {
 } from '@crewboard/protocol';
 import type { StaleReason } from '../features/board/sessions';
 import type { Scenario } from './api/memory/memory-api';
-import type { LaunchObstacle } from './runs';
+import type { LaunchObstacle, OrderKind, OrderObstacle } from './runs';
 
 // Every text of the interface. Names of projects, columns and people come from the API.
 
@@ -118,6 +119,43 @@ const LAUNCH_OBSTACLES: Record<LaunchObstacle, string> = {
   policy: 'su configuración local no permite iniciar agentes',
   not_granted: 'quien es dueño no te ha dado permiso',
   adapter: 'ninguna herramienta suya puede iniciar agentes ahora',
+};
+
+const ORDER_OBSTACLES: Record<OrderObstacle, string> = {
+  revoked: 'el equipo se ha revocado',
+  offline: 'el equipo está sin conexión',
+  monitor: 'el equipo solo observa',
+  policy: 'la configuración local del equipo no lo permite en este repositorio',
+  not_granted: 'quien es dueño del equipo no te ha dado permiso',
+  adapter: 'la herramienta de agentes del equipo no está disponible ahora',
+  unsupported: 'la herramienta de agentes de ese equipo no lo admite',
+  other: 'solo se puede con los agentes que inició Crewboard, y este se indicó a mano',
+};
+
+/** Taken by the tool is not answered, nor stopped: nobody reports that here. */
+const ORDER_STATES: Record<OrderKind, Record<CommandState, string>> = {
+  send_message: {
+    queued: 'en cola',
+    leased: 'enviado al equipo',
+    acknowledged: 'enviado al equipo',
+    executing: 'entregándose',
+    succeeded: 'entregado al agente. No significa que haya respondido',
+    failed: 'no se entregó',
+    rejected: 'rechazado por el equipo',
+    expired: 'caducó sin entregarse',
+    unknown: 'requiere reconciliación. No sabemos si llegó al agente, y no se repite solo',
+  },
+  cancel_agent: {
+    queued: 'en cola',
+    leased: 'enviada al equipo',
+    acknowledged: 'enviada al equipo',
+    executing: 'en curso',
+    succeeded: 'aceptada. Si se ha detenido lo dirá el estado del agente',
+    failed: 'no se hizo',
+    rejected: 'rechazada por el equipo',
+    expired: 'caducó sin hacerse',
+    unknown: 'requiere reconciliación. No sabemos si llegó al agente, y no se repite sola',
+  },
 };
 
 const OUTCOMES: Record<CloseRunRequest['outcome'], string> = {
@@ -460,6 +498,8 @@ export const text = {
       'No sabemos si el agente llegó a arrancar o cómo acabó: puede estar en marcha. No se repite sola, y no se puede pedir otra hasta que una persona lo aclare o su agente aparezca en la lista del equipo.',
     unidentified:
       'El agente arrancó, pero todavía no se sabe cuál es. Suele aparecer solo en menos de un minuto. Si no aparece, hay que indicarlo, o cerrar la ejecución si ya acabó.',
+    finding:
+      'El agente arrancó y se espera a que aparezca en la lista del equipo, normalmente en menos de un minuto. Si no aparece, requerirá reconciliación: habrá que indicar cuál es o cerrar la ejecución.',
     requestedBy: 'Pedida por',
     requested: (name: string, iso: string, now: number) => `${name}, ${ago(iso, now)}`,
     attempt: 'Intento',
@@ -502,6 +542,33 @@ export const text = {
       'La tarea o ese agente ya tienen otro vínculo. Desvincúlalo antes si no es correcto.',
     changed: 'La ejecución cambió mientras tanto. Se ha vuelto a cargar: comprueba cómo está.',
     attachUncertain: 'No sabemos si se guardó: no llegó la respuesta. Repetirlo es seguro.',
+
+    orders: 'Mensajes y peticiones',
+    order: ({ kind, state, reason, requestedBy, createdAt }: RunCommand, now: number) =>
+      kind === 'launch_agent'
+        ? ''
+        : `${kind === 'send_message' ? 'Mensaje' : 'Petición de detenerlo'} de ${requestedBy.displayName}, ${ago(createdAt, now)}: ${ORDER_STATES[kind][state]}.${reason ? ` ${RUN_REASONS[reason]}` : ''}`,
+    cannotOrder: (kinds: readonly OrderKind[], reason: OrderObstacle) =>
+      `No puedes ${kinds.map((kind) => (kind === 'send_message' ? 'enviarle mensajes' : 'detenerlo')).join(' ni ')} desde aquí: ${ORDER_OBSTACLES[reason]}.`,
+    simulatedOrder: 'El agente es simulado: no lo recibe nadie.',
+    orderForbidden: 'No tienes permiso para pedir esto en ese equipo.',
+    orderLimit: 'Ese equipo ya tiene demasiadas peticiones pendientes. Espera a que avance.',
+    message: 'Enviar un mensaje',
+    messageLabel: 'Mensaje para el agente',
+    messageHint: (label: string) =>
+      `Lo recibe tal cual. Crewboard no muestra la respuesta: se lee en «${label}».`,
+    messageInvalid: `Escribe un mensaje de hasta ${LIMITS.message} caracteres.`,
+    messageSubmit: 'Enviar',
+    messageSending: 'Enviando…',
+    messageDone: 'Mensaje pedido. Aún no está entregado.',
+    messageUncertain:
+      'No sabemos si se pidió: no llegó la respuesta. Repetirlo desde aquí, sin cambiar el texto, es seguro: no se envía dos veces.',
+    stop: 'Detener el agente',
+    stopTitle: '¿Detener este agente?',
+    stopBody: (label: string) =>
+      `Se pide a «${label}» que lo detenga, y puede quedar trabajo a medias. La ejecución sigue abierta: ciérrala cuando veas que se ha detenido.`,
+    stopping: 'Pidiendo…',
+    stopDone: 'Petición enviada. Aún no significa que se haya detenido.',
 
     close: 'Cerrar la ejecución',
     withdraw: 'Anular la petición',

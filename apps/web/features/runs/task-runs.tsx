@@ -29,18 +29,22 @@ import { canAttachRuns, canCloseRuns } from '../../lib/roles';
 import {
   canStateSession,
   closeOutcomes,
+  isBeingFound,
   isRunStateOld,
   launchAdapters,
   launchObstacle,
   launchOf,
   launchRepositories,
   needsReconciliation,
+  orderObstacle,
+  takesOrders,
 } from '../../lib/runs';
 import { text } from '../../lib/text';
 import { useBoardNotices } from '../board/notices';
 import { Fact, HostAgents, ListProblem, Loading, SimulatedTag } from '../board/task-agent';
 import { describeError } from '../shell/errors';
 import { ChangeProblem, keepsData } from '../shell/page';
+import { OrderList, OrderObstacles, SendMessage, StopAgent } from './run-orders';
 
 export interface TaskRunsProps {
   organization: Organization;
@@ -51,7 +55,7 @@ export interface TaskRunsProps {
 }
 
 /** What the changes of a run share: say how they went, also if the panel was closed meanwhile. */
-interface Changes {
+export interface Changes {
   onMutate: () => void;
   onError: (error: Error) => void;
   /** Pending until it is seen in the list. The button that was used is gone, and the focus with it. */
@@ -174,7 +178,8 @@ function LatestRun({
   const api = useApi();
   const me = useMe().data?.id;
   const query = useRun(orgId, listed.id);
-  const [open, setOpen] = useState<'attach' | 'close' | null>(null);
+  const hosts = useHosts(orgId);
+  const [open, setOpen] = useState<'attach' | 'close' | 'message' | 'stop' | null>(null);
   const problem = queryProblem(query);
   const detail = problem && !keepsData(problem) ? undefined : query.data;
   const run: Run = detail ?? listed;
@@ -208,7 +213,13 @@ function LatestRun({
   const attaches = attachable && canAttachRuns(role, own);
   const closes = outcomes.length > 0 && canCloseRuns(role, own || requestedBy.userId === me);
   const unresolved = detail ? needsReconciliation(detail) : state === 'UNKNOWN';
+  const finding = detail !== undefined && isBeingFound(detail, now);
   const launch = detail && launchOf(detail);
+  // Who only reads is told below, once.
+  const orders = detail && hosts.data && role !== 'viewer' && takesOrders(detail) ? detail : null;
+  const target = hosts.data?.find(({ id }) => id === host.id);
+  const messages = orders !== null && orderObstacle('send_message', orders, target) === null;
+  const stops = orders !== null && orderObstacle('cancel_agent', orders, target) === null;
   const old = !ended && (lost || isRunStateOld(run));
   const withdraws = outcomes.length === 1;
 
@@ -220,7 +231,8 @@ function LatestRun({
           <strong
             className={cx(
               'font-semibold',
-              (unresolved || state === 'WAITING_INPUT' || state === 'FAILED') && 'text-alarm',
+              ((unresolved && !finding) || state === 'WAITING_INPUT' || state === 'FAILED') &&
+                'text-alarm',
             )}
           >
             {text.run.state(state)}
@@ -236,7 +248,11 @@ function LatestRun({
           <p className="text-muted">{text.run.starting}</p>
         ) : null}
       </div>
-      {unresolved ? (
+      {finding ? (
+        <Notice>
+          <p>{text.run.finding}</p>
+        </Notice>
+      ) : unresolved ? (
         <Notice
           tone="warning"
           {...(state === 'UNKNOWN' ? {} : { title: text.run.state('UNKNOWN') })}
@@ -257,6 +273,7 @@ function LatestRun({
         </Fact>
         <Fact label={text.run.attempt}>{attempt}</Fact>
       </dl>
+      {detail ? <OrderList run={detail} now={now} /> : null}
       {problem ? (
         <Notice tone="warning">
           <p>
@@ -264,7 +281,12 @@ function LatestRun({
           </p>
         </Notice>
       ) : null}
-      {open === 'attach' && attaches ? (
+      {orders ? <OrderObstacles run={orders} host={target} /> : null}
+      {open === 'message' && orders ? (
+        <SendMessage orgId={orgId} run={orders} changes={changes} onClose={() => show(null)} />
+      ) : open === 'stop' && orders ? (
+        <StopAgent orgId={orgId} run={orders} changes={changes} onClose={() => show(null)} />
+      ) : open === 'attach' && attaches ? (
         <Attach
           orgId={orgId}
           run={run}
@@ -301,8 +323,10 @@ function LatestRun({
         >
           <p>{withdraws ? text.run.withdrawBody : text.run.closeBody}</p>
         </Notice>
-      ) : attaches || closes ? (
+      ) : attaches || closes || messages || stops ? (
         <div className="flex flex-wrap gap-2">
+          {messages ? <Button onClick={() => show('message')}>{text.run.message}</Button> : null}
+          {stops ? <Button onClick={() => show('stop')}>{text.run.stop}</Button> : null}
           {attaches ? <Button onClick={() => show('attach')}>{text.run.attach}</Button> : null}
           {closes ? (
             <Button onClick={() => show('close')}>

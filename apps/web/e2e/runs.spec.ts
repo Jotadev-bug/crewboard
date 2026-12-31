@@ -4,6 +4,8 @@ import { boardPath, paths } from '../lib/routes';
 import { text } from '../lib/text';
 
 const CSV = 'Exportar el parte diario en CSV';
+const HISTORY = 'Migrar las lecturas históricas a la tabla particionada';
+const WAVES = 'Elegir qué umbral de oleaje cierra la bocana';
 const DIKE = 'Leer el sensor nuevo del dique sur';
 
 const runOf = (page: Page, title: string) =>
@@ -74,6 +76,69 @@ test.describe('runs of a task', () => {
     await expect(runOf(page, DIKE)).toHaveCount(0);
   });
 
+  test('a launch shows up on its own, without asking for a person meanwhile', async ({ page }) => {
+    await page.clock.install();
+    await page.reload();
+    const runs = await open(page, CSV);
+    await runs.getByRole('button', { name: 'Pedir una ejecución' }).click();
+    await runs.getByRole('button', { name: 'Revisar la petición' }).click();
+    await runs.getByRole('button', { name: 'Iniciar agente' }).click();
+    await expect(runs).toContainText('En cola');
+    await page.clock.runFor(31_000);
+    await expect(runs).toContainText('se espera a que aparezca');
+    await expect(runs.getByText('Requiere reconciliación')).toHaveCount(0);
+    await expect(runs.getByRole('button', { name: 'Indicar su agente' })).toBeVisible();
+    await page.clock.runFor(31_000);
+    await expect(runs).toContainText('En marcha');
+    await expect(page.getByRole('dialog').getByRole('region', { name: 'Agente' })).toContainText(
+      'Trabajando',
+    );
+  });
+
+  test('a message is delivered, not answered, and a lost request is not sent twice', async ({
+    page,
+  }) => {
+    await simulate(page, 'Se pierde la respuesta (1 vez)');
+    const runs = await open(page, HISTORY);
+    await runs.getByRole('button', { name: 'Enviar un mensaje' }).press('Enter');
+    const message = runs.getByLabel('Mensaje para el agente');
+    await expect(message).toBeFocused();
+    await runs.getByRole('button', { name: 'Enviar', exact: true }).click();
+    await expect(runs).toContainText('Escribe un mensaje');
+    await message.fill('Empieza por 2019.\nDespués, 2020.');
+    await runs.getByRole('button', { name: 'Enviar', exact: true }).click();
+    await expect(runs.getByRole('alert')).toContainText('no se envía dos veces');
+    await runs.getByRole('button', { name: 'Enviar', exact: true }).click();
+    await expect(message).toHaveCount(0);
+    await expect(runs.getByRole('heading', { name: 'Ejecuciones' })).toBeFocused();
+    await expect(runs.getByRole('listitem').filter({ hasText: 'Mensaje de' })).toHaveCount(1);
+    await expect(runs).toContainText('entregado al agente. No significa que haya respondido');
+  });
+
+  test('stopping an agent is asked for after a warning, and does not end the run', async ({
+    page,
+  }) => {
+    const runs = await open(page, HISTORY);
+    await runs.getByRole('button', { name: 'Detener el agente' }).click();
+    await expect(runs.getByRole('alert')).toContainText('La ejecución sigue abierta');
+    await runs.getByRole('alert').getByRole('button', { name: 'Detener el agente' }).click();
+    await expect(runs).toContainText('Petición de detenerlo de Irene Salvatierra');
+    await expect(runs.getByRole('strong').first()).toHaveText('En marcha');
+    await expect(page.getByRole('dialog').getByRole('region', { name: 'Agente' })).toContainText(
+      'Ha terminado su turno',
+    );
+  });
+
+  test('what an agent does not take is not offered, and says why', async ({ page }) => {
+    const runs = await open(page, WAVES);
+    await expect(runs).toContainText(
+      'No puedes enviarle mensajes ni detenerlo desde aquí: la configuración local',
+    );
+    await expect(runs.getByRole('button', { name: 'Enviar un mensaje' })).toHaveCount(0);
+    await expect(runs.getByRole('button', { name: 'Detener el agente' })).toHaveCount(0);
+    await expect(runs.getByRole('button', { name: 'Cerrar la ejecución' })).toBeVisible();
+  });
+
   test('a viewer sees it and why nothing can be done, on a narrow screen', async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 740 });
     await simulate(page, 'Rol de solo lectura');
@@ -91,7 +156,9 @@ test('the owner of a host gives and takes away grants, after a warning', async (
   const host = page
     .getByRole('listitem')
     .filter({ has: page.getByRole('heading', { name: 'portatil-irene' }) });
-  await expect(host).toContainText('partes-marea: permite iniciar agentes y detenerlos');
+  await expect(host).toContainText(
+    'partes-marea: permite iniciar agentes, escribirles y detenerlos',
+  );
   await host.getByText('Permisos de otras personas').click();
   await expect(host).toContainText('Aquí se ve, pero no se cambia');
   await expect(host).toContainText('Mateo Quiroga');
@@ -102,7 +169,8 @@ test('the owner of a host gives and takes away grants, after a warning', async (
   await sheet.getByRole('button', { name: 'Guardar permisos' }).click();
   await expect(sheet).toContainText('Elige a quién le das permisos');
   await sheet.getByLabel('Persona').selectOption({ label: 'Nadia Benali' });
-  await sheet.getByRole('checkbox', { name: 'Iniciar agentes' }).check();
+  const repository = sheet.getByRole('group', { name: 'partes-marea' });
+  await repository.getByRole('checkbox', { name: 'Iniciar agentes' }).check();
   await sheet.getByRole('button', { name: 'Guardar permisos' }).click();
   await expect(sheet).toHaveCount(0);
   await expect(host).toContainText('Nadia Benali');

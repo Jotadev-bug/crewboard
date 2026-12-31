@@ -32,6 +32,7 @@ import type {
   RunListQuery,
   RunListResponse,
   RunResponse,
+  SendRunMessageRequest,
   SessionListQuery,
   SessionListResponse,
   SetHostGrantsRequest,
@@ -103,6 +104,15 @@ export interface CrewboardApi {
     body: CreateRunRequest,
     idempotencyKey: string,
   ): Promise<RunResponse>;
+  /** Asks the host to give the agent a message. Taken does not mean answered (DEV-016). */
+  sendRunMessage(
+    orgId: string,
+    runId: string,
+    body: SendRunMessageRequest,
+    idempotencyKey: string,
+  ): Promise<RunResponse>;
+  /** Asks the host to stop the agent. The run goes on until someone closes it. */
+  cancelRun(orgId: string, runId: string, idempotencyKey: string): Promise<RunResponse>;
   attachRunSession(
     orgId: string,
     runId: string,
