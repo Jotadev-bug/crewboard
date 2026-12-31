@@ -251,7 +251,7 @@ export async function start(
       'No repository accepts orders. Choose what to allow with "crewboard control", or run "crewboard start" to only read.',
     );
   }
-  const adapters = context.createAdapters(config);
+  const adapters = context.createAdapters(config, folder);
   // Two connectors would take the orders of the other for interrupted ones.
   const unlock = mode === 'control' ? lockControl(folder) : null;
 

@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "@crewboard/adapter-core": "workspace:*",
+    "@crewboard/adapter-herdr": "workspace:*",
     "@crewboard/adapter-orca": "workspace:*",
     "@crewboard/protocol": "workspace:*",
     "zod": "4.6.7"

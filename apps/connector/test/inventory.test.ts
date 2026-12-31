@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { MockAdapter, type MockSession } from '@crewboard/adapter-mock';
 import { HeartbeatRequestSchema, InventoryRequestSchema } from '@crewboard/protocol';
@@ -373,6 +373,30 @@ describe('the local policy', () => {
     expect(await main(['orca', 'off'], value)).toBe(0);
     expect(await saved()).toEqual({ version: 1, repositories: [] });
     expect(output()).not.toContain('Usage');
+  });
+
+  it('says where Herdr is, with the Git of PATH', async () => {
+    const name = process.platform === 'win32' ? 'git.exe' : 'git';
+    const [executable, git] = [join(base, 'herdr.exe'), join(base, name)];
+    await writeFile(executable, '');
+    const { value, output } = context(createAdapters);
+    value.env = { ...value.env, PATH: ['.', base].join(delimiter) };
+    expect(await main(['herdr', executable], value)).toBe(1);
+    expect(output()).toContain('Git was not found');
+
+    await writeFile(git, '');
+    expect(await main(['herdr', executable, '--model', '--other'], value)).toBe(2);
+    expect(await main(['herdr', executable, '--model=--other'], value)).toBe(1);
+    expect(await main(['herdr', executable, '--model', 'haiku'], value)).toBe(0);
+    const saved = () => readFile(join(folder, 'config.json'), 'utf8').then(JSON.parse);
+    expect(await saved()).toEqual({
+      version: 1,
+      repositories: [],
+      herdr: { executable, git, model: 'haiku' },
+    });
+    expect(createAdapters(await saved(), folder).map(({ id }) => id)).toEqual(['herdr']);
+    expect(await main(['herdr', 'off'], value)).toBe(0);
+    expect(await saved()).toEqual({ version: 1, repositories: [] });
   });
 
   it('is refused whole if it has something unknown', async () => {

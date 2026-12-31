@@ -1,0 +1,135 @@
+{
+  "meta": {
+    "note": "Captured on 2026-12-31 with Herdr 0.9.5 and Claude Code 2.1.358 on Windows. Paths, names and ids are synthetic. Errors arrive on stderr with exit code 1. Only `agentListed` with `blocked` was captured: no agent got past the trust dialog."
+  },
+  "status": {
+    "client": { "version": "0.9.5", "channel": "stable", "protocol": 22 },
+    "server": {
+      "status": "running",
+      "running": true,
+      "version": "0.9.5",
+      "protocol": 22,
+      "compatible": true,
+      "socket": "C:\\Users\\dev\\AppData\\Roaming\\herdr\\herdr.sock",
+      "session": null,
+      "restart_needed": false
+    },
+    "update": { "restart_needed": false, "server_binary_stale": false }
+  },
+  "statusNotRunning": {
+    "client": { "version": "0.9.5", "channel": "stable", "protocol": 22 },
+    "server": {
+      "status": "not_running",
+      "running": false,
+      "version": null,
+      "protocol": null,
+      "compatible": null,
+      "socket": "C:\\Users\\dev\\AppData\\Roaming\\herdr\\herdr.sock",
+      "session": null,
+      "restart_needed": false
+    },
+    "update": { "restart_needed": false, "server_binary_stale": false }
+  },
+  "workspaceCreated": {
+    "id": "cli:workspace:create",
+    "result": {
+      "root_pane": {
+        "agent_status": "unknown",
+        "cwd": "C:\\Users\\dev\\worktrees\\demo\\",
+        "focused": false,
+        "pane_id": "w7:p1",
+        "revision": 0,
+        "tab_id": "w7:t1",
+        "terminal_id": "term_synthetic7",
+        "workspace_id": "w7"
+      },
+      "tab": {
+        "agent_status": "unknown",
+        "focused": false,
+        "label": "1",
+        "number": 1,
+        "pane_count": 1,
+        "tab_id": "w7:t1",
+        "workspace_id": "w7"
+      },
+      "type": "workspace_created",
+      "workspace": {
+        "active_tab_id": "w7:t1",
+        "agent_status": "unknown",
+        "focused": false,
+        "label": "demo",
+        "number": 4,
+        "pane_count": 1,
+        "tab_count": 1,
+        "workspace_id": "w7"
+      }
+    }
+  },
+  "agentListed": {
+    "agent": "claude",
+    "agent_status": "blocked",
+    "cwd": "C:\\Users\\dev\\worktrees\\demo",
+    "focused": false,
+    "launch_pending": true,
+    "name": "cb-synthetic",
+    "pane_id": "w7:p1",
+    "revision": 1,
+    "state_change_seq": 90,
+    "tab_id": "w7:t1",
+    "terminal_id": "term_synthetic7",
+    "terminal_title": "claude",
+    "terminal_title_stripped": "claude",
+    "workspace_id": "w7"
+  },
+  "processInfo": {
+    "id": "cli:pane:process_info",
+    "result": {
+      "process_info": {
+        "foreground_process_group_id": 6804,
+        "foreground_processes": [
+          {
+            "argv": ["C:\\Users\\dev\\.local\\bin\\claude.exe", "--synthetic"],
+            "argv0": "C:\\Users\\dev\\.local\\bin\\claude.exe",
+            "cmdline": "synthetic",
+            "cwd": "C:\\Users\\dev\\worktrees\\demo\\",
+            "name": "claude.exe",
+            "pid": 6804
+          }
+        ],
+        "pane_id": "w7:p1",
+        "shell_pid": 21220
+      },
+      "type": "pane_process_info"
+    }
+  },
+  "agentNotReady": {
+    "error": {
+      "code": "agent_not_ready",
+      "message": "agent cb-synthetic is blocked during startup and is not ready for prompts"
+    },
+    "id": "cli:agent:start"
+  },
+  "agentNotFound": {
+    "error": { "code": "agent_not_found", "message": "agent target cb-synthetic not found" },
+    "id": "cli:agent:get"
+  },
+  "agentBlocked": {
+    "error": {
+      "code": "agent_blocked",
+      "message": "agent cb-synthetic is blocked and requires interactive input"
+    },
+    "id": "cli:agent:prompt"
+  },
+  "paneNotFound": {
+    "error": { "code": "pane_not_found", "message": "pane w7:p1 not found" },
+    "id": "cli:pane:get"
+  },
+  "serverNotRunning": {
+    "id": "cli:agent:list",
+    "error": {
+      "code": "server_not_running",
+      "message": "no herdr server is running at C:\\Users\\dev\\herdr.sock; run `herdr` to start or attach it"
+    }
+  },
+  "ok": { "id": "cli:pane:close", "result": { "type": "ok" } }
+}

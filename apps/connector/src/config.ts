@@ -1,5 +1,5 @@
 import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { delimiter, isAbsolute, join, resolve } from 'node:path';
 import {
   AgentTypeSchema,
   CommandKindListSchema,
@@ -22,6 +22,9 @@ const ControlSchema = z
   })
   .refine(({ allowed, agentTypes }) => allowed.includes('launch_agent') === agentTypes.length > 0);
 
+/** An alias, such as `haiku`, or a full name. It becomes an argument: it cannot look like an option. */
+const ModelSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._[\]-]{0,63}$/);
+
 const MaxActiveAgentsSchema = z.int().min(1).max(20);
 
 /**
@@ -31,6 +34,14 @@ const MaxActiveAgentsSchema = z.int().min(1).max(20);
 const ConfigSchema = z.strictObject({
   version: z.literal(1),
   orca: z.strictObject({ executable: z.string().min(1).max(4_096) }).optional(),
+  /** Launches agents (ADR-013). `git` is where it was found when this was set. */
+  herdr: z
+    .strictObject({
+      executable: z.string().min(1).max(4_096),
+      git: z.string().min(1).max(4_096),
+      model: ModelSchema.optional(),
+    })
+    .optional(),
   /** No agent is launched while there are this many at work. One, if it is not set. */
   maxActiveAgents: MaxActiveAgentsSchema.optional(),
   /** Only the sessions of these are published, under `localRef`. The path never leaves. */
@@ -89,7 +100,7 @@ async function change(context: Context, update: (config: Config) => Config): Pro
     );
   }
   // The adapters have rules of their own, such as not repeating a path.
-  context.createAdapters(parsed.data);
+  context.createAdapters(parsed.data, folder);
   await preparePrivateFolder(folder);
   await writeConfig(folder, parsed.data);
   context.out('Saved. If "crewboard start" is running, restart it.');
@@ -105,8 +116,10 @@ async function requireKind(path: string, kind: 'file' | 'folder'): Promise<strin
 }
 
 export async function listRepositories({ env, out }: Context): Promise<void> {
-  const { orca, repositories } = await readConfig(connectorFolder(env));
+  const { orca, herdr, repositories } = await readConfig(connectorFolder(env));
   out(orca ? `Orca: ${orca.executable}` : 'Orca: not configured. Set it with "crewboard orca".');
+  if (herdr)
+    out(`Herdr: ${herdr.executable}${herdr.model ? `, with the model ${herdr.model}` : ''}`);
   if (repositories.length === 0) out('No repositories: nothing about your agents is published.');
   for (const { localRef, path, control } of repositories) {
     out(`${localRef}  ${path}`);
@@ -148,6 +161,46 @@ export async function setOrca(context: Context, executable: string): Promise<voi
     delete next.orca;
     return { ...next, ...(orca && { orca }) };
   });
+}
+
+/** Full path of the first `git` of PATH. Only full paths count: the others depend on the folder. */
+async function findGit(env: NodeJS.ProcessEnv): Promise<string> {
+  const name = process.platform === 'win32' ? 'git.exe' : 'git';
+  for (const folder of (env['PATH'] ?? env['Path'] ?? '').split(delimiter)) {
+    if (!isAbsolute(folder)) continue;
+    const file = join(folder, name);
+    if ((await stat(file).catch(() => null))?.isFile()) return file;
+  }
+  throw new ConnectorError('Git was not found in PATH. Agents need it for their own folder.');
+}
+
+/** `off` stops using Herdr. The agents that it launched go on. */
+export async function setHerdr(
+  context: Context,
+  executable: string,
+  model: string | undefined,
+): Promise<void> {
+  if (model !== undefined && !ModelSchema.safeParse(model).success) {
+    throw new ConnectorError('--model takes the name of a model, such as "haiku".');
+  }
+  const herdr =
+    executable === 'off'
+      ? null
+      : {
+          executable: await requireKind(executable, 'file'),
+          git: await findGit(context.env),
+          ...(model !== undefined && { model }),
+        };
+  await change(context, (config) => {
+    const next = { ...config };
+    delete next.herdr;
+    return { ...next, ...(herdr && { herdr }) };
+  });
+  if (!herdr) return;
+  context.out(`Git: ${herdr.git}`);
+  context.out(
+    'Agents start only with "crewboard start --control", where you allow it. They can read and edit files in a folder of their own, and nothing else.',
+  );
 }
 
 export const describeControl = ({ allowed, agentTypes }: z.infer<typeof ControlSchema>): string =>

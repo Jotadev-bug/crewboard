@@ -1,9 +1,11 @@
+import { join } from 'node:path';
 import {
   AdapterError,
   type AdapterAvailability,
   type AgentAdapter,
   type SessionInventory,
 } from '@crewboard/adapter-core';
+import { HerdrAdapter } from '@crewboard/adapter-herdr';
 import { OrcaAdapter } from '@crewboard/adapter-orca';
 import {
   AdapterAvailabilitySchema,
@@ -15,10 +17,26 @@ import {
 import type { Config } from './config.js';
 import { ConnectorError } from './errors.js';
 
-export function createAdapters({ orca, repositories }: Config): AgentAdapter[] {
-  if (!orca) return [];
+/** `folder` is the private one of the connector. */
+export function createAdapters(
+  { orca, herdr, repositories }: Config,
+  folder: string,
+): AgentAdapter[] {
   try {
-    return [new OrcaAdapter({ executable: orca.executable, repositories })];
+    return [
+      ...(orca ? [new OrcaAdapter({ executable: orca.executable, repositories })] : []),
+      ...(herdr
+        ? [
+            new HerdrAdapter({
+              ...herdr,
+              repositories,
+              registry: join(folder, 'herdr.json'),
+              // Next to it and not inside: the credential is there.
+              worktrees: `${folder}-worktrees`,
+            }),
+          ]
+        : []),
+    ];
   } catch (error) {
     // Its messages do not include paths.
     throw new ConnectorError(`${(error as Error).message}.`);

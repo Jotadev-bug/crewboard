@@ -66,7 +66,7 @@ El conector decide con su archivo, nunca con lo que diga el servidor. Ningún me
 - El texto de una tarea lo escribe cualquier `member` y acaba siendo la instrucción del agente. Por eso se lanza la versión que vio quien lo pide (`expectedVersion`).
 - Un worktree no aísla el proceso (§13.3).
 - Cambiar la política exige reiniciar el conector.
-- **Orca no puede lanzar** (ADR-005): hoy todo esto solo se puede ejercitar con el adaptador simulado.
+- **Orca no puede lanzar** (ADR-005): para lanzar agentes reales está Herdr (ADR-013).
 
 **Se revisa si** Orca ofrece permisos por lanzamiento, o si se añade un adaptador directo a un agente.
 

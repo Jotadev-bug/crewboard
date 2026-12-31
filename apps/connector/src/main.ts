@@ -4,6 +4,7 @@ import {
   listRepositories,
   removeRepository,
   setControl,
+  setHerdr,
   setMaxAgents,
   setOrca,
 } from './config.js';
@@ -26,7 +27,8 @@ const USAGE = `Usage:
                                                       commas: launch_agent, send_message, cancel_agent
   crewboard control <name> --off                      Accept no orders in it. This is the default
   crewboard control --max-agents <n>                  Launch only with fewer than <n> at work. 1 to 20
-  crewboard orca <executable>                         Where Orca is. "off" to stop using it`;
+  crewboard orca <executable>                         Where Orca is. "off" to stop using it
+  crewboard herdr <executable> [--model <name>]       Where Herdr is, to launch agents. "off" to stop`;
 
 function parse(args: readonly string[]) {
   try {
@@ -41,6 +43,7 @@ function parse(args: readonly string[]) {
         allow: { type: 'string' },
         agents: { type: 'string' },
         off: { type: 'boolean' },
+        model: { type: 'string' },
         'max-agents': { type: 'string' },
         help: { type: 'boolean', short: 'h' },
       },
@@ -93,6 +96,9 @@ function commandOf([command, ...args]: readonly string[], options: Options): Com
     }
     return (context) =>
       setControl(context, first, { allowed: listOf(allow), agentTypes: listOf(agents) });
+  }
+  if ((shape === 'herdr 1 ' || shape === 'herdr 1 model') && first) {
+    return (context) => setHerdr(context, first, options.model);
   }
   if (shape === 'orca 1 ' && first) return (context) => setOrca(context, first);
   if (command !== 'repositories' || args.length !== 2 || !second) return null;

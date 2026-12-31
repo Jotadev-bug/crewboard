@@ -12,8 +12,11 @@ export interface Context {
   readLine: () => Promise<string>;
   /** Aborted when the process is asked to stop. */
   signal: AbortSignal;
-  /** The runtimes to read. Throws `ConnectorError` if the configuration does not suit them. */
-  createAdapters: (config: Config) => AgentAdapter[];
+  /**
+   * The runtimes to use. `folder` is the private one of the connector. Throws `ConnectorError` if
+   * the configuration does not suit them.
+   */
+  createAdapters: (config: Config, folder: string) => AgentAdapter[];
 }
 
 const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {

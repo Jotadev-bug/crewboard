@@ -19,6 +19,8 @@ export interface LaunchScenario {
   launches(): number;
 }
 
+type CreateLaunch = () => LaunchScenario | Promise<LaunchScenario>;
+
 /**
  * How to put the adapter under test in each situation. A real adapter does it by replacing its
  * process runner with recorded output, not by touching the runtime of whoever runs the tests.
@@ -33,8 +35,13 @@ export interface AdapterContractHarness {
   /** Available, with exactly one session in a state the adapter does not recognize. */
   unrecognizedState: Create;
   unavailable: Record<AdapterUnavailableReason, Create>;
-  /** Required if `ready` announces `launch`. */
-  launch?: Record<LaunchResult['outcome'], () => LaunchScenario | Promise<LaunchScenario>>;
+  /**
+   * Required if `ready` announces `launch`. `pending_discovery` may be left out by an adapter that
+   * always knows the session it launched.
+   */
+  launch?: Record<Exclude<LaunchResult['outcome'], 'pending_discovery'>, CreateLaunch> & {
+    pending_discovery?: CreateLaunch;
+  };
 }
 
 export interface AdapterContractCase {
@@ -88,11 +95,15 @@ export function adapterContractCases(harness: AdapterContractHarness): AdapterCo
   }));
 
   const scenarios = harness.launch;
-  const launch = (['started', 'pending_discovery', 'unknown'] as const).map((outcome) => ({
+  const outcomes = (['started', 'pending_discovery', 'unknown'] as const).filter(
+    (outcome) => scenarios?.[outcome],
+  );
+  const launch = outcomes.map((outcome) => ({
     name: `launch: ${outcome} is reported as such and happens at most once`,
     async run() {
-      assert.ok(scenarios);
-      const { adapter, input, launches } = await scenarios[outcome]();
+      const create = scenarios?.[outcome];
+      assert.ok(create);
+      const { adapter, input, launches } = await create();
       assert.ok(adapter.launch);
       const result = await adapter.launch(input);
       assert.equal(result.outcome, outcome);
@@ -189,6 +200,6 @@ export function adapterContractCases(harness: AdapterContractHarness): AdapterCo
       },
     },
     ...unavailable,
-    ...(scenarios ? launch : []),
+    ...launch,
   ];
 }

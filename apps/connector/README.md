@@ -21,12 +21,13 @@ Desde la raíz, después de `pnpm turbo run build --filter=@crewboard/connector`
 | `control <nombre> --off`                                 | No acepta órdenes en él. Es lo que hay por defecto                                                                                       |
 | `control --max-agents <n>`                               | No lanza si ya hay `n` agentes ocupados, los lanzara quien los lanzara. De 1 a 20; por defecto, 1                                        |
 | `orca <ejecutable>`                                      | Dónde está Orca, con ruta completa (en Windows, `orca.exe`). `off` deja de usarlo                                                        |
+| `herdr <ejecutable> [--model <nombre>]`                  | Dónde está Herdr, para lanzar agentes de Claude Code. Guarda también qué Git hay en el PATH. `off` deja de usarlo                        |
 
 Códigos de salida: 0, bien; 1, error, explicado en la salida de error; 2, uso incorrecto.
 
 ## Qué se publica
 
-**Nada por defecto.** Hacen falta las dos cosas: `orca` y al menos un repositorio. Se guardan en `config.json`, en la carpeta del conector; solo tú lo cambias y `start` lo lee al arrancar. Una clave desconocida es un error.
+**Nada por defecto.** Hacen falta las dos cosas: `orca` o `herdr`, y al menos un repositorio. Se guardan en `config.json`, en la carpeta del conector; solo tú lo cambias y `start` lo lee al arrancar. Una clave desconocida es un error.
 
 - De cada agente sale: el nombre que diste al repositorio, el tipo de agente, el estado, cómo acabó su último turno, la rama y dos identificadores opacos. Nunca rutas, títulos ni conversaciones.
 - Los agentes de otros repositorios no salen del equipo y no se avisa de que existen.
@@ -44,7 +45,21 @@ Motivos y riesgos: [ADR-006](../../docs/adr/ADR-006-remote-control-policy.md).
 - **Orca no puede lanzar agentes todavía**: los inicia con acceso total y su CLI no permite restringirlo (ADR-005). Con él, `--control` no añade nada.
 - **Tampoco recibe mensajes ni cancelaciones con Orca.** Su CLI sabe escribir en un chat abierto (`agent send`), pero solo aceptan mensajes los agentes que lanzó este conector, y con Orca no hay ninguno. No tiene orden para cancelar.
 - **Entregado no es respondido.** Un mensaje aceptado significa que el runtime lo tomó; una cancelación aceptada, que se pidió parar. El estado del agente lo da el inventario.
+- **Para lanzar agentes hace falta Herdr**: ver abajo.
 - Al conectar, `start --control` dice qué has permitido y el runtime no admite.
+
+### Agentes en Herdr
+
+Motivos y límites: [ADR-013](../../docs/adr/ADR-013-herdr-launch.md). Probado con Herdr 0.9.5 en Windows; con otra versión solo se lee.
+
+- Herdr tiene que estar abierto y Claude Code, en el PATH de sus paneles.
+- Cada lanzamiento crea una rama `crewboard/cb-…` y su carpeta en `<carpeta del conector>-worktrees`, desde el commit que tengas abierto, y abre un workspace en Herdr.
+- El agente solo puede leer y editar archivos de esa carpeta: no ejecuta órdenes, ni pruebas, ni hace commits. Ninguna orden cambia eso.
+- **Revisa lo que escribió antes de ejecutar nada en esa carpeta.** Bórrala cuando acabes, con `git worktree remove`; el conector no lo hace.
+- Si Claude pregunta si confías en el repositorio, o pide un permiso, contesta tú en Herdr. Mientras tanto figura como esperando respuesta y no recibe mensajes.
+- Cancelar cierra el panel del agente. Su carpeta se conserva.
+- Solo se publican los agentes que lanzó este conector. Los demás paneles no se miran ni se tocan, y no cuentan para el límite.
+- `herdr.json` recuerda cuáles son. Si se borra, o si Herdr se reinicia, el conector deja de manejarlos.
 
 ### Órdenes
 

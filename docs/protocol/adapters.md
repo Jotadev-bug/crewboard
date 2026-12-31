@@ -35,7 +35,7 @@ describe('adapter contract', () => {
 
 `harness` prepara el adaptador en cada situación: listo, vacío, parcial, con un estado desconocido y con cada motivo de indisponibilidad. Un adaptador real lo consigue sustituyendo su ejecutor de procesos por respuestas grabadas. Las situaciones sin captura real pueden usar una respuesta sintética, indicándolo en la prueba.
 
-Si anuncia `launch`, son obligatorios además los escenarios `started`, `pending_discovery` y `unknown`.
+Si anuncia `launch`, son obligatorios además los escenarios `started` y `unknown`, y también `pending_discovery` si el adaptador puede devolverlo.
 
 La batería cubre las reglas 1 a 4, 6, 7, 8 y 10, esta última solo para `launch`. Las demás necesitan pruebas propias del adaptador. Ejemplo completo: `packages/adapter-mock/src/index.test.ts`.
 
