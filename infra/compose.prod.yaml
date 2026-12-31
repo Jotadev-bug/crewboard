@@ -54,7 +54,7 @@ services:
 
   # One shot, before the migrations: roles, and ownership of what an earlier version created.
   db-roles:
-    <<: [*service, *db-roles]
+    <<: [*db-roles, *service]
     depends_on:
       postgres:
         condition: service_healthy
@@ -73,7 +73,7 @@ services:
 
   # One shot, after the migrations: takes back from the API what the new tables must not allow.
   db-grants:
-    <<: [*service, *db-roles]
+    <<: [*db-roles, *service]
     depends_on:
       migrator:
         condition: service_completed_successfully
