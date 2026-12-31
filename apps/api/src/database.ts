@@ -16,7 +16,7 @@ export interface Database {
  * PostgreSQL stops a slow statement. The second one is for when its answer never arrives, and must
  * be longer: otherwise it would hide the first.
  */
-const TIMEOUTS = { statementMs: 15_000, queryMs: 20_000 };
+const DEFAULTS = { statementMs: 15_000, queryMs: 20_000, connectionMs: 5_000, max: 10 };
 
 /**
  * After a timeout, pg leaves the connection open. The rollback would wait behind the lost query, and
@@ -40,11 +40,13 @@ function closeWhenSilent(client: PoolClient): void {
 export function connect(
   databaseUrl: string,
   onIdleError: (error: Error) => void,
-  { statementMs, queryMs } = TIMEOUTS,
+  options: Partial<typeof DEFAULTS> = {},
 ): Database {
+  const { statementMs, queryMs, connectionMs, max } = { ...DEFAULTS, ...options };
   const pool = new Pool({
+    max,
     connectionString: databaseUrl,
-    connectionTimeoutMillis: 5_000,
+    connectionTimeoutMillis: connectionMs,
     statement_timeout: statementMs,
     query_timeout: queryMs,
     idle_in_transaction_session_timeout: 30_000,

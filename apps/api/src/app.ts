@@ -12,6 +12,8 @@ import { publicCodeOf, sendError } from './errors.js';
 import { loggerOptions } from './logging.js';
 import { createAccountService } from './modules/auth/accounts.js';
 import { authRoutes } from './modules/auth/routes.js';
+import { eventRoutes } from './modules/events/routes.js';
+import { createEventStreams, type StreamTimings } from './modules/events/streams.js';
 import { createInvitationService } from './modules/organizations/invitations.js';
 import { createMemberService } from './modules/organizations/members.js';
 import { organizationRoutes } from './modules/organizations/routes.js';
@@ -30,9 +32,11 @@ export interface AppOptions {
   logStream?: { write(line: string): void };
   /** Lets a test see every route that exists, including those added later. */
   onRoute?: (route: RouteOptions) => void;
+  /** So that a test does not have to wait for a heartbeat. */
+  streamTimings?: Partial<StreamTimings>;
 }
 
-export async function buildApp({ config, db, logStream, onRoute }: AppOptions) {
+export async function buildApp({ config, db, logStream, onRoute, streamTimings }: AppOptions) {
   const app: FastifyInstance = Fastify({
     logger: loggerOptions(config.logLevel, logStream),
     genReqId: () => randomUUID(),
@@ -46,6 +50,7 @@ export async function buildApp({ config, db, logStream, onRoute }: AppOptions) {
   });
   if (onRoute) app.addHook('onRoute', onRoute);
   app.decorateRequest('person', null);
+  app.decorateRequest('sessionId', null);
   app.decorateRequest('memberRole', null);
   configureHttp(app, config.publicOrigin);
   closePromptly(app);
@@ -71,12 +76,17 @@ export async function buildApp({ config, db, logStream, onRoute }: AppOptions) {
   const tasks = createTaskService(db);
   const comments = createCommentService(db);
 
+  const streams = createEventStreams(db, config.databaseUrl, app.log, streamTimings);
+  // Before the server stops listening: it waits for the connections that are open.
+  app.addHook('preClose', streams.close);
+
   await app.register(
     async (api) => {
       authRoutes(api, accounts, guards);
       organizationRoutes(api, members, invitations, guards);
       projectRoutes(api, projects, guards);
       taskRoutes(api, tasks, comments, guards);
+      eventRoutes(api, streams, guards);
     },
     { prefix: '/api/v1' },
   );

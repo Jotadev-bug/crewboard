@@ -3,6 +3,9 @@ import { type DomainEvent, PROTOCOL_VERSION } from '@crewboard/protocol';
 import { eq, sql } from 'drizzle-orm';
 import type { Tx } from '../../database.js';
 
+/** `NOTIFY` channel. Its payload is the organization that has new events. */
+export const EVENTS_CHANNEL = 'crewboard_events';
+
 /** `system` is the instance operator, who has no account (ADR-002, point 5). */
 export type Actor = { kind: 'user'; id: string } | { kind: 'system' };
 
@@ -83,4 +86,6 @@ export async function recordEvents(
       })),
     );
   }
+  // PostgreSQL sends it when the transaction commits, and never if it does not.
+  await tx.execute(sql`select pg_notify(${EVENTS_CHANNEL}, ${orgId})`);
 }

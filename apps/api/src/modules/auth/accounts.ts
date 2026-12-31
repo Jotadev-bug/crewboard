@@ -205,7 +205,7 @@ export function createAccountService(options: AccountOptions) {
     },
 
     /** Undefined means there is no valid session. Fails if it could not be checked. */
-    async authenticate(headers: Headers): Promise<SignedIn | undefined> {
+    async authenticate(headers: Headers): Promise<(SignedIn & { sessionId: string }) | undefined> {
       let result;
       try {
         result = await auth.api.getSession({ headers, returnHeaders: true });
@@ -221,7 +221,8 @@ export function createAccountService(options: AccountOptions) {
         return undefined;
       }
       // Not empty when the session was renewed: without it the cookie would expire anyway.
-      return { person: toPerson(user), cookies: result.headers.getSetCookie() };
+      const cookies = result.headers.getSetCookie();
+      return { person: toPerson(user), sessionId: session.id, cookies };
     },
 
     /** Returns the person who had the session, if any, and the headers that delete the cookie. */

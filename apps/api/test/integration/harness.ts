@@ -13,6 +13,7 @@ import {
 import { buildApp } from '../../src/app.js';
 import type { Config } from '../../src/config.js';
 import { connect, type Database } from '../../src/database.js';
+import type { StreamTimings } from '../../src/modules/events/streams.js';
 import { runOperator } from '../../src/modules/operator/cli.js';
 
 export { describeWithDatabase } from '../../../../packages/database/test/integration/database.js';
@@ -102,7 +103,11 @@ export interface Harness {
   url: string;
   /** Every line that any of the apps has logged. */
   log: () => string;
-  start: (overrides?: Partial<Config>, onRoute?: (route: RouteOptions) => void) => Promise<App>;
+  start: (
+    overrides?: Partial<Config>,
+    onRoute?: (route: RouteOptions) => void,
+    streamTimings?: Partial<StreamTimings>,
+  ) => Promise<App>;
   /** The default app, in `open` mode. */
   app: App;
   register: (name?: string, email?: string) => Promise<Browser>;
@@ -126,7 +131,7 @@ export async function createHarness(): Promise<Harness> {
   const lines: string[] = [];
   const apps: App[] = [];
 
-  const start: Harness['start'] = async (overrides = {}, onRoute) => {
+  const start: Harness['start'] = async (overrides = {}, onRoute, streamTimings) => {
     const connection = connect(overrides.databaseUrl ?? database.url, () => {});
     const app = await buildApp({
       config: {
@@ -143,6 +148,7 @@ export async function createHarness(): Promise<Harness> {
       db: connection.db,
       logStream: { write: (line) => void lines.push(line) },
       ...(onRoute && { onRoute }),
+      ...(streamTimings && { streamTimings }),
     });
     app.addHook('onClose', connection.close);
     await app.ready();

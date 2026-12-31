@@ -13,6 +13,8 @@ declare module 'fastify' {
   interface FastifyRequest {
     /** Set by the `session` guard. Read it with `personOf`. */
     person: Person | null;
+    /** Id of the session, not its token. Set by the `session` guard. Read it with `sessionOf`. */
+    sessionId: string | null;
     /** Role in `:orgId`, set by the `member` guard. Read again inside every write transaction. */
     memberRole: MemberRole | null;
   }
@@ -26,6 +28,11 @@ export type Guard = (request: FastifyRequest, reply: FastifyReply) => Promise<vo
 export function personOf(request: FastifyRequest): Person {
   if (!request.person) throw new Error('This route does not use the session guard');
   return request.person;
+}
+
+export function sessionOf(request: FastifyRequest): string {
+  if (!request.sessionId) throw new Error('This route does not use the session guard');
+  return request.sessionId;
 }
 
 /** In lower case, as PostgreSQL returns them: they are compared and used as keys. */
@@ -119,6 +126,7 @@ export function createGuards(app: FastifyInstance, db: Db, accounts: AccountServ
     const current = await accounts.authenticate(authHeaders(request));
     if (!current) throw new ApiError('unauthenticated');
     request.person = current.person;
+    request.sessionId = current.sessionId;
     if (current.cookies.length > 0) setCookies(reply, current.cookies);
   };
 

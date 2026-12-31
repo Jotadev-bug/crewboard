@@ -9,6 +9,9 @@ const MAX_SESSION_DAYS = 30;
 export const isTooOld = (createdAt: Date) =>
   Date.now() - createdAt.getTime() > MAX_SESSION_DAYS * 24 * 60 * 60 * 1000;
 
+/** The same maximum, for a query. */
+export const oldestSession = sql`now() - make_interval(days => ${MAX_SESSION_DAYS})`;
+
 const SWEEP_RETRIES_MS = [100, 300, 900];
 
 /**
@@ -41,13 +44,15 @@ export async function sweepSessions(db: Db, userId: string, keepToken?: string):
 
 /** Daily cleanup. Nothing depends on it: expired rows are already refused when used. */
 export async function deleteExpired(db: Db): Promise<void> {
-  const oldest = sql`now() - make_interval(days => ${MAX_SESSION_DAYS})`;
   await db
     .delete(authSessions)
-    .where(or(lt(authSessions.expiresAt, sql`now()`), lt(authSessions.createdAt, oldest)));
+    .where(or(lt(authSessions.expiresAt, sql`now()`), lt(authSessions.createdAt, oldestSession)));
   await db
     .delete(authVerifications)
     .where(
-      or(lt(authVerifications.expiresAt, sql`now()`), lt(authVerifications.createdAt, oldest)),
+      or(
+        lt(authVerifications.expiresAt, sql`now()`),
+        lt(authVerifications.createdAt, oldestSession),
+      ),
     );
 }
