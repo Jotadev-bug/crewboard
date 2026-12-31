@@ -17,6 +17,8 @@ const codeOf = (reply: Reply<unknown>) => reply.body.error?.code;
 /** Valid, and of nothing that exists. */
 const ID = '01890a5d-ac96-774b-bcce-b302099a8057';
 
+const WEBHOOK = 'POST /webhooks/github/:repositoryId';
+
 /** Routes that answer without a session (docs/protocol/rest.md). Adding one is a decision. */
 const PUBLIC = [
   'POST /auth/register',
@@ -25,6 +27,8 @@ const PUBLIC = [
   'POST /auth/reset-password',
   'POST /invitations/preview',
   'POST /connector/pair',
+  // It checks a signature, and does not exist without a key (webhook.test.ts).
+  WEBHOOK,
 ];
 
 /** They authenticate with a token, not with a cookie: they need no `Origin`. */
@@ -56,7 +60,8 @@ describeWithDatabase('the rules every route follows', () => {
 
   it('refuses every mutation without its own Origin', async () => {
     const person = await h.register();
-    for (const route of routes.filter((r) => r.method !== 'GET' && !isConnector(r))) {
+    const withoutCookies = (r: (typeof routes)[number]) => isConnector(r) || nameOf(r) === WEBHOOK;
+    for (const route of routes.filter((r) => r.method !== 'GET' && !withoutCookies(r))) {
       for (const origin of [
         undefined,
         'null',

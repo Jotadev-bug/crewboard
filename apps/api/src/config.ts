@@ -17,6 +17,8 @@ export interface Config {
   deviceOfflineAfterSeconds: number;
   /** The only host whose repositories can be registered. */
   githubHost: string;
+  /** The secret of each webhook comes from it. Null: there are no webhooks. */
+  githubWebhookKey: string | null;
   host: string;
   port: number;
   logLevel: LogLevel;
@@ -126,6 +128,11 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     problems.push('GITHUB_HOST must be a host name with a dot, without scheme, port or path.');
   }
 
+  const githubWebhookKey = env['GITHUB_WEBHOOK_KEY'] || null;
+  if (githubWebhookKey !== null && githubWebhookKey.length < 32) {
+    problems.push('GITHUB_WEBHOOK_KEY must have at least 32 characters, or be empty.');
+  }
+
   const logLevel = (env['LOG_LEVEL'] || 'info') as LogLevel;
   if (!LOG_LEVELS.includes(logLevel)) {
     problems.push(`LOG_LEVEL must be one of ${LOG_LEVELS.join(', ')}.`);
@@ -140,6 +147,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     trustedProxies,
     deviceOfflineAfterSeconds,
     githubHost,
+    githubWebhookKey,
     host: env['API_HOST'] || '127.0.0.1',
     port,
     logLevel,

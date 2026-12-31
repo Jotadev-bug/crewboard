@@ -24,6 +24,7 @@ describe('loadConfig', () => {
       trustedProxies: [],
       deviceOfflineAfterSeconds: 45,
       githubHost: 'github.com',
+      githubWebhookKey: null,
       host: '127.0.0.1',
       port: 3001,
       logLevel: 'info',
@@ -41,6 +42,13 @@ describe('loadConfig', () => {
     expect(loadConfig({ ...local, GITHUB_HOST: 'Git.Example.test' }).githubHost).toBe(
       'git.example.test',
     );
+  });
+
+  it('enables the webhook only with a key', () => {
+    const keyOf = (GITHUB_WEBHOOK_KEY: string) =>
+      loadConfig({ ...local, GITHUB_WEBHOOK_KEY }).githubWebhookKey;
+    expect(keyOf('')).toBeNull();
+    expect(keyOf(SECRET)).toBe(SECRET);
   });
 
   it.each(['http://127.0.0.1:3000', 'http://[::1]:3000', 'https://localhost'])(
@@ -81,6 +89,7 @@ describe('loadConfig', () => {
         { ...local, GITHUB_HOST: value },
       ],
     ),
+    ['a short GITHUB_WEBHOOK_KEY', { ...local, GITHUB_WEBHOOK_KEY: 'x'.repeat(31) }],
     ['no TRUSTED_PROXIES in public', { ...published, TRUSTED_PROXIES: '' }],
     ...[
       'true',

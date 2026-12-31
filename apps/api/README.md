@@ -63,6 +63,8 @@ En `modules/reviews/`. Decisiones en [ADR-012](../../docs/adr/ADR-012-git-refere
 - `repositories.ts` guarda los repositorios permitidos de un proyecto, solo de `GITHUB_HOST` (`github.com` por defecto).
 - `references.ts` guarda ramas, commits y PR de una tarea. Del enlace de un PR solo quedan repositorio y número; el que se muestra se construye al responder. No lo guardes ni lo registres.
 - La decisión de una persona la guarda `move`, en `modules/tasks/tasks.ts`. No hay otra forma de escribirla.
+- `webhook.ts` recibe el estado de los PR. Solo existe con `GITHUB_WEBHOOK_KEY`, de la que sale el secreto de cada repositorio. Su ruta está en un ámbito propio de Fastify, donde el cuerpo son los bytes recibidos: la firma se comprueba antes de interpretarlos.
+- La firma identifica al repositorio y, con él, a su organización. El registro solo lleva el id de entrega, el repositorio y el resultado (`github.delivery`).
 
 ## Añadir una ruta
 

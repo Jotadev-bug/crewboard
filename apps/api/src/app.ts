@@ -26,7 +26,8 @@ import { createProjectService } from './modules/projects/projects.js';
 import { projectRoutes } from './modules/projects/routes.js';
 import { createReferenceService } from './modules/reviews/references.js';
 import { createRepositoryService } from './modules/reviews/repositories.js';
-import { reviewRoutes } from './modules/reviews/routes.js';
+import { githubWebhookRoutes, reviewRoutes } from './modules/reviews/routes.js';
+import { createWebhookService } from './modules/reviews/webhook.js';
 import { createCommandQueue } from './modules/runs/queue.js';
 import { runRoutes } from './modules/runs/routes.js';
 import { createRunService } from './modules/runs/runs.js';
@@ -98,6 +99,7 @@ export async function buildApp(options: AppOptions) {
 
   const repositories = createRepositoryService(db, config.githubHost);
   const references = createReferenceService(db);
+  const webhooks = createWebhookService(db, config.publicOrigin, config.githubWebhookKey);
 
   const runs = createRunService(db, config.deviceOfflineAfterSeconds);
 
@@ -122,7 +124,8 @@ export async function buildApp(options: AppOptions) {
       hostRoutes(api, hosts, createGrantService(db), guards);
       sessionRoutes(api, sessions, guards);
       runRoutes(api, runs, guards);
-      reviewRoutes(api, repositories, references, guards);
+      reviewRoutes(api, repositories, references, webhooks, guards);
+      await api.register(async (scope) => githubWebhookRoutes(scope, webhooks, guards));
       connectorRoutes(api, devices, queue, guards);
     },
     { prefix: '/api/v1' },
