@@ -284,7 +284,9 @@ describeWithDatabase('the rules every route follows', () => {
     it('600 reads per person, from any address, before looking at the membership', async () => {
       const reader = await h.register();
       const orgId = await h.createOrg({ viewer: reader });
-      const reads = routes.filter(({ method, path }) => method === 'GET' && path !== '/me');
+      // The event stream has its own limit (events.test.ts).
+      const others = ['/me', '/organizations/:orgId/events'];
+      const reads = routes.filter(({ method, path }) => method === 'GET' && !others.includes(path));
       expect(reads.length).toBeGreaterThanOrEqual(7);
       let i = 0;
       const replies = await attempts(601, () => {
