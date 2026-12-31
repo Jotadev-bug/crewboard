@@ -6,14 +6,16 @@ import {
   organizationMembers,
   organizations,
   orgEventCursors,
+  pairingCodes,
   users,
 } from '@crewboard/database';
-import { and, count, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, count, eq, isNull, sql } from 'drizzle-orm';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { type Db, inTransaction, sqlErrorOf } from '../../database.js';
 import { createAuth } from '../auth/better-auth.js';
 import { sweepSessions } from '../auth/sessions.js';
-import { type Actor, type NewAuditEntry, recordAudit } from '../events/record.js';
+import { type Actor, type NewAuditEntry, recordAudit, recordEvents } from '../events/record.js';
+import { revokeHostsAndCommands } from '../hosts/revocation.js';
 import { insertInvitation, invitationUrl, revokePending } from '../organizations/invitations.js';
 
 // Commands of whoever runs the instance (ADR-002, point 5). They have no route and no session is
@@ -165,6 +167,23 @@ export async function revokeAllSessions({ db }: OperatorDeps): Promise<void> {
       entries.push({ action: 'invitation.revoked', subjectId: id });
       byOrganization.set(orgId, entries);
     }
+    await tx.delete(pairingCodes);
     for (const [orgId, entries] of byOrganization) await recordAudit(tx, orgId, operator, entries);
+  });
+}
+
+/** After restoring a backup too: every machine has to be paired again. Their agents keep running. */
+export async function revokeAllHosts({ db }: OperatorDeps): Promise<void> {
+  await inTransaction(db, async (tx) => {
+    const all = await tx
+      .select({ id: organizations.id })
+      .from(organizations)
+      .orderBy(asc(organizations.id))
+      .for('no key update');
+    await tx.delete(pairingCodes);
+    for (const { id } of all) {
+      const events = await revokeHostsAndCommands(tx, id, operator, 'every host');
+      await recordEvents(tx, id, operator, events);
+    }
   });
 }

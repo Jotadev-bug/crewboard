@@ -23,6 +23,7 @@ const MESSAGES: Partial<Record<ErrorCode, string>> = {
   invitation_email_mismatch: 'The invitation is for another email.',
   not_found: 'Not found.',
   invitation_invalid: 'The invitation is not valid. Ask for another one.',
+  pairing_code_invalid: 'The code is not valid. Ask for another one.',
   reset_token_invalid: 'The link is not valid. Ask for another one.',
   version_conflict: 'Someone else changed this. Reload and try again.',
   active_run_exists: 'The task has a run that has not finished.',

@@ -9,6 +9,7 @@ import {
   type OperatorDeps,
   OperatorError,
   reissueOwnerLink,
+  revokeAllHosts,
   revokeAllSessions,
 } from './commands.js';
 
@@ -16,7 +17,8 @@ const USAGE = `Usage:
   create-organization --name <name> --slug <slug> --owner-email <email>
   create-organization --reissue --slug <slug> --owner-email <email>
   reset-password --email <email>
-  revoke-all-sessions        (with the API stopped)`;
+  revoke-all-sessions        (with the API stopped)
+  revoke-all-hosts           (with the API stopped)`;
 
 export interface Terminal {
   /** Only the link. Nothing else may print it. */
@@ -84,6 +86,12 @@ function parseCommand([command, ...args]: string[]): Command {
       return async (deps) => {
         await revokeAllSessions(deps);
         return { event: 'auth.sessions_revoked' };
+      };
+    case 'revoke-all-hosts':
+      optionsOf(args, []);
+      return async (deps) => {
+        await revokeAllHosts(deps);
+        return { event: 'hosts.all_revoked' };
       };
     default:
       throw new OperatorError(USAGE);

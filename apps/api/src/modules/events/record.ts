@@ -7,7 +7,7 @@ import type { Tx } from '../../database.js';
 export const EVENTS_CHANNEL = 'crewboard_events';
 
 /** `system` is the instance operator, who has no account (ADR-002, point 5). */
-export type Actor = { kind: 'user'; id: string } | { kind: 'system' };
+export type Actor = { kind: 'user' | 'host'; id: string } | { kind: 'system' };
 
 type Unsent<E> = E extends DomainEvent ? Pick<E, 'type' | 'resourceId' | 'payload'> : never;
 export type NewEvent = Unsent<DomainEvent>;
@@ -20,6 +20,8 @@ export type AuditAction =
   | 'member.role_changed'
   | 'member.removed'
   | 'member.left'
+  | 'host.paired'
+  | 'host.token_rotated'
   | 'host.revoked';
 
 export interface NewAuditEntry {
@@ -29,7 +31,7 @@ export interface NewAuditEntry {
 
 const actorColumns = (actor: Actor) => ({
   actorKind: actor.kind,
-  actorId: actor.kind === 'user' ? actor.id : null,
+  actorId: actor.kind === 'system' ? null : actor.id,
 });
 
 // PostgreSQL admits 65 535 parameters per statement.

@@ -140,6 +140,7 @@ export async function createHarness(): Promise<Harness> {
         databaseUrl: database.url,
         registrationMode: 'open',
         trustedProxies: [],
+        deviceOfflineAfterSeconds: 45,
         host: '127.0.0.1',
         port: 0,
         logLevel: 'info',

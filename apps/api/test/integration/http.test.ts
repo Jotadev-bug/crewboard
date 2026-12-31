@@ -24,7 +24,11 @@ const PUBLIC = [
   'POST /auth/sign-out',
   'POST /auth/reset-password',
   'POST /invitations/preview',
+  'POST /connector/pair',
 ];
+
+/** They authenticate with a token, not with a cookie: they need no `Origin`. */
+const isConnector = ({ path }: { path: string }) => path.startsWith('/connector/');
 
 describeWithDatabase('the rules every route follows', () => {
   let h: Harness;
@@ -52,7 +56,7 @@ describeWithDatabase('the rules every route follows', () => {
 
   it('refuses every mutation without its own Origin', async () => {
     const person = await h.register();
-    for (const route of routes.filter(({ method }) => method !== 'GET')) {
+    for (const route of routes.filter((r) => r.method !== 'GET' && !isConnector(r))) {
       for (const origin of [
         undefined,
         'null',
@@ -106,18 +110,34 @@ describeWithDatabase('the rules every route follows', () => {
     }
   });
 
-  // ADR-002, test 13. There are no /connector routes yet (DEV-009).
-  it('does not take a device token for a person', async () => {
-    const headers = { authorization: `Bearer ${'x'.repeat(43)}` };
-    for (const route of routes.filter((r) => !PUBLIC.includes(nameOf(r)))) {
-      const reply = await new Browser(h.app).send(
-        route.method,
-        withIds(route.path),
-        undefined,
-        headers,
-      );
-      expect(reply.status).toBe(401);
+  // ADR-002, test 13, and ADR-010, test 4.
+  it('does not take a device token for a person, or a cookie for a device', async () => {
+    const owner = await h.register();
+    const orgId = await h.createOrg({ owner });
+    const { body } = await owner.post<{ code: string }>(`/organizations/${orgId}/pairing-codes`);
+    const paired = await new Browser(h.app).post<{ deviceToken: string }>('/connector/pair', {
+      code: body.code,
+      label: 'Laptop',
+      os: 'linux',
+      connectorVersion: '0.1.0',
+    });
+    const headers = { authorization: `Bearer ${paired.body.deviceToken}` };
+    const withSession = routes.filter((r) => !PUBLIC.includes(nameOf(r)));
+    expect(withSession.filter(isConnector).length).toBeGreaterThanOrEqual(3);
+    for (const route of withSession) {
+      const path = withIds(route.path, orgId);
+      const reply = isConnector(route)
+        ? await owner.send(route.method, path)
+        : await new Browser(h.app).send(route.method, path, undefined, headers);
+      expect([nameOf(route), reply.status, codeOf(reply)]).toEqual([
+        nameOf(route),
+        401,
+        'unauthenticated',
+      ]);
     }
+    const heartbeat = { connectorVersion: '0.1.0', mode: 'monitor', adapters: [] };
+    const reply = await new Browser(h.app).send('POST', '/connector/heartbeat', heartbeat, headers);
+    expect(reply.status).toBe(204);
   });
 
   it('answers unknown routes and bad URLs like any other error', async () => {
@@ -197,6 +217,7 @@ describeWithDatabase('the rules every route follows', () => {
       ['/auth/register', 5],
       ['/auth/reset-password', 5],
       ['/invitations/preview', 10],
+      ['/connector/pair', 10],
     ])('%s: %i per minute and address', async (path, max) => {
       const browser = new Browser(h.app);
       const replies = await attempts(max + 1, () => browser.post(path, {}));
@@ -381,6 +402,16 @@ describeWithDatabase('the rules every route follows', () => {
       }),
       await browser.post('/auth/reset-password', { token: 'x', newPassword: PASSWORD }),
       await browser.post('/invitations/preview', { token: 'A'.repeat(43) }),
+      await browser.post('/connector/pair', {
+        code: '0000-0000-0000',
+        label: 'Laptop',
+        os: 'linux',
+        connectorVersion: '0.1.0',
+      }),
+      // A 401 would stop the connector.
+      await browser.send('POST', '/connector/heartbeat', undefined, {
+        authorization: `Bearer cbd_${'A'.repeat(43)}`,
+      }),
     ];
     expect(replies.map((reply) => [reply.status, codeOf(reply)])).toEqual(
       Array(replies.length).fill([503, 'unavailable']),

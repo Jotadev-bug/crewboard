@@ -13,6 +13,8 @@ export interface Config {
   registrationMode: RegistrationMode;
   /** IPs or CIDR ranges whose X-Forwarded-For is believed. */
   trustedProxies: string[];
+  /** Without a heartbeat for this long, a host is offline. */
+  deviceOfflineAfterSeconds: number;
   host: string;
   port: number;
   logLevel: LogLevel;
@@ -108,6 +110,15 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     problems.push('API_PORT must be a port number.');
   }
 
+  const deviceOfflineAfterSeconds = Number(env['DEVICE_OFFLINE_AFTER_SECONDS'] || 45);
+  if (
+    !Number.isInteger(deviceOfflineAfterSeconds) ||
+    deviceOfflineAfterSeconds < 30 ||
+    deviceOfflineAfterSeconds > 3600
+  ) {
+    problems.push('DEVICE_OFFLINE_AFTER_SECONDS must be a whole number from 30 to 3600.');
+  }
+
   const logLevel = (env['LOG_LEVEL'] || 'info') as LogLevel;
   if (!LOG_LEVELS.includes(logLevel)) {
     problems.push(`LOG_LEVEL must be one of ${LOG_LEVELS.join(', ')}.`);
@@ -120,6 +131,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     databaseUrl,
     registrationMode: registrationMode as RegistrationMode,
     trustedProxies,
+    deviceOfflineAfterSeconds,
     host: env['API_HOST'] || '127.0.0.1',
     port,
     logLevel,

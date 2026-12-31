@@ -14,6 +14,9 @@ import { createAccountService } from './modules/auth/accounts.js';
 import { authRoutes } from './modules/auth/routes.js';
 import { eventRoutes } from './modules/events/routes.js';
 import { createEventStreams, type StreamTimings } from './modules/events/streams.js';
+import { createDeviceService } from './modules/hosts/devices.js';
+import { createHostService } from './modules/hosts/hosts.js';
+import { connectorRoutes, hostRoutes } from './modules/hosts/routes.js';
 import { createInvitationService } from './modules/organizations/invitations.js';
 import { createMemberService } from './modules/organizations/members.js';
 import { organizationRoutes } from './modules/organizations/routes.js';
@@ -52,6 +55,7 @@ export async function buildApp({ config, db, logStream, onRoute, streamTimings }
   app.decorateRequest('person', null);
   app.decorateRequest('sessionId', null);
   app.decorateRequest('memberRole', null);
+  app.decorateRequest('device', null);
   configureHttp(app, config.publicOrigin);
   closePromptly(app);
   await app.register(rateLimit, { global: false });
@@ -68,7 +72,9 @@ export async function buildApp({ config, db, logStream, onRoute, streamTimings }
     onSweepFailed: (userId, err) =>
       app.log.error({ event: 'auth.session_sweep_failed', userId, err }, 'sessions left open'),
   });
-  const guards = createGuards(app, db, accounts);
+  const devices = createDeviceService(db, config.deviceOfflineAfterSeconds);
+  const guards = createGuards(app, db, accounts, devices);
+  const hosts = createHostService(db, config.deviceOfflineAfterSeconds);
   const members = createMemberService(db);
   const invitations = createInvitationService(db, config.publicOrigin);
 
@@ -87,6 +93,8 @@ export async function buildApp({ config, db, logStream, onRoute, streamTimings }
       projectRoutes(api, projects, guards);
       taskRoutes(api, tasks, comments, guards);
       eventRoutes(api, streams, guards);
+      hostRoutes(api, hosts, guards);
+      connectorRoutes(api, devices, guards);
     },
     { prefix: '/api/v1' },
   );

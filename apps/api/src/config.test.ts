@@ -22,6 +22,7 @@ describe('loadConfig', () => {
       databaseUrl: local.DATABASE_URL,
       registrationMode: 'invite_only',
       trustedProxies: [],
+      deviceOfflineAfterSeconds: 45,
       host: '127.0.0.1',
       port: 3001,
       logLevel: 'info',
@@ -63,6 +64,10 @@ describe('loadConfig', () => {
     ['another REGISTRATION_MODE', { ...local, REGISTRATION_MODE: 'closed' }],
     ['another LOG_LEVEL', { ...local, LOG_LEVEL: 'loud' }],
     ['another API_PORT', { ...local, API_PORT: '70000' }],
+    ...['29', '3601', '45.5', 'soon'].map((value): [string, Record<string, string>] => [
+      `DEVICE_OFFLINE_AFTER_SECONDS=${value}`,
+      { ...local, DEVICE_OFFLINE_AFTER_SECONDS: value },
+    ]),
     ['no TRUSTED_PROXIES in public', { ...published, TRUSTED_PROXIES: '' }],
     ...[
       'true',

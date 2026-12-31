@@ -7,6 +7,7 @@ import type { Db } from '../database.js';
 import { ApiError } from '../errors.js';
 import type { AccountService, Person } from '../modules/auth/accounts.js';
 import { CLIENT_IP_HEADER } from '../modules/auth/better-auth.js';
+import type { Device, DeviceService } from '../modules/hosts/devices.js';
 import { isAtLeast } from '../modules/organizations/roles.js';
 
 declare module 'fastify' {
@@ -17,6 +18,8 @@ declare module 'fastify' {
     sessionId: string | null;
     /** Role in `:orgId`, set by the `member` guard. Read again inside every write transaction. */
     memberRole: MemberRole | null;
+    /** Set by the `device` guard. Read it with `deviceOf`. */
+    device: Device | null;
   }
 }
 
@@ -33,6 +36,11 @@ export function personOf(request: FastifyRequest): Person {
 export function sessionOf(request: FastifyRequest): string {
   if (!request.sessionId) throw new Error('This route does not use the session guard');
   return request.sessionId;
+}
+
+export function deviceOf(request: FastifyRequest): Device {
+  if (!request.device) throw new Error('This route does not use the device guard');
+  return request.device;
 }
 
 /** In lower case, as PostgreSQL returns them: they are compared and used as keys. */
@@ -62,7 +70,12 @@ const ipOf = (request: FastifyRequest) => normalizeIP(request.ip);
 /** Always throws. */
 function refuse(request: FastifyRequest, reply: FastifyReply, retryAfter: number): never {
   request.log.warn(
-    { event: 'auth.rate_limited', userId: request.person?.id, ip: request.ip },
+    {
+      event: 'auth.rate_limited',
+      userId: request.person?.id,
+      hostId: request.device?.hostId,
+      ip: request.ip,
+    },
     'rate limited',
   );
   reply.header('retry-after', retryAfter);
@@ -75,7 +88,12 @@ export type Guards = ReturnType<typeof createGuards>;
  * They run in `onRequest`, before the body is read, in the order of docs/protocol/rest.md: session,
  * rate limit, membership and role. `app` needs @fastify/rate-limit already loaded.
  */
-export function createGuards(app: FastifyInstance, db: Db, accounts: AccountService) {
+export function createGuards(
+  app: FastifyInstance,
+  db: Db,
+  accounts: AccountService,
+  devices: DeviceService,
+) {
   const limit = (
     max: number,
     timeWindow: string,
@@ -130,6 +148,15 @@ export function createGuards(app: FastifyInstance, db: Db, accounts: AccountServ
     if (current.cookies.length > 0) setCookies(reply, current.cookies);
   };
 
+  /** Only `Authorization`, never the cookie. If it cannot be checked it fails: a 401 stops the connector. */
+  const deviceToken: Guard = async (request) => {
+    const [, token] = /^Bearer +(\S+)$/i.exec(request.headers.authorization ?? '') ?? [];
+    const device = token && (await devices.authenticate(token));
+    if (!device) throw new ApiError('unauthenticated');
+    request.device = device;
+  };
+  const hostIdOf = (request: FastifyRequest) => deviceOf(request).hostId;
+
   const member =
     (minimum: MemberRole, { orSelf = false } = {}): Guard =>
     async (request) => {
@@ -150,6 +177,10 @@ export function createGuards(app: FastifyInstance, db: Db, accounts: AccountServ
   return {
     session,
     member,
+    /** For every route of a connector but `pair`. They share the limit. */
+    device: [deviceToken, limit(300, '1 minute', hostIdOf)],
+    /** After `device`. */
+    perHost: (max: number, timeWindow: string) => limit(max, timeWindow, hostIdOf),
     /** One counter per call, so each route that needs its own must call it. */
     perIp: (max: number, timeWindow: string) => limit(max, timeWindow, ipOf),
     /** After `session`. */
