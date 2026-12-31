@@ -3,6 +3,7 @@ import { type ClientRequest, get } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { purgeEvents } from '../../src/modules/events/purge.js';
 import {
   type Board,
   createBoard,
@@ -295,6 +296,33 @@ describeWithDatabase('the event stream', () => {
       }
       const oldest = await open(team.viewer, { base, query: '?after=5' });
       await oldest.until((s) => s.events.length === 5);
+    });
+
+    it('purges the oldest events of each organization, and only a prefix', async () => {
+      const [old, busy] = [await h.createOrg({ viewer: team.viewer }), await h.createOrg()];
+      await addSilently(10, old);
+      await addSilently(10, busy);
+      // The 6th is also old, but the 5th is not: deleting it would leave a gap.
+      await h.pool.query(
+        `update events set created_at = now() - interval '31 days'
+          where org_id = $1 and (cursor <= 4 or cursor = 6)`,
+        [old],
+      );
+      await purgeEvents(app.database.db, app.log, { days: 30, maxEvents: 7 });
+      const left = (orgId: string) =>
+        rowsOf(
+          h.pool,
+          `select min_cursor::int as min, last_cursor::int as last,
+                  (select array_agg(cursor::int order by cursor) from events e
+                    where e.org_id = c.org_id) as cursors
+             from org_event_cursors c where org_id = $1`,
+          [orgId],
+        );
+      expect(await left(old)).toEqual([{ min: 4, last: 10, cursors: [5, 6, 7, 8, 9, 10] }]);
+      expect(await left(busy)).toEqual([{ min: 3, last: 10, cursors: [4, 5, 6, 7, 8, 9, 10] }]);
+      const late = await open(team.viewer, { base: `/organizations/${old}`, query: '?after=3' });
+      await late.closed;
+      expect(late.blocks).toEqual([{ event: 'resync', data: '{}' }]);
     });
 
     it('refuses those who have no session or do not belong there', async () => {

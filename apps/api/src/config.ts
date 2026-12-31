@@ -15,6 +15,8 @@ export interface Config {
   trustedProxies: string[];
   /** Without a heartbeat for this long, a host is offline. */
   deviceOfflineAfterSeconds: number;
+  /** Older events are deleted. */
+  eventRetentionDays: number;
   /** The only host whose repositories can be registered. */
   githubHost: string;
   /** The secret of each webhook comes from it. Null: there are no webhooks. */
@@ -123,6 +125,15 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     problems.push('DEVICE_OFFLINE_AFTER_SECONDS must be a whole number from 30 to 3600.');
   }
 
+  const eventRetentionDays = Number(env['EVENT_RETENTION_DAYS'] || 30);
+  if (
+    !Number.isInteger(eventRetentionDays) ||
+    eventRetentionDays < 1 ||
+    eventRetentionDays > 3650
+  ) {
+    problems.push('EVENT_RETENTION_DAYS must be a whole number from 1 to 3650.');
+  }
+
   const githubHost = (env['GITHUB_HOST'] || 'github.com').toLowerCase();
   if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(githubHost)) {
     problems.push('GITHUB_HOST must be a host name with a dot, without scheme, port or path.');
@@ -146,6 +157,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     registrationMode: registrationMode as RegistrationMode,
     trustedProxies,
     deviceOfflineAfterSeconds,
+    eventRetentionDays,
     githubHost,
     githubWebhookKey,
     host: env['API_HOST'] || '127.0.0.1',

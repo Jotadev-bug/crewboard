@@ -133,9 +133,11 @@ export function connectorRoutes(
     return reply.status(204).send();
   });
 
-  app.post('/connector/inventory', { bodyLimit, onRequest: device }, async (request, reply) => {
-    const inventory = parseBody(InventoryRequestSchema, request.body);
-    const applied = await devices.inventory(deviceOf(request), inventory);
+  // With an agent working, a connector looks at each adapter every 2.5 seconds.
+  const inventory = { bodyLimit, onRequest: [...device, guards.perHost(60, '1 minute')] };
+  app.post('/connector/inventory', inventory, async (request, reply) => {
+    const body = parseBody(InventoryRequestSchema, request.body);
+    const applied = await devices.inventory(deviceOf(request), body);
     return send(reply, 200, InventoryResponseSchema, { schemaVersion, applied });
   });
 

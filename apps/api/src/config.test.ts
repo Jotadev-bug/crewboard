@@ -23,6 +23,7 @@ describe('loadConfig', () => {
       registrationMode: 'invite_only',
       trustedProxies: [],
       deviceOfflineAfterSeconds: 45,
+      eventRetentionDays: 30,
       githubHost: 'github.com',
       githubWebhookKey: null,
       host: '127.0.0.1',
@@ -82,6 +83,10 @@ describe('loadConfig', () => {
     ...['29', '3601', '45.5', 'soon'].map((value): [string, Record<string, string>] => [
       `DEVICE_OFFLINE_AFTER_SECONDS=${value}`,
       { ...local, DEVICE_OFFLINE_AFTER_SECONDS: value },
+    ]),
+    ...['0', '3651', '1.5', 'soon'].map((value): [string, Record<string, string>] => [
+      `EVENT_RETENTION_DAYS=${value}`,
+      { ...local, EVENT_RETENTION_DAYS: value },
     ]),
     ...['https://github.com', 'github.com/', 'git.example.test:8443', 'localhost', 'a b.c'].map(
       (value): [string, Record<string, string>] => [

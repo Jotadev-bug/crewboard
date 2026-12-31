@@ -1,6 +1,6 @@
-import { agentSessions, hostAdapters } from '@crewboard/database';
-import type { InventoryRequest, RuntimeSession } from '@crewboard/protocol';
-import { and, eq, inArray, or, sql } from 'drizzle-orm';
+import { agentSessions, hostAdapters, runs } from '@crewboard/database';
+import { type InventoryRequest, LIMITS, type RuntimeSession } from '@crewboard/protocol';
+import { and, asc, count, eq, inArray, isNull, notExists, notInArray, or, sql } from 'drizzle-orm';
 import type { Tx } from '../../database.js';
 import { ApiError } from '../../errors.js';
 import { type NewEvent, recordEvents } from '../events/record.js';
@@ -43,6 +43,57 @@ function sessionEvent(row: Row): NewEvent {
       observedAt: row.observedAt.toISOString(),
     },
   };
+}
+
+/**
+ * Keeps a host within `LIMITS.sessionsPerHost`. Never deletes what the inventory has just seen, nor
+ * a session with a task or a run. Returns the ones that were still listed: with omissions, nobody
+ * says that they are gone.
+ */
+async function forgetOldest(
+  tx: Tx,
+  { orgId, hostId, adapterType }: { orgId: string; hostId: string; adapterType: string },
+  seen: string[],
+): Promise<Row[]> {
+  const ofHost = and(eq(agentSessions.orgId, orgId), eq(agentSessions.hostId, hostId));
+  const [saved] = await tx.select({ total: count() }).from(agentSessions).where(ofHost);
+  const excess = (saved?.total ?? 0) - LIMITS.sessionsPerHost;
+  if (excess <= 0) return [];
+  const oldest = tx
+    .select({ id: agentSessions.id })
+    .from(agentSessions)
+    .where(
+      and(
+        ofHost,
+        isNull(agentSessions.taskId),
+        or(
+          eq(agentSessions.listed, false),
+          and(
+            eq(agentSessions.adapterType, adapterType),
+            notInArray(agentSessions.externalSessionId, seen),
+          ),
+        ),
+        notExists(
+          tx
+            .select({ id: runs.id })
+            .from(runs)
+            .where(
+              and(
+                eq(runs.orgId, agentSessions.orgId),
+                eq(runs.hostId, agentSessions.hostId),
+                eq(runs.agentSessionId, agentSessions.id),
+              ),
+            ),
+        ),
+      ),
+    )
+    .orderBy(asc(agentSessions.listed), asc(agentSessions.observedAt), asc(agentSessions.id))
+    .limit(excess);
+  const forgotten = await tx
+    .delete(agentSessions)
+    .where(and(ofHost, inArray(agentSessions.id, oldest)))
+    .returning();
+  return forgotten.filter((row) => row.listed).map((row) => ({ ...row, listed: false }));
 }
 
 /**
@@ -157,9 +208,14 @@ export async function applyInventory(
     changed.push(...unlisted);
   }
 
+  // Before forgetting any: it gives runs their session.
+  const followed = await followSessions(tx, { orgId, hostId, adapterType });
+  if (externalIds.some((id) => !before.has(id))) {
+    changed.push(...(await forgetOldest(tx, { orgId, hostId, adapterType }, externalIds)));
+  }
   await recordEvents(tx, orgId, { kind: 'host', id: hostId }, [
     ...changed.map(sessionEvent),
-    ...(await followSessions(tx, { orgId, hostId, adapterType })),
+    ...followed,
   ]);
   return true;
 }

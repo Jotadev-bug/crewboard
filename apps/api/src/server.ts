@@ -3,6 +3,7 @@ import { ConfigError, loadConfig } from './config.js';
 import { connect } from './database.js';
 import { serializeError } from './logging.js';
 import { EXPIRY_INTERVAL_MS, expireCommands } from './modules/runs/expiry.js';
+import { PURGE_INTERVAL_MS, purgeEvents } from './modules/events/purge.js';
 import { deleteExpired } from './modules/auth/sessions.js';
 
 /** Docker kills the process after 10 seconds. */
@@ -23,18 +24,33 @@ async function main(): Promise<void> {
   app.addHook('onClose', () => clearInterval(timer));
 
   // One round after another, never two at once.
-  let expiry: NodeJS.Timeout | undefined;
-  let closing = false;
-  const expire = async () => {
-    await expireCommands(db, app.log).catch((err: unknown) =>
-      app.log.error({ event: 'commands.expiry_failed', err }, 'commands not expired'),
-    );
-    if (!closing) expiry = setTimeout(() => void expire(), EXPIRY_INTERVAL_MS);
+  const repeat = (work: () => Promise<void>, everyMs: number) => {
+    let next: NodeJS.Timeout | undefined;
+    let closing = false;
+    app.addHook('preClose', async () => {
+      closing = true;
+      clearTimeout(next);
+    });
+    const round = async () => {
+      await work();
+      if (!closing) next = setTimeout(() => void round(), everyMs);
+    };
+    return round;
   };
-  app.addHook('preClose', async () => {
-    closing = true;
-    clearTimeout(expiry);
-  });
+  const expire = repeat(
+    () =>
+      expireCommands(db, app.log).catch((err: unknown) =>
+        app.log.error({ event: 'commands.expiry_failed', err }, 'commands not expired'),
+      ),
+    EXPIRY_INTERVAL_MS,
+  );
+  const purge = repeat(
+    () =>
+      purgeEvents(db, app.log, { days: config.eventRetentionDays }).catch((err: unknown) =>
+        app.log.error({ event: 'events.purge_failed', err }, 'events not purged'),
+      ),
+    PURGE_INTERVAL_MS,
+  );
 
   const stop = () => {
     // A query may outlive the request that started it. PostgreSQL undoes what was not committed.
@@ -50,6 +66,7 @@ async function main(): Promise<void> {
   }
   void cleanUp();
   void expire();
+  void purge();
 }
 
 main().catch((error: unknown) => {

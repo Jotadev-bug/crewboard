@@ -4,6 +4,8 @@ import { z } from 'zod';
 export const LIMITS = {
   sessionsPerInventory: 500,
   adaptersPerHost: 10,
+  /** Past them, the server forgets the oldest ones without a task or a run, first the unlisted. */
+  sessionsPerHost: 2_000,
   taskTitle: 200,
   taskInstructions: 20_000,
   message: 10_000,

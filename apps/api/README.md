@@ -74,7 +74,7 @@ En `modules/reviews/`. Decisiones en [ADR-012](../../docs/adr/ADR-012-git-refere
 - Un proyecto se bloquea con `lockProject`: `share` para trabajar con sus tareas; `no key update` para cambiarlo, tocar sus columnas o añadir tareas al tablero. Varias tareas se bloquean de una vez y por `id`.
 - `inTransaction` repite tras un interbloqueo sin decirlo. Una prueba de concurrencia debe contarlos con `countDeadlocks` (`test/integration/board.ts`).
 - `recordEvents` va al final de la transacción: bloquea el cursor de la organización.
-- Una lectura que ocupe una conexión mucho más tiempo que las demás, como el tablero, se limita también con `atOnce`.
+- Una lectura que ocupe una conexión mucho más tiempo que las demás, como el tablero, las sesiones o los runs, pasa por `slowReading`: 6 a la vez por persona entre todas. Para un tope propio, `atOnce`.
 - Un error que el cliente deba conocer es un `ApiError`. Los demás salen como 500 o 503 y se registran con `serializeError`. Nunca registres `error.message`: Drizzle incluye en él los parámetros.
 - `http.test.ts` recorre todas las rutas. Una sin sesión hay que añadirla a su lista `PUBLIC`.
 
@@ -87,6 +87,7 @@ En `modules/reviews/`. Decisiones en [ADR-012](../../docs/adr/ADR-012-git-refere
 - Usa sus propias conexiones: hasta 3, más la que escucha. Cada proceso de la API abre, por tanto, hasta 14 con las 10 del resto. A través de un pooler en modo transacción no se reciben avisos; los eventos llegan igual, en unos 1,5 s.
 - Por persona: 30 aperturas por minuto y 20 flujos a la vez. Pasados, 429.
 - A quien no lee a tiempo se le deja de escribir; si sigue así entre 15 y 30 s, se corta y al reconectar recupera lo que falta.
+- Los eventos con más de `EVENT_RETENTION_DAYS` días (30 por defecto, de 1 a 3650) se borran al arrancar y cada 10 minutos, siempre desde el más antiguo y avanzando `min_cursor` (`purge.ts`). También los que pasen del último millón de cada organización, para que un host no llene el disco. Un cursor anterior recibe `resync`.
 - El proxy no debe almacenar la respuesta ni cortarla antes de 60 s. La API ya envía `X-Accel-Buffering: no` y `no-transform`.
 - Un tipo de evento nuevo se añade primero a `DomainEventSchema`. Uno guardado que no lo cumpla se registra como `events.invalid` y el cliente recibe `resync`.
 

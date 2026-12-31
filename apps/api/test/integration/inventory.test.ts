@@ -127,6 +127,52 @@ describeWithDatabase('the inventory', () => {
     reply.body.error?.code,
   ];
 
+  it('cannot fill the disk: sessions without a task or a run are forgotten, and it has a limit', async () => {
+    const host = await createHost();
+    expect(await host.report(1, [session('linked')])).toEqual(APPLIED);
+    const projectId = await h.addRow('projects', { org_id: host.orgId, name: 'P' });
+    const columnId = await h.addRow('board_columns', {
+      org_id: host.orgId,
+      project_id: projectId,
+      name: 'Todo',
+      kind: 'Todo',
+      position: 1024,
+    });
+    const taskId = await h.addRow('tasks', {
+      org_id: host.orgId,
+      project_id: projectId,
+      column_id: columnId,
+      title: 'T',
+      position: 1024,
+    });
+    await h.pool.query('update agent_sessions set task_id = $1 where host_id = $2', [
+      taskId,
+      host.hostId,
+    ]);
+    // Always with an omission, so that the server never takes any of them as gone.
+    const omissions: InventoryRequest['inventory']['omissions'] = ['truncated'];
+    const perInventory = LIMITS.sessionsPerInventory;
+    const rounds = LIMITS.sessionsPerHost / perInventory + 1;
+    for (let n = 1; n <= rounds; n += 1) {
+      const observedAt = new Date(Date.parse(T0) + n * 1_000).toISOString();
+      const fresh = Array.from({ length: perInventory }, (_, i) =>
+        session(`${n}-${i}`, { observedAt }),
+      );
+      expect(await host.report(n + 1, fresh, { omissions })).toEqual(APPLIED);
+    }
+    const ids = (await host.sessions()).map(({ id }) => String(id));
+    expect(ids).toHaveLength(LIMITS.sessionsPerHost);
+    expect(ids).toContain('linked');
+    expect(ids.filter((id) => id.startsWith(`${rounds}-`))).toHaveLength(perInventory);
+    // The oldest is announced as no longer listed.
+    const gone = (await host.events()).filter(({ listed }) => listed === false);
+    expect(gone).toHaveLength(perInventory + 1);
+
+    for (let n = rounds + 1; n < 60; n += 1) await host.report(1, []);
+    expect(code(await host.report(1, []))).toEqual([429, 'rate_limited']);
+    expect((await host.register()).status).toBe(204);
+  });
+
   it('is saved with only the allowed fields, and announced', async () => {
     const host = await createHost();
     const leaky = { ...session('a', { branch: 'main' }), title: 'Private', cwd: '/home/ada' };
