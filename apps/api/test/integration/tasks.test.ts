@@ -169,6 +169,43 @@ describeWithDatabase('tasks', () => {
       expect((await readBoard(team, board)).tasks).toHaveLength(LIMITS.tasksPerBoard);
     });
 
+    it('gives the last place of the organization to only one, and its tasks can change hands', async () => {
+      const board = await setUp();
+      const other = await createBoard(team);
+      const [half, rest] = [board, other].map(({ column }) => column('Done')) as [string, string];
+      const seeded = LIMITS.tasksPerOrganization - 1;
+      const archived = { archived: true };
+      await seedTasks(h, team, board, half, Math.floor(seeded / 2), archived);
+      await seedTasks(h, team, other, rest, Math.ceil(seeded / 2), archived);
+      await h.pool.query('update tasks set assignee_user_id = $1 where org_id = $2', [
+        team.viewer.userId,
+        team.orgId,
+      ]);
+
+      // In different projects, so that their locks do not make one wait for the other.
+      const pause = await pauseOn(h.pool, 'tasks', 'insert');
+      const first = create(board, { assigneeUserId: team.viewer.userId });
+      await pause.reached();
+      const second = create(other, {}, team.admin);
+      await waitForLocks(h, 2);
+      await pause.release();
+      expect([outcomeOf(await first), outcomeOf(await second)]).toEqual([
+        [201, undefined],
+        [409, 'limit_reached'],
+      ]);
+
+      const removed = await team.admin.post(`${team.base}/members/${team.viewer.userId}/remove`, {
+        reassignTasksTo: team.owner.userId,
+      });
+      expect(removed.status).toBe(204);
+      const owners = await rowsOf(
+        h.pool,
+        'select assignee_user_id as id, count(*)::int as total from tasks where org_id = $1 group by 1',
+        [team.orgId],
+      );
+      expect(owners).toEqual([{ id: team.owner.userId, total: LIMITS.tasksPerOrganization }]);
+    }, 60_000);
+
     it('keeps the order of arrival of simultaneous ones', async () => {
       const board = await setUp();
       const replies = await Promise.all(Array.from({ length: 10 }, () => create(board, {})));

@@ -8,7 +8,10 @@ import { isAtLeast } from './roles.js';
 // Lock order of every transaction (ADR-002, point 7): user, organization, memberships by user_id,
 // invitations, project, columns by id, tasks by id, hosts, runs, commands, cursor.
 
-/** Serializes what counts or changes members and invitations. Does not block foreign keys. */
+/**
+ * Serializes whatever a limit of the organization counts, such as its members or its tasks. Does not
+ * block foreign keys.
+ */
 export async function lockOrganization(tx: Tx, orgId: string): Promise<void> {
   const rows = await tx
     .select({ id: organizations.id })

@@ -11,7 +11,7 @@ import { and, asc, count, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { type Db, inTransaction, type Queryable, type Tx } from '../../database.js';
 import { ApiError } from '../../errors.js';
 import { type NewEvent, recordEvents } from '../events/record.js';
-import { lockActor } from '../organizations/locks.js';
+import { lockActor, lockOrganization } from '../organizations/locks.js';
 import { columnsOf, lockProject } from '../projects/projects.js';
 import { type Place, placeAt, type Placed } from './position.js';
 
@@ -114,6 +114,12 @@ async function assertBoardHasRoom(tx: Tx, orgId: string, projectId: string): Pro
   if ((shown?.total ?? 0) >= LIMITS.tasksPerBoard) throw new ApiError('limit_reached');
 }
 
+/** Exact while the caller holds the organization. */
+async function assertOrganizationHasRoom(tx: Tx, orgId: string): Promise<void> {
+  const [existing] = await tx.select({ total: count() }).from(tasks).where(eq(tasks.orgId, orgId));
+  if ((existing?.total ?? 0) >= LIMITS.tasksPerOrganization) throw new ApiError('limit_reached');
+}
+
 /** Whoever creates a run (DEV-014) must lock its task first, or it could be archived meanwhile. */
 async function assertNoActiveRun(tx: Tx, orgId: string, taskId: string): Promise<void> {
   const active = await tx
@@ -166,6 +172,7 @@ export function createTaskService(db: Db) {
       const { title, description, priority, assigneeUserId } = input;
       return inTransaction(db, async (tx) => {
         const others = assigneeUserId ? [assigneeUserId] : [];
+        await lockOrganization(tx, orgId);
         const roles = await lockActor(tx, orgId, actorId, 'member', others);
         const project = await lockProject(tx, orgId, projectId, 'no key update');
         const columns = await columnsOf(tx, orgId, projectId);
@@ -175,6 +182,7 @@ export function createTaskService(db: Db) {
         if (!column) throw new ApiError('not_found');
         if (project.archivedAt) throw new ApiError('resource_archived');
         await assertBoardHasRoom(tx, orgId, projectId);
+        await assertOrganizationHasRoom(tx, orgId);
         if (column.kind !== 'Todo') throw new ApiError('invalid_transition');
         if (assigneeUserId && !roles.has(assigneeUserId)) {
           throw new ApiError('assignee_not_member');
