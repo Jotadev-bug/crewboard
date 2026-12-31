@@ -26,6 +26,7 @@ El 2026-12-31 se decidió dejar las revisiones de seguridad y las pasadas de QA 
 - El nombre de una rama creada por Orca puede llevar un nombre de usuario, y la rama se publica al servidor.
 - En modo `monitor` la API guarda las capabilities que declara el conector sin comprobar que `launch`, `sendMessage` y `cancel` vengan en `false`. Decidirlo antes de DEV-013 y DEV-014.
 - `pg` avisa de que la versión 9 dejará de leer `pgpass.conf`, del que depende el entorno local.
+- La web en vivo no se ha probado detrás de un proxy con HTTPS y HTTP/2. Con HTTP/1.1, unas 6 pestañas abiertas agotan las conexiones del navegador (ADR-004).
 - Apagado del servidor con SIGTERM en Linux.
 - La web solo se ha probado en Chromium: faltan Firefox, Safari, un móvil real y un lector de pantalla.
 
