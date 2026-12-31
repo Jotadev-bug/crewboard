@@ -4,7 +4,7 @@ import type { ClientBase, Pool } from 'pg';
 export type Queryable = Pick<ClientBase, 'query'> | Pick<Pool, 'query'>;
 export type Row = Record<string, unknown>;
 
-/** Hash of a new token, as stored in the token_hash columns. */
+/** Hash of a new secret, as stored in the token_hash and code_hash columns. */
 const tokenHash = () => createHash('sha256').update(randomUUID()).digest('hex');
 
 const inOneHour = () => new Date(Date.now() + 3_600_000);
@@ -27,6 +27,8 @@ export interface Org {
   /** Member of org. */
   user: string;
   email: string;
+  /** Member of org with a pairing code. */
+  colleague: string;
   /** Belongs to no organization. */
   outsider: string;
   slug: string;
@@ -35,6 +37,7 @@ export interface Org {
   /** Has a pending invitation. */
   invitedEmail: string;
   tokenHash: string;
+  codeHash: string;
   project: string;
   repository: string;
   remote: string;
@@ -115,6 +118,13 @@ export const validRow = {
     label: 'Test host',
     os: 'linux',
     connector_version: '0.0.0',
+    mode: 'monitor',
+  }),
+  pairing_codes: (o: Org) => ({
+    org_id: o.org,
+    user_id: o.user,
+    code_hash: tokenHash(),
+    expires_at: inOneHour(),
   }),
   host_credentials: (o: Org) => ({
     org_id: o.org,
@@ -208,6 +218,7 @@ export async function seedOrg(db: Queryable): Promise<Org> {
     sessionToken: randomUUID(),
     invitedEmail: `${randomUUID()}@example.test`,
     tokenHash: tokenHash(),
+    codeHash: tokenHash(),
     remote: `github.com/example/${randomUUID()}`,
     externalSession: randomUUID(),
     idempotencyKey: randomUUID(),
@@ -216,6 +227,7 @@ export async function seedOrg(db: Queryable): Promise<Org> {
     insert(db, table, { ...validRow[table](o), ...overrides });
 
   o.user = await add('users', { email: o.email });
+  o.colleague = await add('users');
   o.outsider = await add('users');
   await add('auth_sessions', { token: o.sessionToken });
   await add('auth_accounts', { user_id: o.user, account_id: o.user });
@@ -223,6 +235,7 @@ export async function seedOrg(db: Queryable): Promise<Org> {
   o.org = await add('organizations', { slug: o.slug });
   o.bareOrg = await add('organizations');
   await add('organization_members', { user_id: o.user, role: 'owner' });
+  await add('organization_members', { user_id: o.colleague });
   await add('invitations', { email: o.invitedEmail, token_hash: o.tokenHash });
   o.project = await add('projects');
   o.repository = await add('repositories', { canonical_remote: o.remote });
@@ -232,6 +245,7 @@ export async function seedOrg(db: Queryable): Promise<Org> {
   o.spareTask = await add('tasks', { position: 2048 });
   await add('task_comments');
   o.host = await add('hosts');
+  await add('pairing_codes', { user_id: o.colleague, code_hash: o.codeHash });
   await add('host_credentials', { token_hash: o.tokenHash });
   await add('host_repo_bindings', { repository_id: o.repository });
   await add('host_adapters', { adapter_type: 'mock' });

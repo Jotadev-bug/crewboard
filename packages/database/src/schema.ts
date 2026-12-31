@@ -4,6 +4,7 @@ import {
   type CommandKind,
   CommandKindSchema,
   COMMAND_STATES,
+  HostModeSchema,
   HostOsSchema,
   InventoryOmissionSchema,
   MEMBER_ROLES,
@@ -59,6 +60,7 @@ const updatedAt = () => timestamptz('updated_at').notNull().defaultNow();
 const optionsOf = <T extends string>(schema: { options: T[] }) => schema.options as [T, ...T[]];
 
 const COMMAND_KINDS = optionsOf(CommandKindSchema);
+const HOST_MODES = optionsOf(HostModeSchema);
 const HOST_SYSTEMS = optionsOf(HostOsSchema);
 const INVENTORY_OMISSIONS = optionsOf(InventoryOmissionSchema);
 const SESSION_KINDS = optionsOf(SessionKindSchema);
@@ -491,6 +493,8 @@ export const hosts = pgTable(
     label: text('label').notNull(),
     os: text('os', { enum: HOST_SYSTEMS }).notNull(),
     connectorVersion: text('connector_version').notNull(),
+    /** As last reported by the connector, only to display it. Null until the first heartbeat. */
+    mode: text('mode', { enum: HOST_MODES }),
     createdAt: createdAt(),
     /** Null until the first heartbeat. Offline is derived from it, not stored. */
     lastSeenAt: timestamptz('last_seen_at'),
@@ -511,6 +515,32 @@ export const hosts = pgTable(
     index('hosts_owner_idx').on(t.ownerUserId),
     index('hosts_last_seen_idx').on(t.orgId, t.lastSeenAt),
     check('hosts_os_check', oneOf(t.os, HOST_SYSTEMS)),
+    check('hosts_mode_check', oneOf(t.mode, HOST_MODES)),
+  ],
+);
+
+/** At most one per membership: asking for another code replaces it (ADR-010). */
+export const pairingCodes = pgTable(
+  'pairing_codes',
+  {
+    orgId: orgId(),
+    userId: uuid('user_id').notNull(),
+    /** SHA-256 of the code in lowercase hexadecimal, never the code. */
+    codeHash: text('code_hash').notNull(),
+    createdAt: createdAt(),
+    expiresAt: timestamptz('expires_at').notNull(),
+  },
+  (t) => [
+    primaryKey({ name: 'pairing_codes_pkey', columns: [t.orgId, t.userId] }),
+    // No cascade: removing a member without deleting their code fails instead of leaving it alive.
+    foreignKey({
+      name: 'pairing_codes_member_fkey',
+      columns: [t.orgId, t.userId],
+      foreignColumns: [organizationMembers.orgId, organizationMembers.userId],
+    }),
+    // Global: the code is looked up before the organization is known.
+    unique('pairing_codes_code_hash_key').on(t.codeHash),
+    check('pairing_codes_code_hash_check', matches(t.codeHash, SHA256_HEX)),
   ],
 );
 

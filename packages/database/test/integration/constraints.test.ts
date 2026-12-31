@@ -208,6 +208,13 @@ const violations: Record<string, Violation> = {
   hosts_org_fkey: ['hosts', () => ({ org_id: missing })],
   hosts_owner_fkey: ['hosts', () => ({ owner_user_id: missing })],
   hosts_os_check: ['hosts', () => ({ os: 'win32' })],
+  hosts_mode_check: ['hosts', () => ({ mode: 'admin' })],
+
+  pairing_codes_pkey: ['pairing_codes', (a) => ({ user_id: a.colleague })],
+  // A member, but of another organization.
+  pairing_codes_member_fkey: ['pairing_codes', (_, b) => ({ user_id: b.user })],
+  pairing_codes_code_hash_key: ['pairing_codes', (_, b) => ({ code_hash: b.codeHash })],
+  pairing_codes_code_hash_check: ['pairing_codes', () => ({ code_hash: 'ABCD-EFGH' })],
 
   host_credentials_host_fkey: ['host_credentials', (_, b) => ({ host_id: b.host })],
   host_credentials_token_hash_check: ['host_credentials', () => ({ token_hash: 'plain-token' })],
@@ -718,6 +725,19 @@ describeWithDatabase('constraints', () => {
         a.user,
       ]),
     ).rejects.toMatchObject({ constraint: 'tasks_assignee_fkey' });
+  });
+
+  it('rejects removing a member who still has a pairing code', async () => {
+    await expect(
+      client.query('delete from organization_members where org_id = $1 and user_id = $2', [
+        a.org,
+        a.colleague,
+      ]),
+    ).rejects.toMatchObject({ constraint: 'pairing_codes_member_fkey' });
+  });
+
+  it('accepts a host that has not reported its mode', async () => {
+    await add('hosts', { mode: null });
   });
 
   it.each(['hosts', 'tasks', 'runs', 'projects', 'organizations'])(

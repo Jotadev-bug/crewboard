@@ -49,6 +49,8 @@ Las migraciones pendientes se aplican en una sola transacción, así que no admi
   - `agent_sessions.metadata`: solo `kind`, `agentType`, `lastTurnOutcome`, `repositoryRef`, `workspaceRef` y `branch`, con los valores de `RuntimeSessionSchema`. Un campo nuevo allí exige una migración aquí.
   - Las pruebas de integración comparan todas estas reglas con sus esquemas de `protocol` (`CanonicalRemoteSchema`, `ReviewUrlSchema`…). Cambiar una regla en un solo lado las hace fallar.
 - **Tokens.** Las columnas `token_hash` guardan el SHA-256 en hexadecimal y minúsculas. Basta un hash rápido porque el token debe ser aleatorio, de 256 bits. El CHECK no distingue un hash de un token que también sea de 64 caracteres hexadecimales: genera los tokens en otro formato, como base64url o con prefijo.
+- **Códigos de emparejamiento.** Como máximo uno por membresía en `pairing_codes`: pedir otro sustituye la fila y canjearlo la borra ([ADR-010](../../docs/adr/ADR-010-device-pairing.md)). `code_hash` sigue la regla de `token_hash`, es decir, solo el SHA-256. Es único en toda la base porque se busca antes de conocer la organización. La caducidad la comprueba la API.
+- **Modo del host.** `hosts.mode` es lo último que informó el conector y solo sirve para mostrarlo: nulo hasta el primer heartbeat, y no autoriza nada.
 - **Transiciones y versión.** La base de datos limita los valores, no el paso de uno a otro. Las transiciones y el `WHERE version = …` corresponden a la API.
 - **Borrado.** Ninguna FK borra en cascada: borrar algo con historial falla.
 
@@ -59,7 +61,6 @@ Roles, prioridades y estados vienen de `packages/protocol`. El tipo de actor (`u
 | Qué                                                              | Dónde            |
 | ---------------------------------------------------------------- | ---------------- |
 | Crear la fila de `org_event_cursors` junto con cada organización | DEV-005          |
-| Códigos de emparejamiento                                        | DEV-009          |
 | `host_control_grants`                                            | DEV-013          |
 | Valores de `review_state` y `outcome`                            | DEV-017, DEV-019 |
 | Roles SQL separados para migrar y para la aplicación             | DEV-020          |
@@ -68,8 +69,8 @@ Roles, prioridades y estados vienen de `packages/protocol`. El tipo de actor (`u
 
 La base de datos no las impone.
 
-- **Expulsar a un miembro (DEV-005, DEV-009).** En una sola transacción: borrar la membresía, revocar sus hosts y credenciales, anular sus códigos de emparejamiento y anular los comandos en cola, tanto los de sus hosts como los que él pidió en hosts ajenos (`commands.requested_by`). Hoy borrar la membresía no toca nada de eso.
-- **Emparejar (DEV-009).** Bloquea la fila de membresía (`SELECT … FOR SHARE`) en la transacción que crea el host. Si no, una expulsión simultánea no vería el host nuevo.
+- **Expulsar a un miembro (DEV-005, DEV-009).** En una sola transacción: borrar la membresía, revocar sus hosts y credenciales, borrar su código de emparejamiento y anular los comandos en cola, tanto los de sus hosts como los que él pidió en hosts ajenos (`commands.requested_by`). El código se borra antes que la membresía; si queda, `pairing_codes_member_fkey` impide borrarla. De lo demás, la base de datos no avisa.
+- **Emparejar (DEV-009).** Canjea el código con un `DELETE … RETURNING` que exija `expires_at > now()`, en la transacción que crea el host. Bloquea en ella la fila de membresía (`SELECT … FOR SHARE`). Si no, una expulsión simultánea no vería el host nuevo.
 - **Autenticar un dispositivo (DEV-009).** En cada llamada, comprobar `hosts.revoked_at`, `host_credentials.revoked_at` y `host_credentials.expires_at`. Revocar el host no modifica sus credenciales.
 - **Reclamar un comando (DEV-014).** Cuando el host lo reclama, la API vuelve a comprobar que quien lo pidió sigue siendo miembro y conserva el permiso.
 - **Roles (DEV-005).** Proteger al último owner e impedir que un admin invite a alguien como owner.
