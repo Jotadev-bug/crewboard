@@ -20,6 +20,8 @@ El 2026-12-31 se decidió dejar las revisiones de seguridad y las pasadas de QA 
 - Dos pruebas de `apps/api/test/integration/database.test.ts` tienen márgenes de tiempo justos y fallan con la máquina cargada.
 - La web no se ha probado con HTTPS (cookie `__Host-`) ni detrás de un proxy inverso. En producción `/api` debe ir del proxy directo a la API: si pasa por la web, todos comparten el límite por IP y la cabecera `x-middleware-rewrite` enseña la dirección interna.
 - No hay registro sin invitación ni comentarios en la tarea desde la web.
+- Orca solo se ha observado con Claude en Windows: faltan Codex y otros agentes, subagentes activos, cancelar un chat, Linux, macOS y una segunda máquina. La skill `orca-adapter` aún dice que `working`, `blocked` y `waiting` no se han observado.
+- El nombre de una rama creada por Orca puede llevar un nombre de usuario, y la rama se publica al servidor.
 - Apagado del servidor con SIGTERM en Linux.
 - La web solo se ha probado en Chromium: faltan Firefox, Safari, un móvil real y un lector de pantalla.
 
