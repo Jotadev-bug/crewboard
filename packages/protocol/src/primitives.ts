@@ -33,6 +33,16 @@ export const LIMITS = {
   /** Archived ones too: removing a member writes all of theirs in one transaction. */
   tasksPerOrganization: 50_000,
   commentsPerPage: 100,
+  /** Repositories of a host where its owner allows remote orders. */
+  controlledRepositoriesPerHost: 50,
+  agentTypesPerRepository: 10,
+  /** One per person and repository. */
+  grantsPerHost: 1_000,
+  /** Not finished. Counted with the host locked. */
+  pendingCommandsPerHost: 20,
+  /** In one answer, newest first. */
+  runsPerTask: 50,
+  commandsPerRun: 50,
   /** HTTP body limit for every /connector route that needs a device token. `pair` uses the web one. */
   connectorBodyBytes: 1_048_576,
   /** HTTP body limit for every route used by the web, and for `/connector/pair`. */

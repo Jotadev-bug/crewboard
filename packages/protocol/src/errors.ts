@@ -42,11 +42,15 @@ export const ERROR_STATUS = {
   last_column_of_kind: 409,
   /** The only change allowed is `archived: false`, alone. */
   resource_archived: 409,
+  /** Nothing was requested: a machine that is not there does not get orders for later. */
+  host_offline: 409,
   /** One of the per-user, per-organization or per-project maximums in LIMITS. */
   limit_reached: 409,
   unsupported_capability: 422,
   invalid_transition: 422,
   assignee_not_member: 422,
+  /** Only a member who is not a viewer can receive a grant. */
+  grantee_not_member: 422,
   rate_limited: 429,
   internal_error: 500,
   unavailable: 503,

@@ -8,12 +8,30 @@ import {
   LocalRefSchema,
   TimestampSchema,
 } from './primitives.js';
-import { AdapterErrorCodeSchema } from './runtime.js';
+import { type AdapterCapabilities, AdapterErrorCodeSchema } from './runtime.js';
 import { CommandStateSchema } from './states.js';
 import { SchemaVersionSchema } from './version.js';
 
 /** Closed list. There is no shell or generic command, and there must never be one. */
 export const CommandKindSchema = z.enum(['launch_agent', 'send_message', 'cancel_agent']);
+
+/** What an adapter must announce for each command. */
+export const CAPABILITY_OF = {
+  launch_agent: 'launch',
+  send_message: 'sendMessage',
+  cancel_agent: 'cancel',
+} as const satisfies Record<z.infer<typeof CommandKindSchema>, keyof AdapterCapabilities>;
+
+// Times of a command (ADR-008). Only the clock of the server decides.
+
+/** From the request until a connector takes it. Later it is stale and nobody starts it. */
+export const COMMAND_TTL_SECONDS = 300;
+/** To check the local policy and report `executing`. */
+export const COMMAND_LEASE_SECONDS = 60;
+/** The connector stops waiting for the runtime after this long and reports `unknown`. */
+export const COMMAND_TIMEOUT_SECONDS = 60;
+/** The lease from the moment `executing` is accepted. Longer than the timeout, to report it. */
+export const EXECUTION_LEASE_SECONDS = 120;
 
 export const LaunchAgentPayloadSchema = z.object({
   runId: IdSchema,
@@ -65,6 +83,10 @@ export const CommandRejectionReasonSchema = z.enum([
   'agent_type_not_allowed',
   'concurrency_limit',
   'unsupported_capability',
+  /** Not configured on this host, or its runtime cannot be used now. */
+  'adapter_unavailable',
+  /** Messages and cancellations only reach sessions that this connector launched. */
+  'session_not_launched_here',
   /** Unknown kind or invalid payload. */
   'unsupported_command',
 ]);

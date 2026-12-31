@@ -1,5 +1,13 @@
 import { z } from 'zod';
-import { AdapterTypeSchema, IdSchema, LIMITS, nameText } from './primitives.js';
+import { CAPABILITY_OF, CommandKindSchema } from './commands.js';
+import {
+  AdapterTypeSchema,
+  AgentTypeSchema,
+  IdSchema,
+  LIMITS,
+  LocalRefSchema,
+  nameText,
+} from './primitives.js';
 import { AdapterAvailabilitySchema, SessionInventorySchema } from './runtime.js';
 import { SchemaVersionSchema } from './version.js';
 
@@ -77,17 +85,79 @@ export const AdapterStatusSchema = z.object({
   availability: AdapterAvailabilitySchema,
 });
 
-export const HeartbeatRequestSchema = z.object({
-  schemaVersion: SchemaVersionSchema,
-  connectorVersion: ConnectorVersionSchema,
-  mode: HostModeSchema,
-  adapters: z
-    .array(AdapterStatusSchema)
-    .max(LIMITS.adaptersPerHost)
-    .refine((list) => new Set(list.map((a) => a.adapterType)).size === list.length, {
-      message: 'adapterType must be unique within a heartbeat',
-    }),
-});
+/** At least one, without repeating. */
+export const CommandKindListSchema = z
+  .array(CommandKindSchema)
+  .min(1)
+  .max(CommandKindSchema.options.length)
+  .refine((kinds) => new Set(kinds).size === kinds.length, { message: 'kinds must be unique' });
+
+const agentTypesOnlyToLaunch = ({
+  allowed,
+  agentTypes,
+}: {
+  allowed: string[];
+  agentTypes: string[];
+}) => allowed.includes('launch_agent') === agentTypes.length > 0;
+
+const repositoryControl = {
+  repositoryRef: LocalRefSchema,
+  /** What the owner of the machine allows there. A copy to show: the connector decides. */
+  allowed: CommandKindListSchema,
+  /** Which agents can be launched. Empty if and only if launching is not allowed. */
+  agentTypes: z.array(AgentTypeSchema).max(LIMITS.agentTypesPerRepository),
+};
+
+/** The local policy of one repository (ADR-006). One that is not listed accepts no orders. */
+export const RepositoryControlSchema = z
+  .object(repositoryControl)
+  .refine(agentTypesOnlyToLaunch, { path: ['agentTypes'], message: 'must match allowed' });
+
+/** The same for the web, with what the person who asks can request there. */
+export const HostRepositoryControlSchema = z
+  .object({
+    ...repositoryControl,
+    /** `allowed` for the owner. For others, only what the owner also granted them. */
+    allowedToMe: z.array(CommandKindSchema).max(CommandKindSchema.options.length),
+  })
+  .refine(agentTypesOnlyToLaunch, { path: ['agentTypes'], message: 'must match allowed' });
+
+export const uniqueRepositories = (list: readonly { repositoryRef: string }[]): boolean =>
+  new Set(list.map(({ repositoryRef }) => repositoryRef)).size === list.length;
+
+export const HeartbeatRequestSchema = z
+  .object({
+    schemaVersion: SchemaVersionSchema,
+    connectorVersion: ConnectorVersionSchema,
+    mode: HostModeSchema,
+    adapters: z
+      .array(AdapterStatusSchema)
+      .max(LIMITS.adaptersPerHost)
+      .refine((list) => new Set(list.map((a) => a.adapterType)).size === list.length, {
+        message: 'adapterType must be unique within a heartbeat',
+      }),
+    /** Absent is the same as empty: nothing is allowed. */
+    control: z
+      .array(RepositoryControlSchema)
+      .max(LIMITS.controlledRepositoriesPerHost)
+      .refine(uniqueRepositories, { message: 'repositoryRef must be unique' })
+      .optional(),
+  })
+  // A host in monitor mode cannot announce that it does more than read.
+  .refine(({ mode, control }) => mode === 'control' || !control?.length, {
+    path: ['control'],
+    message: 'must be empty in monitor mode',
+  })
+  .refine(
+    ({ mode, adapters }) =>
+      mode === 'control' ||
+      adapters.every(
+        ({ availability }) =>
+          !availability.available ||
+          Object.values(CAPABILITY_OF).every((name) => !availability.capabilities[name]),
+      ),
+    { path: ['adapters'], message: 'capabilities must be read-only in monitor mode' },
+  );
 
 /**
  * Always a full snapshot of one adapter. `epoch` changes when the connector loses its counter, and
@@ -113,6 +183,8 @@ export type PairRequest = z.infer<typeof PairRequestSchema>;
 export type PairResponse = z.infer<typeof PairResponseSchema>;
 export type RotateTokenResponse = z.infer<typeof RotateTokenResponseSchema>;
 export type AdapterStatus = z.infer<typeof AdapterStatusSchema>;
+export type RepositoryControl = z.infer<typeof RepositoryControlSchema>;
+export type HostRepositoryControl = z.infer<typeof HostRepositoryControlSchema>;
 export type HeartbeatRequest = z.infer<typeof HeartbeatRequestSchema>;
 export type InventoryRequest = z.infer<typeof InventoryRequestSchema>;
 export type InventoryResponse = z.infer<typeof InventoryResponseSchema>;

@@ -52,6 +52,8 @@ export const DomainEventSchema = z.discriminatedUnion('type', [
     'host.status.changed',
     z.object({ status: HostStatusSchema, lastSeenAt: TimestampSchema.nullable() }),
   ),
+  /** Its mode, its local policy or who has grants on it. */
+  event('host.control.changed', z.object({})),
   event(
     'agent.session.updated',
     z.object({
