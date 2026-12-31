@@ -28,7 +28,7 @@ type Turn = Pick<RuntimeSession, 'state' | 'lastTurnOutcome'>;
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
 
 /** ADR-005, "Estados". */
-function toTurn({ state, mainAgent, programStatus }: Agent): Turn {
+function toTurn({ state, mainAgent, programStatus, prompt, hasLivePty }: Agent): Turn {
   const outcome = mainAgent?.outcome;
   switch (state) {
     case 'working':
@@ -48,7 +48,10 @@ function toTurn({ state, mainAgent, programStatus }: Agent): Turn {
   switch (outcome) {
     case undefined:
     case null:
-      return { state: 'done' };
+      if (prompt !== '' || !hasLivePty) return { state: 'done' };
+      // An open terminal without turns, or whose last one was interrupted. Orca can take seconds to
+      // notice that a turn has started, so the program has to agree.
+      return { state: !programStatus || programStatus.state === 'idle' ? 'idle' : 'unknown' };
     case 'success':
       return { state: 'done', lastTurnOutcome: 'succeeded' };
     case 'failure':

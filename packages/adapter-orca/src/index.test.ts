@@ -160,7 +160,7 @@ describe('commands', () => {
       {
         executable: EXECUTABLE,
         args: fixture('status-ready').meta.args,
-        limits: { timeoutMs: 5_000, maxOutputBytes },
+        limits: { timeoutMs: 10_000, maxOutputBytes },
       },
       {
         executable: EXECUTABLE,
@@ -316,12 +316,12 @@ describe('listSessions', () => {
     ['chat-blocked', LIVE_CHAT, 'waiting_input'],
     ['chat-waiting', LIVE_CHAT, 'waiting_input'],
     ['chat-process-died', LIVE_CHAT, 'unknown'],
-    ['terminal-new', LIVE_TERMINAL, 'done'],
+    ['terminal-new', LIVE_TERMINAL, 'idle'],
     ['terminal-working', LIVE_TERMINAL, 'working'],
     ['terminal-waiting', LIVE_TERMINAL, 'waiting_input'],
     ['terminal-done', LIVE_TERMINAL, 'done'],
     ['terminal-interrupted', LIVE_TERMINAL, 'unknown'],
-    ['terminal-interrupted-later', LIVE_TERMINAL, 'done'],
+    ['terminal-interrupted-later', LIVE_TERMINAL, 'idle'],
   ];
 
   it.each(LIVE_CASES)('maps the recorded agent: %s', async (name, repositories, state) => {
@@ -366,6 +366,25 @@ describe('listSessions', () => {
       expect(omissions).toEqual([]);
     },
   );
+
+  // `prompt` is empty until the first turn. Orca may take seconds to notice that one has started.
+  it.each<[string, object, string]>([
+    ['nothing else', {}, 'idle'],
+    ['an idle program', { programStatus: { state: 'idle' } }, 'idle'],
+    ['a program that is already working', { programStatus: { state: 'working' } }, 'unknown'],
+    ['a prompt', { prompt: 'Private' }, 'done'],
+    ['a prompt that is not text', { prompt: 7 }, 'done'],
+    ['no prompt field', { prompt: undefined }, 'done'],
+    ['no live terminal', { hasLivePty: undefined }, 'done'],
+    ['an odd live terminal', { hasLivePty: 'yes' }, 'done'],
+    ['an outcome', { mainAgent: { state: 'done', outcome: 'success' } }, 'done'],
+    ['another state', { state: 'waiting' }, 'waiting_input'],
+  ])('maps a terminal without turns, with %s', async (_, changes, expected) => {
+    const fresh = { mainAgent: { state: 'done' }, prompt: '', hasLivePty: true };
+    const { sessions, omissions } = await list(agents(agent({ ...fresh, ...changes })));
+    expect(sessions.map((s) => s.state)).toEqual([expected]);
+    expect(omissions).toEqual([]);
+  });
 
   // ADR-005, "Estados". `superseded`, `unconfirmed` and unknown states have not been captured.
   it.each<[string, string | undefined, string, string | undefined]>([

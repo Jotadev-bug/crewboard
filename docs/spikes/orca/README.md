@@ -64,12 +64,12 @@ Valores posibles de `state` según el código: `working`, `blocked`, `waiting`, 
 | `done` + `success` | `done` | Observado | `done` |
 | `done` + `failure` | (no prevista) | **Observado**: la hipótesis era incompleta | `failed` |
 | `done` + `cancellation` | (no prevista) | **Observado**, con `interrupted: true` | Decisión del arquitecto; mientras tanto `done` |
-| `done` sin `outcome` | (no prevista) | **Observado** | `done`, sin afirmar éxito |
+| `done` sin `outcome` | (no prevista) | **Observado** | `done`, sin afirmar éxito; `idle` en una terminal viva con `prompt` vacío |
 | `done` + `interruption` | (no prevista) | **Observado**: el proceso murió a mitad de turno | `unknown` |
 | `done` + `superseded`, `unconfirmed` | (no prevista) | No observado; existen en el código [F] | `unknown` |
 | Otro valor | `unknown` | No observado | `unknown` |
 
-`idle` no tiene equivalente en `state`. Existe en `activity.status` [F], que es presentación del escritorio y puede faltar; no conviene basar el mapeo en él.
+`idle` no tiene equivalente en `state`. Existe en `activity.status` [F], que es presentación del escritorio y puede faltar; no conviene basar el mapeo en él. El adaptador lo deduce de una terminal viva sin `prompt` ni `outcome` (ADR-005).
 
 ### Prueba con un agente en marcha
 
@@ -96,7 +96,7 @@ El 2026-12-31, con autorización del usuario: Orca 1.4.313 en Windows, Claude Co
 - **La rama puede llevar un nombre de usuario**: Orca crea las suyas con el prefijo `<usuario>/`.
 - `repo hide` no quita filas de `worktree ps`.
 - `terminal close --all` no detiene un chat.
-- Una llamada a `status` superó los 5 s de límite con la máquina cargada, y `worktree ps` llegó a 6,9 s con solo tres worktrees. El adaptador lo daría como `runtime_unreachable` y como una lectura lenta.
+- Una llamada a `status` superó los 5 s de límite con la máquina cargada, y `worktree ps` llegó a 6,9 s con solo tres worktrees. Por eso el límite de `status` pasó a 10 s.
 
 ### Trampas del inventario
 
@@ -165,7 +165,7 @@ node docs/spikes/orca/capture-fixtures.mjs <ruta-absoluta-al-ejecutable-de-orca>
 
 El script solo ejecuta lecturas, mantiene la salida en bruto en memoria y aborta ante un valor de enum o un mensaje de error que no esté en su lista. Un aborto significa revisar el valor a mano antes de permitirlo.
 
-Las capturas `worktree-ps-*` se hicieron con el mismo anonimizador y dos enums más, que el script todavía no incluye: `programStatus.state` (`working`, `idle`, `done`, `blocked`) y `programStatus.kind` (`permission`, `question`). Sin ellos, el script aborta si hay una terminal activa.
+Las capturas `worktree-ps-chat-*` y `worktree-ps-terminal-*` se hicieron con el mismo anonimizador, pero no las genera el script: exigen un agente en cada situación.
 
 ## Qué no se pudo probar
 
@@ -186,9 +186,6 @@ Para el arquitecto (`adapter-core`):
 2. Que `listSessions()` pueda declarar un inventario parcial (hosts omitidos, truncado). Hoy devuelve solo un array.
 3. Que `probe()` devuelva un motivo tipado de indisponibilidad en lugar de solo `available: boolean`.
 
-Las tres están aceptadas en ADR-005. De la prueba del 2026-12-31 salen dos más:
-
-4. Añadir a la tabla de estados de ADR-005 el `working` contradicho por `programStatus`, y pasar a "Observado" `working`, `blocked`, `waiting` e `interruption`.
-5. Decidir si `done` sin `outcome` y con `prompt` vacío debe ser `idle`. Hoy una terminal recién abierta se publica como `done`. Exige leer si `prompt` está vacío, sin sacarlo del adaptador.
+Las tres están aceptadas en ADR-005, que también recoge lo observado el 2026-12-31.
 
 Para cerrar el spike falta una segunda máquina.

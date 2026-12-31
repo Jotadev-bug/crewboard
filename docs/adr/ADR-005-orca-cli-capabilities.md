@@ -14,7 +14,7 @@ ADR-001 fija que Orca se usa sin modificar y a través de su CLI. El spike prob�
 - Orca lanza agentes con acceso total por defecto y la CLI no permite restringirlo.
 - No hay forma fiable de cancelar una sesión cualquiera.
 - Las respuestas traen rutas absolutas, prompts y mensajes.
-- `working`, `blocked` y `waiting` no se llegaron a observar.
+- `working`, `blocked` y `waiting` no se llegaron a observar entonces. Se capturaron el 2026-12-31, con agentes de Claude reales.
 
 El contrato de §7.3 no podía expresar varios de estos casos.
 
@@ -49,16 +49,24 @@ Se aceptan las tres propuestas del spike y se añaden cuatro cambios.
 
 | Orca (`state` + `outcome`) | `state` | `lastTurnOutcome` | Evidencia |
 |---|---|---|---|
-| `working` | `working` | – | Hipótesis |
-| `blocked`, `waiting` | `waiting_input` | – | Hipótesis |
+| `working` | `working` | – | Observado |
+| `working`, con el agente principal en `working` y `programStatus` en `idle` | `unknown` | – | Observado en terminal, tras una interrupción |
+| `blocked`, `waiting` | `waiting_input` | – | Observado |
 | `done` + `success` | `done` | `succeeded` | Observado |
 | `done` + `failure` | `failed` | `failed` | Observado |
 | `done` + `cancellation` | `done` | `cancelled` | Observado |
-| `done` sin `outcome` | `done` | – | Observado |
+| `done` sin `outcome`, en una terminal viva con `prompt` vacío | `idle` | – | Observado |
+| Lo mismo, con `programStatus` distinto de `idle` | `unknown` | – | Observado con `working`, mientras empieza el primer turno |
+| `done` sin `outcome`, en los demás casos | `done` | – | Observado |
+| `done` + `interruption` | `unknown` | – | Observado: el proceso murió a mitad de turno |
 | `done` + cualquier otro valor | `unknown` | – | En el código, no observado |
 | Otro `state` | `unknown` | – | No observado |
 
-**Por qué una cancelación es `done` + `cancelled`.** El turno acabó y la sesión sigue ahí, igual que en los demás `done`. No es un fallo: alguien la interrumpió, y pintarla como error daría una alarma falsa. Tampoco es `idle`, porque Orca no informa de eso. Añadir `cancelled` a `RuntimeState` mezclaría de nuevo estado y resultado.
+**Por qué una cancelación es `done` + `cancelled`.** El turno acabó y la sesión sigue ahí, igual que en los demás `done`. No es un fallo: alguien la interrumpió, y pintarla como error daría una alarma falsa. Tampoco es `idle`, que significa que no consta ningún turno. Añadir `cancelled` a `RuntimeState` mezclaría de nuevo estado y resultado.
+
+**Por qué `programStatus` puede contradecir a `state`.** Es lo que dice de sí mismo el programa de una terminal. Tras interrumpirlo, Orca mantiene `working` unos dos minutos aunque el programa ya esté en reposo. Se publica `unknown` porque las dos señales se contradicen. Con subagentes activos el agente principal figura en `done`, y la sesión sigue siendo `working`.
+
+**Límites de `idle`.** De `prompt` solo se mira si está vacío; su texto se descarta al validar. Una terminal interrumpida acaba dejando la misma fila que una recién abierta, así que también pasa a `idle` y la cancelación no consta. En terminal, un turno terminado con éxito tampoco trae `outcome`: es `done` sin resultado.
 
 `failed` solo admite resultado `failed` o ausente, y `done` no admite `failed`: el fallo tiene una única representación y el esquema rechaza el resto.
 
@@ -72,7 +80,7 @@ Se aceptan las tres propuestas del spike y se añaden cuatro cambios.
 4. **`workspaceRef`:** `ws-` y los 32 primeros caracteres hexadecimales del SHA-256 de `worktreeId`, que contiene la ruta.
 5. **`repositoryRef`:** el `local_ref` de la configuración cuya ruta coincide con la del worktree o su repositorio. Si no hay, la sesión se descarta en el adaptador, sin omisión.
 6. **Omisiones:** `truncated` si Orca lo dice; `hosts_omitted` si falta `local` en `hostScope.hostIds`; `invalid_sessions` si una fila no valida. Si no valida la respuesta entera, error `unexpected_response`. `invalid_sessions` y el límite de 500 solo cuentan filas de repositorios configurados o imposibles de atribuir. Un worktree enlazado con agentes cuyo principal no aparece se declara `unidentified_sessions` solo si falta en la lista el principal de algún repositorio configurado. Sin repositorios configurados no hay omisiones.
-7. **Proceso:** ejecutable con ruta absoluta local (en Windows, con letra de unidad) configurada por el dueño, `orca.exe` en Windows, argumentos separados, sin shell y sin `ORCA_*`, `CREWBOARD_*`, `ELECTRON_*`, `DATABASE_URL` ni `NODE_OPTIONS`. Límite de salida de 16 MB. Tiempo máximo de 5 s para `status` y 15 s para el inventario.
+7. **Proceso:** ejecutable con ruta absoluta local (en Windows, con letra de unidad) configurada por el dueño, `orca.exe` en Windows, argumentos separados, sin shell y sin `ORCA_*`, `CREWBOARD_*`, `ELECTRON_*`, `DATABASE_URL` ni `NODE_OPTIONS`. Límite de salida de 16 MB. Tiempo máximo de 10 s para `status` y 15 s para el inventario. `status` suele tardar 1 s, pero superó los 5 s con la máquina cargada; 10 s siguen por debajo del heartbeat de 15 s.
 8. **Errores:** se clasifican por `error.code`. Ni `error.message` ni la salida en bruto se registran o salen del adaptador.
 9. **Sondeo:** el intervalo de §8.4 se cuenta desde que termina la llamada anterior. Nunca hay dos a la vez.
 
@@ -107,12 +115,13 @@ Manda el esquema, no el número de versión. Una versión sin fixtures funciona 
 - A favor: el adaptador cubre F05 y F06 sin tocar conversaciones ni permisos.
 - En contra: F10 y F11 no estarán disponibles con Orca en v1. El usuario inicia el agente a mano y vincula la sesión.
 - En contra: sin título, varias sesiones del mismo agente en la misma rama son difíciles de distinguir.
-- En contra: con llamadas de hasta 4,6 s más 2–3 s de espera, el objetivo de detección de §2.3 (p95 ≤ 5 s) puede no cumplirse. DEV-010 lo mide; si falla, la primera opción es sondear `agent list` y usar `worktree ps` solo cuando algo cambie.
+- En contra: con llamadas de hasta 6,9 s más 2–3 s de espera, el objetivo de detección de §2.3 (p95 ≤ 5 s) puede no cumplirse. DEV-010 lo mide; si falla, la primera opción es sondear `agent list` y usar `worktree ps` solo cuando algo cambie.
 - En contra: `worktree ps` no lista los worktrees ocultos en la barra lateral de Orca ni lo avisa. Por eso la ausencia de una sesión nunca significa que haya terminado, tampoco con `omissions` vacío.
 - En contra: `worktree ps` puede seguir enviando `working` en filas sin evidencia reciente.
-- La mitad de la tabla de estados sigue siendo hipótesis hasta capturar `working`, `blocked` y `waiting`.
+- En contra: en terminal, el primer `working` puede llegar unos 5 s tarde, y un turno corto puede no verse.
+- Los estados solo se han observado con Claude en Windows. Con otros agentes, la tabla se apoya en el código de Orca.
 
-**Se revisa si** Orca ofrece permisos por lanzamiento, cancelación o eventos en su CLI, o si las capturas pendientes contradicen la tabla de estados.
+**Se revisa si** Orca ofrece permisos por lanzamiento, cancelación o eventos en su CLI, o si las capturas con otros agentes o sistemas contradicen la tabla de estados.
 
 ## Cómo se comprobará
 
@@ -121,4 +130,4 @@ Manda el esquema, no el número de versión. Una versión sin fixtures funciona 
 3. En DEV-010, una prueba fija en el entorno `ORCA_ENVIRONMENT` y comprueba que el proceso no lo recibe.
 4. En DEV-010, una prueba busca en registros e inventario las rutas y textos de los fixtures, y no encuentra ninguno.
 5. En DEV-010 se mide el retraso de detección con Orca real.
-6. Con autorización del usuario se capturan `working`, `blocked` y `waiting`, y se actualiza la columna de evidencia.
+6. Con autorización del usuario se capturan `working`, `blocked` y `waiting`, y se actualiza la columna de evidencia. Hecho el 2026-12-31 ([detalle](../spikes/orca/README.md#prueba-con-un-agente-en-marcha)).

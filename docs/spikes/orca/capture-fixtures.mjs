@@ -35,6 +35,8 @@ const ENUMS = {
   'mainAgent.state': AGENT_STATES,
   'mainAgent.outcome': OUTCOMES,
   'failure.error': ['rate_limit'],
+  'programStatus.state': ['working', 'idle', 'done', 'blocked'],
+  'programStatus.kind': ['permission', 'question'],
   'activity.status': LIST_STATUSES,
   'agents.kind': ['chat', 'terminal'],
   'agents.agent': AGENTS,

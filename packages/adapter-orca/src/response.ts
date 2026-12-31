@@ -64,6 +64,10 @@ export const AgentSchema = z.object({
     .nullish(),
   /** What a terminal program says about itself. Only a hint, so an odd one does not drop the row. */
   programStatus: z.object({ state: z.string() }).optional().catch(undefined),
+  /** Only whether it is empty, which means no turn yet. Any text is dropped here. */
+  prompt: z.literal('').optional().catch(undefined),
+  /** Only in terminals. */
+  hasLivePty: z.literal(true).optional().catch(undefined),
 });
 
 export type Agent = z.infer<typeof AgentSchema>;

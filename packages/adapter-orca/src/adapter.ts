@@ -38,7 +38,8 @@ export interface OrcaAdapterEnvironment {
 const MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const STATUS = {
   args: ['status', '--json'],
-  limits: { timeoutMs: 5_000, maxOutputBytes: MAX_OUTPUT_BYTES },
+  // It takes about 1 s, but more than 5 s has been seen on a busy machine.
+  limits: { timeoutMs: 10_000, maxOutputBytes: MAX_OUTPUT_BYTES },
 };
 const INVENTORY = {
   args: ['worktree', 'ps', '--limit', '10000', '--json'],
