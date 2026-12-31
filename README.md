@@ -2,7 +2,7 @@
 
 Kanban colaborativo, open source y self-hostable para equipos cuyos agentes de programación corren en máquinas distintas. Un servidor central coordina; un conector local en cada máquina ejecuta, con su propia política. Orca es la primera integración, no la única.
 
-> **Estado: experimental, fase 0.** Solo existe el esqueleto del monorepo. No hay Kanban, API, base de datos ni conector funcionales.
+> **Estado: experimental.** Hay Kanban web, API, base de datos y un conector que empareja y publica el inventario de agentes; aún no ejecuta comandos. Las revisiones de seguridad y QA están [pendientes](docs/pendiente-qa-seguridad.md): no lo uses con equipos reales.
 
 ## Arquitectura
 
@@ -24,7 +24,11 @@ El diseño completo está en [`PROJECT.md`](PROJECT.md).
 | `packages/database`                                     | Esquema y migraciones                                          |
 | `packages/adapter-core`, `adapter-orca`, `adapter-mock` | Contrato de runtime e implementaciones (`mock`: solo dev/test) |
 | `packages/ui`                                           | Componentes reutilizables                                      |
-| `infra/`                                                | Compose para desarrollo                                        |
+| `infra/`                                                | Compose de desarrollo y de producción                          |
+
+## Instalar en un servidor
+
+[Guía de self-hosting](docs/self-hosting/README.md): Docker Compose con proxy TLS, primera organización, conector, copia y restauración.
 
 ## Instalación para desarrollo
 
@@ -78,7 +82,7 @@ Más comandos del operador en [`apps/api/README.md`](apps/api/README.md).
 
 | Comando                             | Qué hace                                                                                             |
 | ----------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `pnpm check`                        | Formato, lint, tipos, tests y build                                                                  |
+| `pnpm check`                        | Formato, lint, tipos, tests, build y licencias                                                       |
 | `pnpm lint`                         | ESLint                                                                                               |
 | `pnpm format` / `pnpm format:check` | Prettier                                                                                             |
 | `pnpm typecheck`                    | TypeScript en todo el workspace                                                                      |

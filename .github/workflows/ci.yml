@@ -100,6 +100,49 @@ jobs:
       - run: pnpm db:migrate
       - run: pnpm test:integration
 
+  # The deployment of docs/self-hosting, with throwaway secrets, up to healthy and through a restore.
+  deploy:
+    name: images and production Compose
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      PUBLIC_BASE_URL: https://localhost
+      POSTGRES_PASSWORD: ci-only
+      AUTH_SECRET: ci-only-ci-only-ci-only-ci-only-ci-only
+      COMPOSE_FILE: infra/compose.prod.yaml
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker compose up -d --build --wait --wait-timeout 300
+      # The certificate is from Caddy's local authority, hence -k.
+      - name: Check the web and the API through the proxy
+        run: |
+          curl -fksS -o /dev/null https://localhost/login
+          test "$(curl -ksS -o /dev/null -w '%{http_code}' https://localhost/api/v1/me)" = 401
+          # /api must not pass through the web.
+          ! curl -ksSI https://localhost/api/v1/me | grep -i '^x-middleware'
+      - name: Create an organization as the operator
+        run: >
+          docker compose exec -T api node dist/operator-cli.js create-organization
+          --name CI --slug ci --owner-email owner@example.test > /dev/null
+      - name: Back up and restore, as in the guide
+        run: |
+          docker compose exec -T postgres pg_dump -U crewboard -d crewboard -Fc -f /tmp/crewboard.dump
+          docker compose cp postgres:/tmp/crewboard.dump ./crewboard.dump
+          docker compose stop reverse-proxy web api
+          docker compose cp ./crewboard.dump postgres:/tmp/restore.dump
+          docker compose exec -T postgres dropdb -U crewboard --force crewboard
+          docker compose exec -T postgres createdb -U crewboard crewboard
+          docker compose exec -T postgres pg_restore -U crewboard -d crewboard --exit-on-error /tmp/restore.dump
+          docker compose run --rm -T migrator
+          docker compose run --rm -T api node dist/operator-cli.js revoke-all-sessions
+          docker compose run --rm -T api node dist/operator-cli.js revoke-all-hosts
+          docker compose up -d --wait --wait-timeout 180
+          curl -fksS -o /dev/null https://localhost/login
+      - if: failure()
+        run: docker compose logs --no-color
+
   secrets:
     name: secret scan
     runs-on: ubuntu-24.04

@@ -1,0 +1,145 @@
+# Production deployment. From the repository root (guide: docs/self-hosting/README.md):
+#   docker compose --env-file .env.production -f infra/compose.prod.yaml up -d --build --wait
+name: crewboard-prod
+
+x-service: &service
+  restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: '5'
+
+x-api-image: &api-image
+  image: crewboard-api:${CREWBOARD_VERSION:-0.0.0}
+  build:
+    context: ..
+    dockerfile: infra/Dockerfile
+    target: api
+
+x-database-url: &database-url postgresql://crewboard:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/crewboard
+
+services:
+  postgres:
+    <<: *service
+    image: postgres:18.7-alpine3.25
+    environment:
+      POSTGRES_USER: crewboard
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: crewboard
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    networks: [data]
+    healthcheck:
+      # Over TCP: during the first start the temporary server only listens on the socket.
+      test: ['CMD', 'pg_isready', '-h', '127.0.0.1', '-U', 'crewboard', '-d', 'crewboard']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # One shot, before the API serves. It exits with an error if a migration fails.
+  migrator:
+    <<: [*service, *api-image]
+    restart: 'no'
+    command: ['node', 'node_modules/@crewboard/database/dist/migrate-cli.js']
+    environment:
+      DATABASE_URL: *database-url
+    networks: [data]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: [*service, *api-image]
+    environment:
+      DATABASE_URL: *database-url
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?set PUBLIC_BASE_URL}
+      AUTH_SECRET: ${AUTH_SECRET:?set AUTH_SECRET}
+      # Only the reverse proxy may say who the client is.
+      TRUSTED_PROXIES: ${CREWBOARD_NETWORK_PREFIX:-172.30.250}.2
+      REGISTRATION_MODE: ${REGISTRATION_MODE:-invite_only}
+      DEVICE_OFFLINE_AFTER_SECONDS: ${DEVICE_OFFLINE_AFTER_SECONDS:-45}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    networks: [data, edge]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrator:
+        condition: service_completed_successfully
+    healthcheck:
+      # The API has no health route: an answer of its own, even 401, means it is serving.
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3001/api/v1/me').then((r)=>process.exit(r.status<500?0:1),()=>process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+  web:
+    <<: *service
+    image: crewboard-web:${CREWBOARD_VERSION:-0.0.0}
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile
+      target: web
+    networks: [edge]
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/login').then((r)=>process.exit(r.ok?0:1),()=>process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+  reverse-proxy:
+    <<: *service
+    image: caddy:2.11.9-alpine
+    environment:
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?set PUBLIC_BASE_URL}
+    ports:
+      - '${HTTP_PORT:-80}:80'
+      - '${HTTPS_PORT:-443}:443'
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # Certificates and their keys.
+      - caddy-data:/data
+      - caddy-config:/config
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    networks:
+      edge:
+        ipv4_address: ${CREWBOARD_NETWORK_PREFIX:-172.30.250}.2
+    depends_on:
+      api:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:2019/config/']
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+networks:
+  # The database has no way out and the proxy and the web cannot reach it.
+  data:
+    internal: true
+  edge:
+    ipam:
+      config:
+        - subnet: ${CREWBOARD_NETWORK_PREFIX:-172.30.250}.0/24
+          # Automatic addresses come from the upper half, so none takes the one of the proxy.
+          ip_range: ${CREWBOARD_NETWORK_PREFIX:-172.30.250}.128/25
+
+volumes:
+  postgres-data:
+  caddy-data:
+  caddy-config:

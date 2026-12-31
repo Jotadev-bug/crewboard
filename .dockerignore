@@ -1,0 +1,19 @@
+# Build context of infra/Dockerfile. Secrets and local artifacts never enter an image.
+.git
+.github
+.claude
+.remember
+**/node_modules
+**/.next
+**/.turbo
+**/dist
+**/coverage
+**/playwright-report
+**/test-results
+**/*.tsbuildinfo
+**/*.log
+**/*.db
+**/*.sqlite
+**/.env
+**/.env.*
+**/*.dump

@@ -1,0 +1,18 @@
+# The only service with published ports. An https address gets its certificate on its own; for
+# localhost it is signed by Caddy's local authority.
+{$PUBLIC_BASE_URL} {
+	header Strict-Transport-Security "max-age=31536000"
+
+	# Straight to the API, never through the web (ADR-002): otherwise everyone would share the rate
+	# limit of one address.
+	handle /api/* {
+		reverse_proxy api:3001 {
+			# No buffering: the event stream (SSE) must arrive as it is written.
+			flush_interval -1
+		}
+	}
+
+	handle {
+		reverse_proxy web:3000
+	}
+}

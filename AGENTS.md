@@ -108,6 +108,8 @@ Desde la raíz. Requieren Node 24+ (referencia en `.node-version`) y pnpm 10.26.
 
 `infra/compose.yaml` probado en Windows (2026-12-26).
 
+El despliegue de producción (`infra/compose.prod.yaml`, `docker compose --env-file .env.production -f infra/compose.prod.yaml up -d --build --wait`) está descrito en `docs/self-hosting/`; lo verifica el job `deploy` de la CI.
+
 La API arranca con `pnpm --filter @crewboard/api start`, después del build; sus variables y los comandos del operador están en `apps/api/README.md`.
 
 `pnpm db:migrate` aplica las migraciones y `pnpm test:integration` prueba la base de datos y la API contra PostgreSQL. Ambos usan la variable `DATABASE_URL` del entorno (en local, `postgresql://crewboard@localhost:5432/crewboard_test`); sin ella, las pruebas de integración se omiten.
