@@ -233,7 +233,16 @@ describe('publishing', () => {
     mock.update({ unavailable: 'not_installed' });
     const before = inventories().length;
     const { stop: stopAgain } = run();
-    await until(() => expect(inventories().length).toBeGreaterThan(before));
+    // Not by counting requests: a late one of the first run would pass for the delivery of this one.
+    await until(() => {
+      const saved = openStore(folder);
+      try {
+        expect(saved.last(HOST_ID, 'mock')?.delivered).toBe(true);
+      } finally {
+        saved.close();
+      }
+    });
+    expect(inventories().length).toBeGreaterThan(before);
     await aWhile();
     const delivered = inventories().length;
     await aWhile();
