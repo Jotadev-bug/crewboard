@@ -128,7 +128,7 @@ jobs:
       - name: Create an organization as the operator
         run: >
           docker compose exec -T api node dist/operator-cli.js create-organization
-          --name CI --slug ci --owner-email owner@example.test > /dev/null
+          --name CI --slug ci-org --owner-email owner@example.test > /dev/null
       - name: Back up and restore, as in the guide
         run: |
           docker compose exec -T postgres pg_dump -U crewboard -d crewboard -Fc -f /tmp/crewboard.dump
