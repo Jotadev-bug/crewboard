@@ -62,6 +62,8 @@ Si algo falla, `docker compose --env-file .env.production -f infra/compose.prod.
 | `DEVICE_OFFLINE_AFTER_SECONDS` | no          | `45`          | Sin latido en ese tiempo, un host figura offline (30–3600)         |
 | `LOG_LEVEL`                    | no          | `info`        | `fatal`, `error`, `warn`, `info`, `debug`, `trace` o `silent`      |
 | `HTTP_PORT` / `HTTPS_PORT`     | no          | `80` / `443`  | Puertos del servidor anfitrión                                     |
+| `GITHUB_HOST`                  | no          | `github.com`  | Host de los repositorios que envían el webhook                     |
+| `GITHUB_WEBHOOK_KEY`           | no          | vacío         | Clave del webhook de GitHub; sin ella, desactivado                 |
 | `CREWBOARD_NETWORK_PREFIX`     | no          | `172.30.250`  | Red interna `/24`; la `.2` es el proxy, el único en que confía la API |
 
 Si pones otro proxy o un CDN delante de Caddy, todos los clientes compartirán su límite de peticiones hasta que configures en Caddy los `trusted_proxies` de ese servicio.
