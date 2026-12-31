@@ -29,7 +29,7 @@ La fuente de verdad del diseño es `PROJECT.md` (62 KB). **No lo leas entero**: 
 
 Fases 1–2. Hecho: monorepo y CI (DEV-001), spike de Orca (DEV-002), protocolo y contrato de adaptadores (DEV-003), esquema PostgreSQL (DEV-004), ADR-002 y DTOs REST, el adaptador Orca de solo lectura (parte de DEV-010), el Kanban web (DEV-007) conectado a la API, con entrada, invitaciones y miembros actualizado en vivo por SSE y con la página de equipos conectados, la API de cuentas, sesiones, invitaciones y miembros (DEV-005) y la API de proyectos, columnas, tareas y comentarios (DEV-006), el flujo de eventos SSE de la API (DEV-008) y el emparejamiento de dispositivos en la API (ADR-010, DEV-009). El adaptador Orca está comprobado contra un Orca con un agente real (Claude en Windows; ADR-005). `apps/connector` empareja, envía latidos y revoca (`apps/connector/README.md`); envía el inventario de los repositorios elegidos y lo conserva en SQLite (DEV-010). Decisiones en `docs/adr/`. Los comandos disponibles están al final de este archivo.
 
-Siguiente: ver sesiones en el tablero y vincularlas a tareas (DEV-011). Las revisiones de seguridad y QA quedan para el final: `docs/pendiente-qa-seguridad.md`.
+El tablero muestra el agente de cada tarea y permite vincularlo (DEV-011). Siguiente: política local, órdenes y runs (DEV-012 a 014). Las revisiones de seguridad y QA quedan para el final: `docs/pendiente-qa-seguridad.md`.
 
 ## Invariantes
 
