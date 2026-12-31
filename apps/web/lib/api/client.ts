@@ -88,6 +88,12 @@ export interface CrewboardApi {
     body: DeleteColumnRequest,
   ): Promise<ProjectResponse>;
 
+  /**
+   * Changes of the organization since that cursor or, without it, from now on. Null if this
+   * implementation has none. Only LiveUpdates uses it.
+   */
+  openEvents(orgId: string, after?: string): EventSource | null;
+
   getBoard(orgId: string, projectId: string, signal?: AbortSignal): Promise<BoardSnapshot>;
   getTask(orgId: string, taskId: string, signal?: AbortSignal): Promise<TaskResponse>;
   createTask(orgId: string, projectId: string, body: CreateTaskRequest): Promise<TaskResponse>;

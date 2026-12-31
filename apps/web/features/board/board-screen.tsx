@@ -4,6 +4,7 @@ import type { Organization } from '@crewboard/protocol';
 import { Sheet } from '@crewboard/ui';
 import { type ReactNode, useEffect, useState } from 'react';
 import { isSignedOut } from '../../lib/api/errors';
+import { useFollow } from '../../lib/api/live';
 import {
   queryProblem,
   useBoard,
@@ -42,6 +43,7 @@ export function BoardScreen({ slug, projectId }: BoardScreenProps) {
 function Workspace({ organization, projectId }: { organization: Organization; projectId: string }) {
   const { id: orgId, slug } = organization;
   const board = useBoard(orgId, projectId);
+  useFollow(orgId, board.data?.cursor ?? null);
   const settled = !board.isPending;
   const projects = useProjects(orgId, settled);
   const members = useMembers(orgId, settled);

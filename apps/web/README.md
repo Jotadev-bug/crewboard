@@ -25,5 +25,6 @@ Con una base de datos vacía no hay ninguna cuenta: el operador crea la organiza
 - Las páginas solo conocen la interfaz `CrewboardApi` (`lib/api/client.ts`), con dos implementaciones: `HttpApi` y `MemoryApi` (la demo, que se centra en el tablero). Ambas validan las respuestas.
 - `ApiError` es una respuesta de la API. `NoResponseError` significa que no se sabe qué pasó: tras un cambio se muestra "Requiere reconciliación" y se recarga; nunca se repite solo. Las lecturas sí se reintentan, respetando `Retry-After`.
 - Si la sesión termina con datos en pantalla, se conservan y se ofrece entrar en otra pestaña. Si no hay nada que perder, lleva a `/login` y vuelve. Si entra otra persona, se olvida todo lo anterior.
+- El flujo de eventos (`lib/api/live-updates.ts`) es uno por pestaña y organización. Un evento solo invalida consultas. Si se cae más de 5 s, los datos se marcan como antiguos. La demo no tiene eventos.
 - Los tokens de `/invite#…` y `/reset#…` se quitan de la barra de direcciones y solo quedan en memoria: al recargar hay que volver a abrir el enlace.
 - `lib/roles.ts` solo evita ofrecer lo que la API va a rechazar. Quien decide es la API.

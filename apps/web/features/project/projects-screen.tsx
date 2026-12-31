@@ -12,6 +12,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { useApi } from '../../lib/api/context';
+import { useFollow } from '../../lib/api/live';
 import { queryKeys, useProjects } from '../../lib/api/queries';
 import { canManageProjects } from '../../lib/roles';
 import { boardPath, paths } from '../../lib/routes';
@@ -36,6 +37,7 @@ export function ProjectsScreen({ slug }: { slug: string }) {
 
 function Projects({ organization }: { organization: Organization }) {
   const { id: orgId, slug, role } = organization;
+  useFollow(orgId);
   const projects = useProjects(orgId, true);
   const [creating, setCreating] = useState(false);
   const manages = canManageProjects(role);

@@ -8,6 +8,7 @@ import { useRouter } from 'next/navigation';
 import { type ReactNode, useEffect, useRef } from 'react';
 import { useResetSession } from '../../lib/api/context';
 import { ApiError, hasCode, isSignedOut, isTemporary, isUncertain } from '../../lib/api/errors';
+import { useLive } from '../../lib/api/live';
 import { queryProblem, useConnectionLost, useMe } from '../../lib/api/queries';
 import { loginPath, paths } from '../../lib/routes';
 import { text } from '../../lib/text';
@@ -119,8 +120,16 @@ export const Loading = () => (
 );
 
 export function RetryButton({ query }: { query: UseQueryResult<unknown> }) {
+  const live = useLive();
   return (
-    <Button onClick={() => void query.refetch({ cancelRefetch: true })}>{text.error.retry}</Button>
+    <Button
+      onClick={() => {
+        live?.retry();
+        void query.refetch({ cancelRefetch: true });
+      }}
+    >
+      {text.error.retry}
+    </Button>
   );
 }
 

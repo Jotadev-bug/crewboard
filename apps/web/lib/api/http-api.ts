@@ -91,6 +91,11 @@ export class HttpApi implements CrewboardApi {
       body,
     );
 
+  openEvents: CrewboardApi['openEvents'] = (orgId, after) =>
+    new EventSource(
+      `/api/v1${path`/organizations/${orgId}/events`}${after ? `?after=${encodeURIComponent(after)}` : ''}`,
+    );
+
   getBoard: CrewboardApi['getBoard'] = async (orgId, projectId, signal) =>
     get(path`/organizations/${orgId}/projects/${projectId}/board`, BoardSnapshotSchema, signal);
   getTask: CrewboardApi['getTask'] = async (orgId, taskId, signal) =>

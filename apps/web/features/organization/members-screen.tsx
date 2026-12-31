@@ -3,6 +3,7 @@
 import type { Member, Organization } from '@crewboard/protocol';
 import { Button } from '@crewboard/ui';
 import { useState } from 'react';
+import { useFollow } from '../../lib/api/live';
 import { useMe, useMembers } from '../../lib/api/queries';
 import { assignableRoles, canInvite } from '../../lib/roles';
 import { text } from '../../lib/text';
@@ -27,6 +28,7 @@ export function MembersScreen({ slug }: { slug: string }) {
 }
 
 function Members({ organization }: { organization: Organization }) {
+  useFollow(organization.id);
   const members = useMembers(organization.id);
   const me = useMe();
   const [openId, setOpenId] = useState<string | null>(null);

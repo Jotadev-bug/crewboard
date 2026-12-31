@@ -4,6 +4,7 @@ import { onlineManager, useQuery, type UseQueryResult } from '@tanstack/react-qu
 import { useState, useSyncExternalStore } from 'react';
 import { useApi } from './context';
 import { isTemporary } from './errors';
+import { useLiveLost } from './live';
 import { queryKeys } from './query-keys';
 
 export { queryKeys };
@@ -35,8 +36,8 @@ export function useBoard(orgId: string, projectId: string) {
 }
 
 /**
- * Projects and members load after the board, whose cursor only covers what is read later (rest.md,
- * loading order). It does not matter until DEV-008 opens the event stream, but then it does.
+ * Beside a board, projects and members load after it: the event stream starts at its cursor, which
+ * only covers what is read later (rest.md, loading order).
  */
 export function useProjects(orgId: string, enabled: boolean) {
   const api = useApi();
@@ -80,8 +81,12 @@ export function useTask(orgId: string, taskId: string) {
 export const queryProblem = (query: UseQueryResult<unknown>): Error | null =>
   query.error ?? query.failureReason;
 
-/** True from the first failure until data arrives again, also between retries. */
+/**
+ * True from the first failure until data arrives again, also between retries. Also while the event
+ * stream is down, because then nobody says that something has changed.
+ */
 export function useConnectionLost(query: UseQueryResult<unknown>): boolean {
+  const live = useLiveLost();
   const online = useSyncExternalStore(
     (listener) => onlineManager.subscribe(listener),
     () => onlineManager.isOnline(),
@@ -95,5 +100,5 @@ export function useConnectionLost(query: UseQueryResult<unknown>): boolean {
   if (lost !== state.lost || state.loadedAt !== query.dataUpdatedAt) {
     setState({ lost, loadedAt: query.dataUpdatedAt });
   }
-  return lost || !online;
+  return lost || live || !online;
 }

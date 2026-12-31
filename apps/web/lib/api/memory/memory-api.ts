@@ -74,6 +74,8 @@ export class MemoryApi implements CrewboardApi {
     });
   }
 
+  openEvents = () => null;
+
   // The demo is about the board. The rest is only in the API, and the page says so.
   register = notSimulated;
   signIn = notSimulated;

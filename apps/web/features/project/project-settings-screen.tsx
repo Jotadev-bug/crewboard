@@ -20,6 +20,7 @@ import Link from 'next/link';
 import { type ReactNode, useState } from 'react';
 import type { CrewboardApi } from '../../lib/api/client';
 import { useApi } from '../../lib/api/context';
+import { useFollow } from '../../lib/api/live';
 import { queryKeys, queryProblem, useBoard } from '../../lib/api/queries';
 import { canManageProjects } from '../../lib/roles';
 import { boardPath } from '../../lib/routes';
@@ -96,6 +97,7 @@ type ProjectChange = ReturnType<typeof useProjectChange>;
 function Settings({ organization, projectId }: { organization: Organization; projectId: string }) {
   // The only answer that has the columns.
   const board = useBoard(organization.id, projectId);
+  useFollow(organization.id, board.data?.cursor ?? null);
   const problem = queryProblem(board);
   if (problem && (!board.data || !keepsData(problem))) {
     return (
