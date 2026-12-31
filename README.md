@@ -2,7 +2,7 @@
 
 Kanban colaborativo, open source y self-hostable para equipos cuyos agentes de programación corren en máquinas distintas. Un servidor central coordina; un conector local en cada máquina ejecuta, con su propia política. Orca es la primera integración, no la única.
 
-> **Estado: experimental.** Hay Kanban web, API, base de datos y un conector que empareja y publica el inventario de agentes; aún no ejecuta comandos. Las revisiones de seguridad y QA están [pendientes](docs/pendiente-qa-seguridad.md): no lo uses con equipos reales.
+> **Estado: experimental.** Funcionan el Kanban web, la API, la base de datos y el conector, que empareja, publica el inventario de agentes y, con `start --control`, ejecuta órdenes; con Orca no puede lanzar agentes (ADR-005). Se ha probado [en una sola máquina y con agentes simulados](docs/qa/informe-final.md), no con dos máquinas ni con GitHub real, y las correcciones de seguridad no se han vuelto a revisar ([pendientes](docs/pendiente-qa-seguridad.md)): no lo uses todavía con equipos reales.
 
 ## Arquitectura
 
