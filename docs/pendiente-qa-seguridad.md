@@ -43,6 +43,7 @@ El 2026-12-31 se decidió dejar las revisiones de seguridad y las pasadas de QA 
 - En cada lanzamiento normal aparece unos segundos el aviso «Requiere reconciliación», porque así lo pide el contrato: revisarlo en DEV-015.
 - `orca agent send` podría enviar mensajes a un chat abierto, pero no está activado: ADR-006 solo permite mensajes a sesiones lanzadas por el conector. El texto iría en la línea de comandos, visible para otros procesos. Falta anotarlo en ADR-005.
 - Despliegue (tras la revisión de seguridad): quien solo tenga IPv6 no puede conectar; `crewboard` sigue siendo superusuario para copias y roles; la API puede insertar auditoría falsa porque necesita `INSERT`; sin RLS (PROJECT.md §13.5).
+- Revisión de seguridad, aceptado por ahora: la CSP de la web permite `script-src 'unsafe-inline'` (usar nonce obligaría a generar las páginas en cada petición). No se encontró ningún XSS.
 - Apagado del servidor con SIGTERM en Linux.
 - La web solo se ha probado en Chromium: faltan Firefox, Safari, un móvil real y un lector de pantalla.
 
