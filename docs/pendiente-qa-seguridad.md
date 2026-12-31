@@ -18,6 +18,7 @@ El 2026-12-31 se decidió dejar las revisiones de seguridad y las pasadas de QA 
 | DEV-013 y 014 (conector y API, migración 0005) | Política local, concesiones, runs, órdenes, recibos y vencimiento sin revisión; la web tampoco; con el conector real no se probó indicar la sesión ni el conflicto de versión |
 | DEV-017 y 018 (API, migración 0006) | Referencias Git, revisión humana y webhook sin sesión sin revisión; nunca probado con entregas reales de GitHub |
 | DEV-015 y 016 (conector) | Lanzamiento y mensajería sin revisión; solo con el adaptador simulado |
+| DEV-015 a 018 (web) | Sin revisión; ADR-012 pide una entrega real de GitHub y su reenvío antes de dar DEV-018 por terminado (hace falta una URL pública) |
 | Web conectada a la API | Sin revisión; las pantallas de entrada, invitaciones, miembros y proyectos no tienen pruebas automáticas de interfaz |
 | DEV-004, 005 y 007 | El último commit de cada una solo lo revisó el orquestador |
 

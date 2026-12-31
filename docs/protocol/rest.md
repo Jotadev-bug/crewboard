@@ -336,7 +336,7 @@ Al cerrar, los demás comandos sin empezar del run pasan a `expired`; uno `unkno
 - Ofrece lanzar solo con `allowedToMe`, el host online, en `control` y con la capability. Si falta algo, dice qué. Es comodidad: decide la API.
 - Antes de lanzar muestra máquina, dueño, repositorio, tipo de agente y el texto exacto que se enviará. Ante `version_conflict`, recarga y vuelve a pedir confirmación.
 - Genera la `Idempotency-Key` al abrir la confirmación y la reutiliza si se pierde la respuesta. Otra confirmación, otra clave.
-- `UNKNOWN` se muestra como "Requiere reconciliación", sin botón de repetir: explica que el agente puede estar en marcha, y ofrece indicar la sesión o cerrar el run. Lo mismo en `STARTING` con el lanzamiento en `succeeded` y sin sesión.
+- `UNKNOWN` se muestra como "Requiere reconciliación", sin botón de repetir: explica que el agente puede estar en marcha, y ofrece indicar la sesión o cerrar el run. Lo mismo en `STARTING` con el lanzamiento en `succeeded` y sin sesión; durante los 2 primeros minutos desde la petición la web dice antes que el agente suele aparecer solo, sin quitar esas acciones.
 - Al cerrar un run avisa de que el agente no se detiene.
 - El estado del run va aparte del de la tarea, la sesión y el host. Con el host offline, es el último conocido.
 - Recarga los runs con `run.state.changed` y `command.state.changed`, y los hosts también con `host.control.changed`.
