@@ -10,6 +10,7 @@ El 2026-12-31 se decidió dejar las revisiones de seguridad y las pasadas de QA 
 | DEV-006 | Las pruebas de rol releído, carreras con el archivado y orden de bloqueo pasan, pero no se ha comprobado que detecten el fallo que vigilan |
 | DEV-008 | Todo el flujo de eventos (permisos, corte y límites) sin revisión de seguridad ni de código |
 | DEV-009 | El diseño (ADR-010) y la migración 0003 sin revisión |
+| Web conectada a la API | Sin revisión; las pantallas de entrada, invitaciones, miembros y proyectos no tienen pruebas automáticas de interfaz |
 | DEV-004, 005 y 007 | El último commit de cada una solo lo revisó el orquestador |
 
 ## Riesgos conocidos sin medir
@@ -17,6 +18,8 @@ El 2026-12-31 se decidió dejar las revisiones de seguridad y las pasadas de QA 
 - Durante la expulsión de alguien con 50.000 tareas, otras escrituras de la organización pueden esperar unos 7 s. Muchas a la vez podrían dejar sin conexiones a las demás organizaciones.
 - El flujo de eventos no se ha probado a través de un proxy, del rewrite de Next.js ni con un `EventSource` de navegador; tampoco el p95 de 2 s bajo carga.
 - Dos pruebas de `apps/api/test/integration/database.test.ts` tienen márgenes de tiempo justos y fallan con la máquina cargada.
+- La web no se ha probado con HTTPS (cookie `__Host-`) ni detrás de un proxy inverso. En producción `/api` debe ir del proxy directo a la API: si pasa por la web, todos comparten el límite por IP y la cabecera `x-middleware-rewrite` enseña la dirección interna.
+- No hay registro sin invitación ni comentarios en la tarea desde la web.
 - Apagado del servidor con SIGTERM en Linux.
 - La web solo se ha probado en Chromium: faltan Firefox, Safari, un móvil real y un lector de pantalla.
 

@@ -37,18 +37,42 @@ pnpm install --frozen-lockfile
 pnpm check
 ```
 
-`pnpm dev` arranca la web en <http://localhost:3000> (hoy, una página vacía).
+Para ver solo la interfaz, con datos simulados y sin base de datos: `pnpm --filter @crewboard/web demo` y abre <http://localhost:3000>.
 
-### PostgreSQL local
+### Todo en local: web, API y PostgreSQL
 
-Todavía ningún código usa la base de datos. Con Docker y Compose:
+1. Copia las variables y pon un `AUTH_SECRET` propio (el de ejemplo se rechaza):
 
-```sh
-cp .env.example .env
-docker compose --env-file .env -f infra/compose.yaml up -d postgres
-```
+   ```sh
+   cp .env.example .env
+   node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"
+   ```
 
-`--env-file .env` es necesario: Compose busca el `.env` junto a `compose.yaml`, no en la raíz. Si ya tienes un PostgreSQL local en el puerto 5432, define `POSTGRES_PORT=5433`. Las variables de ejemplo están en [`.env.example`](.env.example).
+2. PostgreSQL. Con Docker y Compose (`--env-file .env` es necesario: Compose busca el `.env` junto a `compose.yaml`):
+
+   ```sh
+   docker compose --env-file .env -f infra/compose.yaml up -d postgres
+   ```
+
+   Si ya tienes un PostgreSQL en el puerto 5432, define `POSTGRES_PORT=5433` o apunta `DATABASE_URL` al tuyo.
+
+3. Esquema, build y API (en una terminal):
+
+   ```sh
+   pnpm db:migrate
+   pnpm build
+   pnpm --filter @crewboard/api start
+   ```
+
+4. Web (en otra terminal): `pnpm dev`.
+
+5. Crea la primera organización. Solo el operador puede; el comando imprime un enlace de invitación:
+
+   ```sh
+   pnpm --filter @crewboard/api operator create-organization --name "Mi equipo" --slug mi-equipo --owner-email tu@correo.example
+   ```
+
+Más comandos del operador en [`apps/api/README.md`](apps/api/README.md).
 
 ## Comandos
 

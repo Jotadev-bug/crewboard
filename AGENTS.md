@@ -27,9 +27,9 @@ La fuente de verdad del diseño es `PROJECT.md` (62 KB). **No lo leas entero**: 
 
 ## Estado actual (2026-12-31)
 
-Fases 1–2. Hecho: monorepo y CI (DEV-001), spike de Orca (DEV-002), protocolo y contrato de adaptadores (DEV-003), esquema PostgreSQL (DEV-004), ADR-002 y DTOs REST, el adaptador Orca de solo lectura (parte de DEV-010), el Kanban web con datos simulados (DEV-007), la API de cuentas, sesiones, invitaciones y miembros (DEV-005) y la API de proyectos, columnas, tareas y comentarios (DEV-006). `apps/connector` sigue sin lógica y la web aún no habla con la API. Decisiones en `docs/adr/`. Los comandos disponibles están al final de este archivo.
+Fases 1–2. Hecho: monorepo y CI (DEV-001), spike de Orca (DEV-002), protocolo y contrato de adaptadores (DEV-003), esquema PostgreSQL (DEV-004), ADR-002 y DTOs REST, el adaptador Orca de solo lectura (parte de DEV-010), el Kanban web (DEV-007) conectado a la API, con entrada, invitaciones y miembros, la API de cuentas, sesiones, invitaciones y miembros (DEV-005) y la API de proyectos, columnas, tareas y comentarios (DEV-006), el flujo de eventos SSE de la API (DEV-008) y el diseño y las tablas del emparejamiento (ADR-010, DEV-009). `apps/connector` sigue sin lógica. Decisiones en `docs/adr/`. Los comandos disponibles están al final de este archivo.
 
-Siguiente: conectar la web a la API, DEV-008 (SSE) y DEV-009 (emparejamiento). Pendiente de verificar: el adaptador contra un Orca con agentes en marcha. Las revisiones de seguridad y QA quedan para el final: `docs/pendiente-qa-seguridad.md`.
+Siguiente: la API y el conector de DEV-009, y que la web consuma el SSE. Las revisiones de seguridad y QA quedan para el final: `docs/pendiente-qa-seguridad.md`.
 
 ## Invariantes
 
@@ -101,7 +101,8 @@ Desde la raíz. Requieren Node 24+ (referencia en `.node-version`) y pnpm 10.26.
 | `pnpm lint` / `pnpm format` | ESLint / Prettier (escribe) |
 | `pnpm typecheck` / `pnpm test` / `pnpm build` | Turborepo en todo el workspace |
 | `pnpm --filter @crewboard/<nombre> test` | Un solo paquete; antes, `pnpm build` si depende de otros |
-| `pnpm dev` | Web en `localhost:3000` |
+| `pnpm dev` | Web en `localhost:3000`, contra la API de `API_URL` |
+| `pnpm --filter @crewboard/web demo` | Web con datos simulados, sin API |
 | `pnpm --filter @crewboard/web test:e2e` | Pruebas de navegador (Playwright, puerto 3107); antes, `pnpm build` y `pnpm --filter @crewboard/web exec playwright install chromium`. No incluidas en `check`; la CI las ejecuta |
 | `pnpm licenses:check` | Licencias de dependencias según ADR-007 (no incluido en `check`) |
 
