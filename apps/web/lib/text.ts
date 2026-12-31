@@ -168,6 +168,10 @@ function ago(iso: string, now: number): string {
   return day.format(Date.parse(iso));
 }
 
+/** For what is no longer the present, although it was a moment ago. */
+const notNowAgo = (iso: string, now: number) =>
+  now - Date.parse(iso) < 60_000 ? 'hace menos de 1 min' : ago(iso, now);
+
 const tasks = (count: number) => (count === 1 ? '1 tarea' : `${count} tareas`);
 
 export const text = {
@@ -307,10 +311,11 @@ export const text = {
         ? `${AGENT_STATES[state]}; su último turno falló`
         : AGENT_STATES[state],
     lastKnown: 'Último conocido:',
+    lastKnownAgo: notNowAgo,
     lastKnownWhy: (reason: StaleReason) => STALE_REASONS[reason][0],
     seen: (iso: string, now: number) => `Comprobado ${ago(iso, now)}.`,
     notNow: (iso: string, now: number, reason: StaleReason) =>
-      `Es de ${ago(iso, now)}. ${STALE_REASONS[reason][1]} No significa que el agente se haya detenido.`,
+      `Es de ${notNowAgo(iso, now)}. ${STALE_REASONS[reason][1]} No significa que el agente se haya detenido.`,
     review: 'Conviene revisar su trabajo. No significa que la tarea esté hecha.',
     kind: (kind: AgentSession['kind']) => AGENT_KINDS[kind],
     host: 'Equipo',
@@ -575,7 +580,7 @@ export const text = {
     offline: 'Sin conexión',
     lastSeen: (iso: string, now: number, online: boolean) =>
       // An offline host has been silent for a while, although less than a minute.
-      `Última señal: ${online || now - Date.parse(iso) >= 60_000 ? ago(iso, now) : 'hace menos de 1 min'}`,
+      `Última señal: ${online ? ago(iso, now) : notNowAgo(iso, now)}`,
     neverSeen: 'Aún no ha enviado ninguna señal',
     offlineHint: 'No significa que sus agentes se hayan detenido. Esto es lo último que se supo:',
     detail: ({ os, connectorVersion, pairedAt }: Host) =>

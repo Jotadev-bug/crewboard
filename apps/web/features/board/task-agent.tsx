@@ -477,7 +477,8 @@ function Choice({
         </span>
         <span>
           {reason ? `${text.agent.lastKnown} ` : null}
-          {text.agent.state(session)}, {text.card.ago(observedAt, now)}
+          {text.agent.state(session)},{' '}
+          {(reason ? text.agent.lastKnownAgo : text.card.ago)(observedAt, now)}
         </span>
         <span className="text-muted">
           {[repositoryRef, branch].filter((value) => value !== undefined).join(', ')}

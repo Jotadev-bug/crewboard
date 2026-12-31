@@ -114,7 +114,7 @@ export function Board(props: BoardProps) {
     return {
       session,
       staleReason: reason,
-      observedAgo: session && reason ? text.card.ago(session.observedAt, now) : null,
+      observedAgo: session && reason ? text.agent.lastKnownAgo(session.observedAt, now) : null,
     };
   };
 
