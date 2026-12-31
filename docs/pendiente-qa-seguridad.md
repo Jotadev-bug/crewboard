@@ -17,6 +17,7 @@ El 2026-12-31 se decidió dejar las revisiones de seguridad y las pasadas de QA 
 | DEV-011 (API y migración 0004) | Lectura de sesiones y vínculo con tareas sin revisión |
 | DEV-013 y 014 (conector y API, migración 0005) | Política local, concesiones, runs, órdenes, recibos y vencimiento sin revisión; la web tampoco; con el conector real no se probó indicar la sesión ni el conflicto de versión |
 | DEV-017 y 018 (API, migración 0006) | Referencias Git, revisión humana y webhook sin sesión sin revisión; nunca probado con entregas reales de GitHub |
+| DEV-015 y 016 (conector) | Lanzamiento y mensajería sin revisión; solo con el adaptador simulado |
 | Web conectada a la API | Sin revisión; las pantallas de entrada, invitaciones, miembros y proyectos no tienen pruebas automáticas de interfaz |
 | DEV-004, 005 y 007 | El último commit de cada una solo lo revisó el orquestador |
 
@@ -39,6 +40,7 @@ El 2026-12-31 se decidió dejar las revisiones de seguridad y las pasadas de QA 
 - Archivar un proyecto con runs activos sigue permitido; esos runs se pueden cerrar, pero no se admiten otros.
 - La integración de la API corre como máximo 4 archivos a la vez: con 16, la carga hacía fallar a ratos pruebas de tiempos y de eventos.
 - En cada lanzamiento normal aparece unos segundos el aviso «Requiere reconciliación», porque así lo pide el contrato: revisarlo en DEV-015.
+- `orca agent send` podría enviar mensajes a un chat abierto, pero no está activado: ADR-006 solo permite mensajes a sesiones lanzadas por el conector. El texto iría en la línea de comandos, visible para otros procesos. Falta anotarlo en ADR-005.
 - Apagado del servidor con SIGTERM en Linux.
 - La web solo se ha probado en Chromium: faltan Firefox, Safari, un móvil real y un lector de pantalla.
 
