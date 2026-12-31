@@ -2,6 +2,8 @@ import {
   CreatePairingCodeResponseSchema,
   HeartbeatRequestSchema,
   HostListResponseSchema,
+  InventoryRequestSchema,
+  InventoryResponseSchema,
   LIMITS,
   PairRequestSchema,
   PairResponseSchema,
@@ -85,5 +87,11 @@ export function connectorRoutes(app: FastifyInstance, devices: DeviceService, gu
   app.post('/connector/heartbeat', { bodyLimit, onRequest: device }, async (request, reply) => {
     await devices.heartbeat(deviceOf(request), parseBody(HeartbeatRequestSchema, request.body));
     return reply.status(204).send();
+  });
+
+  app.post('/connector/inventory', { bodyLimit, onRequest: device }, async (request, reply) => {
+    const inventory = parseBody(InventoryRequestSchema, request.body);
+    const applied = await devices.inventory(deviceOf(request), inventory);
+    return send(reply, 200, InventoryResponseSchema, { schemaVersion, applied });
   });
 }

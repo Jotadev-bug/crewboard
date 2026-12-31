@@ -10,6 +10,7 @@ import {
   type AdapterStatus,
   DeviceTokenSchema,
   type HeartbeatRequest,
+  type InventoryRequest,
   LIMITS,
   type PairRequest,
   type PairResponse,
@@ -22,6 +23,7 @@ import { type Actor, recordAudit, recordEvents } from '../events/record.js';
 import { lockMemberships, lockOrganization } from '../organizations/locks.js';
 import { isAtLeast } from '../organizations/roles.js';
 import { isOnline } from './hosts.js';
+import { applyInventory } from './inventory.js';
 import { revokeHostsAndCommands } from './revocation.js';
 import { createDeviceToken, hashOf } from './secrets.js';
 
@@ -268,6 +270,14 @@ export function createDeviceService(db: Db, offlineAfterSeconds: number) {
             payload: { status: 'online', lastSeenAt: after?.lastSeenAt?.toISOString() ?? null },
           },
         ]);
+      });
+    },
+
+    /** Returns whether it was applied. False if an equal or newer one already was. */
+    async inventory(device: Device, request: InventoryRequest): Promise<boolean> {
+      return inTransaction(db, async (tx) => {
+        await lockDevice(tx, device);
+        return applyInventory(tx, device, request);
       });
     },
   };

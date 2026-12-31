@@ -70,7 +70,7 @@ Un adaptador no disponible se comunica aquí. **No se envía un inventario vací
 
 El heartbeat **registra** cada adaptador que incluye. El servidor crea o actualiza su fila en `host_adapters` y confirma la transacción antes de responder 204. Un adaptador registrado que deja de aparecer en un heartbeat conserva su fila y su último inventario. Si el host sumaría más de `LIMITS.adaptersPerHost` filas, 409 `limit_reached` y no se guarda nada.
 
-En la misma transacción actualiza `last_seen_at`, `connector_version` y `mode`, y revoca las credenciales del host anteriores a la que se usa. DEV-009 implementa la ruta completa en la API; su conector envía `adapters: []` hasta DEV-010.
+En la misma transacción actualiza `last_seen_at`, `connector_version` y `mode`, y revoca las credenciales del host anteriores a la que se usa. `adapters: []` es válido: un conector sin adaptadores configurados.
 
 ### Inventario
 
