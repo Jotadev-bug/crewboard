@@ -68,6 +68,7 @@ export const DomainEventSchema = z.discriminatedUnion('type', [
   ),
   event('run.state.changed', z.object({ taskId: IdSchema, state: RunStateSchema })),
   event('command.state.changed', z.object({ runId: IdSchema, state: CommandStateSchema })),
+  /** A reference of the task was added, removed or reported by GitHub. `resourceId` is the reference. */
   event('review.updated', z.object({ taskId: IdSchema })),
 ]);
 

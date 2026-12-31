@@ -36,7 +36,7 @@ El conector decide con su archivo, nunca con lo que diga el servidor. Ningún me
 
 ### Diferencias con PROJECT.md
 
-- §13.2 define las concesiones por `repository_id`. Se usa `repository_ref`, el nombre que el dueño dio al repositorio en su máquina: es lo único que el conector puede comprobar, y todavía no hay forma de registrar repositorios en un proyecto. `host_repo_bindings` queda sin uso hasta DEV-017.
+- §13.2 define las concesiones por `repository_id`. Se usa `repository_ref`, el nombre que el dueño dio al repositorio en su máquina: es lo único que el conector puede comprobar, y todavía no hay forma de registrar repositorios en un proyecto. `host_repo_bindings` queda sin uso, también en DEV-017 (ADR-012).
 - §13.2 marca las concesiones retiradas con `revoked_at`. Aquí se borran; el historial está en la auditoría.
 - §8.5 propone YAML, `allow` global y `command_timeout_seconds`. Se mantiene `config.json`, los permisos van por repositorio y el tiempo máximo es fijo (`COMMAND_TIMEOUT_SECONDS`).
 

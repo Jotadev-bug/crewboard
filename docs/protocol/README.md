@@ -319,4 +319,4 @@ Además de las tablas de §6.1:
 | DEV-015 | Un adaptador real solo anuncia `launch` si fija y verifica permisos restringidos en cada lanzamiento. Lo hecho con el simulado se presenta como simulado |
 | DEV-016 | Un mensaje aceptado se muestra como "entregado", no como respondido. Uno a una sesión que no lanzó ese conector se rechaza |
 
-Todavía sin contrato: DTO de repositorios y revisiones. Cada uno se define en `packages/protocol` antes de empezar su issue. Ya existen `CanonicalRemoteSchema` y `ReviewUrlSchema`, de uso obligatorio en ellos. Siguen la misma regla que los CHECK de la base de datos: sin puerto ni subgrupos en el repositorio.
+Repositorios, referencias de Git, revisión humana y webhook de GitHub (DEV-017 y DEV-018): [rest.md](rest.md#repositorios-referencias-y-revisión-dev-017) y [ADR-012](../adr/ADR-012-git-references-github-webhook.md). No añaden nada al conector.

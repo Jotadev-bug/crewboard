@@ -11,3 +11,4 @@ export * from './events.js';
 export * from './errors.js';
 export * from './accounts.js';
 export * from './board.js';
+export * from './reviews.js';

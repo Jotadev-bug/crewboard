@@ -1,6 +1,6 @@
 # API de la web: rutas, permisos y DTO
 
-Contrato para DEV-005, DEV-006, DEV-008, DEV-009, DEV-011, DEV-013 y DEV-014. Los esquemas están en `packages/protocol/src/accounts.ts`, `board.ts`, `hosts.ts`, `sessions.ts` y `runs.ts` y mandan sobre este documento. Los motivos, en [ADR-002](../adr/ADR-002-auth-sessions-memberships.md). Los conflictos y eventos siguen a [ADR-003](../adr/ADR-003-postgresql-source-of-truth-event-log.md).
+Contrato para DEV-005, DEV-006, DEV-008, DEV-009, DEV-011, DEV-013, DEV-014, DEV-017 y DEV-018. Los esquemas están en `packages/protocol/src/accounts.ts`, `board.ts`, `hosts.ts`, `sessions.ts`, `runs.ts` y `reviews.ts` y mandan sobre este documento. Los motivos, en [ADR-002](../adr/ADR-002-auth-sessions-memberships.md). Los conflictos y eventos siguen a [ADR-003](../adr/ADR-003-postgresql-source-of-truth-event-log.md).
 
 ## Reglas comunes
 
@@ -342,6 +342,85 @@ Al cerrar, los demás comandos sin empezar del run pasan a `expired`; uno `unkno
 - Recarga los runs con `run.state.changed` y `command.state.changed`, y los hosts también con `host.control.changed`.
 - Un mensaje en `succeeded` es "Entregado al agente", nunca "Respondido".
 
+## Repositorios, referencias y revisión (DEV-017)
+
+Motivos y migración: [ADR-012](../adr/ADR-012-git-references-github-webhook.md).
+
+| Ruta (`/organizations/:orgId`) | Rol | Petición | Respuesta |
+|---|---|---|---|
+| `GET /projects/:projectId/repositories` | viewer | — | 200 `RepositoryListResponse`, por `canonicalRemote` |
+| `POST /projects/:projectId/repositories` | admin | `CreateRepositoryRequest` | 200 `RepositoryResponse`. También si ya estaba |
+| `DELETE /projects/:projectId/repositories/:repositoryId` | admin | — | 204 |
+| `GET /tasks/:taskId/review` | viewer | — | 200 `TaskReviewResponse`, también archivada |
+| `POST /tasks/:taskId/references` | member | `CreateTaskReferenceRequest` | 200 `TaskReviewResponse`. También si ya estaba, sin otro evento |
+| `DELETE /tasks/:taskId/references/:referenceId` | member | — | 204 |
+
+| Caso | Código |
+|---|---|
+| Rama, commit o enlace con otro formato; repositorio con un host distinto de `GITHUB_HOST` | 400 `validation_failed` |
+| Proyecto, tarea, repositorio o referencia inexistente, de otra organización, o de otro proyecto o tarea | 404 `not_found` |
+| Cambiar algo de una tarea o un proyecto archivados | 409 `resource_archived` |
+| Borrar un repositorio con referencias, también de tareas archivadas | 409 `repository_in_use` |
+| `LIMITS.repositoriesPerProject` o `referencesPerTask` alcanzado | 409 `limit_reached` |
+| Enlace a un PR de un repositorio que no está en el proyecto | 422 `repository_not_in_project` |
+
+- **El enlace de un PR es entrada no confiable.** La API lo pasa por `parsePullRequestUrl`, se queda con el repositorio y el número y descarta el resto sin guardarlo ni registrarlo. `url` se construye al responder con `taskReferenceUrl`. Ni la API ni la web lo descargan ni lo previsualizan.
+- Una referencia válida lo es en formato y repositorio. Nadie ha comprobado que exista.
+- Añadir o quitar una referencia no cambia la columna, la versión ni `updatedAt` de la tarea.
+- **Transacción** de las referencias: membresía, proyecto (`FOR SHARE`), tarea (`FOR NO KEY UPDATE`), repositorio (`FOR SHARE`), referencias y cursor. Las de repositorios: membresía, proyecto (`FOR NO KEY UPDATE`), repositorio (`FOR UPDATE` al borrar).
+
+**Revisión humana.** No hay ruta nueva: la hace `POST /tasks/:taskId/move`, que solo admite sesiones de personas. En la misma transacción guarda quién y cuándo:
+
+| Movimiento | `lastDecision.decision` |
+|---|---|
+| `InReview` → `Done` | `accepted` |
+| `InReview` → `InProgress` | `changes_requested` |
+| Cualquier otro | No cambia |
+
+**La web:**
+
+- En el detalle de la tarea, lista las referencias y permite añadirlas y quitarlas. Los enlaces muestran el host y se abren con `target="_blank" rel="noopener noreferrer"`.
+- Con `reported: null`, el estado del PR es "desconocido", nunca "abierto". Si lo hay, se muestra con su fecha y como dicho por GitHub.
+- En `InReview` ofrece "Aceptar" y "Pedir cambios", que usan `/move` al final de la primera columna del estado de destino. Muestra la última decisión con persona y fecha, también si la tarea se reabrió.
+- Un PR integrado, un agente que termina o un run `SUCCEEDED` no aceptan la tarea.
+- Recarga la revisión con `review.updated` y `task.moved` de esa tarea.
+
+## Webhook de GitHub (DEV-018)
+
+Opcional. Sin la variable `GITHUB_WEBHOOK_KEY` está desactivado y todo lo anterior funciona igual.
+
+| Ruta | Acceso | Petición | Respuesta |
+|---|---|---|---|
+| `GET /organizations/:orgId/projects/:projectId/repositories/:repositoryId/webhook` | admin | — | 200 `RepositoryWebhookResponse`; `webhook: null` si está desactivado |
+| `POST /webhooks/github/:repositoryId` | Firma | Entrega de GitHub, hasta `LIMITS.webhookBodyBytes` | 204 |
+
+| Variable de la API | Valor |
+|---|---|
+| `GITHUB_HOST` | Host de los repositorios. Por defecto, `github.com` |
+| `GITHUB_WEBHOOK_KEY` | Sin definir o vacía, desactivado. Con menos de 32 caracteres, la API no arranca |
+
+**Secreto de cada repositorio:** `HMAC-SHA256(GITHUB_WEBHOOK_KEY, "crewboard:github-webhook:v1:" + repositoryId)` en hexadecimal, con el id en minúsculas. No se guarda ni se registra.
+
+El `POST` no usa cookies: queda fuera de la comprobación de `Origin` y de sesión. Se responde con el primer resultado:
+
+| Paso | Respuesta |
+|---|---|
+| 1. Desactivado, o `:repositoryId` no es un UUID | 404 `not_found` |
+| 2. Más de 300 por minuto e IP | 429 `rate_limited` |
+| 3. Cuerpo demasiado grande o que no es `application/json` | 400 `validation_failed` |
+| 4. `X-Hub-Signature-256` ausente, mal formada (`GithubSignatureSchema`) o que no coincide | 401 `unauthenticated` |
+| 5. `X-GitHub-Event` distinto de `pull_request`, incluido `ping` | 204, sin interpretar el cuerpo |
+| 6. No cumple `GithubPullRequestDeliverySchema` | 400 `validation_failed` |
+| 7. Repositorio borrado, `fullName` que no es el suyo o PR sin referencias | 204, sin cambios |
+| 8. Lo demás | 204 tras confirmar la transacción. Si falla, 503 o 500, y se puede reenviar desde GitHub |
+
+- La firma se calcula sobre los **bytes recibidos**, antes de interpretarlos, y se compara con `timingSafeEqual`. No hace falta la base de datos.
+- **Idempotencia y orden.** Se actualizan las referencias a ese PR en ese repositorio solo si `(updatedAt, estado)` es mayor que lo guardado, con `open` < `closed` < `merged`. Repetir una entrega o recibirla tarde no cambia nada ni emite evento. Un `updatedAt` nuevo con el mismo estado se guarda sin evento.
+- **Transacción:** repositorio (`FOR SHARE`), referencias por `id` (`FOR NO KEY UPDATE`) y cursor. El actor del evento es `system`.
+- Nunca mueve tareas, crea referencias, toca runs, llama a GitHub ni guarda el cuerpo. Tampoco lo registra: solo `X-GitHub-Delivery` (hasta 64 caracteres), repositorio y resultado.
+
+**La web** muestra a un admin la dirección y el secreto, tras pulsar "Ver", y qué elegir en GitHub: tipo `application/json`, SSL activado y solo el evento *Pull requests*.
+
 ## Flujo de eventos (DEV-008)
 
 | Ruta | Rol | Petición | Respuesta |
@@ -388,6 +467,7 @@ En la misma transacción que el cambio (ADR-003):
 | Mover | `task.moved` | Tarea |
 | Comentar | `task.comment.created` | Comentario |
 | Vincular o desvincular una sesión | `task.session.changed` | Tarea |
+| Añadir o quitar una referencia, o cambiar el estado de su PR | `review.updated`, uno por referencia | Referencia |
 | Un inventario cambia algo visible de una sesión | `agent.session.updated` | Sesión |
 | Emparejar un host | `host.status.changed` (`offline`, `lastSeenAt: null`) | Host |
 | Primer heartbeat, o el que lo devuelve de offline | `host.status.changed` (`online`) | Host |
@@ -397,7 +477,7 @@ En la misma transacción que el cambio (ADR-003):
 | Revocar un host, también con `unpair` | `host.status.changed` (`revoked`), y `command.state.changed` y `run.state.changed` por cada comando y run que cambie | Host, comando o run |
 | Expulsar, salir o pasar a `viewer` | Además de los anteriores: `host.status.changed` (`revoked`) por cada host, `command.state.changed` por cada comando anulado y `run.state.changed` por cada run que cambie | Host, comando o run |
 
-Crear, sustituir o revocar invitaciones no emite evento: solo interesa a los admin, que recargan la lista. Tampoco pedir un código de emparejamiento ni rotar un token.
+Crear, sustituir o revocar invitaciones no emite evento: solo interesa a los admin, que recargan la lista. Tampoco pedir un código de emparejamiento, rotar un token ni añadir o borrar repositorios.
 
 ## Auditoría (DEV-005 y DEV-009)
 
@@ -440,4 +520,13 @@ Lo que no pertenece a una organización, como entrar o cambiar la contraseña, v
 | DEV-014 | Dos `POST` simultáneos de la misma tarea: con la misma clave, un solo run y dos 202; con claves distintas, un 202 y un 409 |
 | DEV-014 | Retirar la concesión a la vez que se reclama: si no había empezado queda `expired` y su `executing` posterior da 409; si `executing` ya se aceptó, sigue su curso |
 | DEV-014 | Si falla el último paso de una petición, no quedan run, comando ni evento |
+| DEV-017 | Cada fila de sus tablas, con un viewer y con un usuario de otra organización en cada ruta, y `orgId` de A con `projectId`, `taskId`, `repositoryId` y `referenceId` de B por alguien que pertenece a ambas. También un `repositoryId` de otro proyecto de A |
+| DEV-017 | Un enlace con `?token=…` se acepta y el token no aparece en la base de datos, la respuesta, los eventos ni los logs. La API no abre ninguna conexión al añadirlo |
+| DEV-017 | Aceptar y pedir cambios guardan persona y fecha; si falla el movimiento, no queda decisión. Ningún token de dispositivo puede mover la tarea |
+| DEV-017 | Dos `POST` simultáneos de la misma referencia: una fila, un evento y dos 200 |
+| DEV-018 | Cada fila de su tabla. Un byte cambiado en el cuerpo, o la firma válida de otro repositorio, da 401 |
+| DEV-018 | La misma entrega dos veces, dos a la vez, y `merged` antes que `open`: mismo estado final y un solo evento por cambio real |
+| DEV-018 | Con el mismo repositorio registrado en dos organizaciones, una entrega solo cambia la suya |
+| DEV-018 | Un PR integrado no mueve la tarea ni cambia `lastDecision` |
+| DEV-018 | Sin `GITHUB_WEBHOOK_KEY`: 404 en el webhook, `webhook: null` y DEV-017 completo |
 | DEV-007 | Ante `version_conflict` o `stale_neighbors`, recarga el tablero y permite repetir; nunca reintenta sola |

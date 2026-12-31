@@ -43,10 +43,16 @@ export const LIMITS = {
   /** In one answer, newest first. */
   runsPerTask: 50,
   commandsPerRun: 50,
+  repositoriesPerProject: 20,
+  referencesPerTask: 20,
+  /** Its link, percent-encoded, still fits in ReviewUrlSchema. */
+  referenceBranch: 160,
   /** HTTP body limit for every /connector route that needs a device token. `pair` uses the web one. */
   connectorBodyBytes: 1_048_576,
   /** HTTP body limit for every route used by the web, and for `/connector/pair`. */
   webBodyBytes: 131_072,
+  /** HTTP body limit for the GitHub webhook. */
+  webhookBodyBytes: 1_048_576,
 } as const;
 
 export const IdSchema = z.uuid();
@@ -137,8 +143,8 @@ export const CanonicalRemoteSchema = z
   );
 
 /**
- * Link to a pull request: https, lowercase host, printable ASCII and without `user:password@`. Pass
- * it through `new URL(text).href` first. Same rule as the CHECK of `review_refs.url`.
+ * Link to a branch, commit or pull request: https, lowercase host, printable ASCII and without
+ * `user:password@`. For links built by the server, not for what people send (ADR-012).
  */
 export const ReviewUrlSchema = z
   .string()
