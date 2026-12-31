@@ -208,6 +208,7 @@ Motivos y pasos de cada transacción: [ADR-010](../adr/ADR-010-device-pairing.md
 
 | Caso | Respuesta |
 |---|---|
+| Más de 20 flujos abiertos a la vez por persona | 429 `rate_limited` |
 | Sin `after` ni `Last-Event-ID` | Empieza en el presente. El servidor lee el cursor actual **antes de enviar las cabeceras** y lo envía en un primer bloque `id:`. Así, todo cambio posterior al aviso de apertura llega por el flujo |
 | `after` mal formado y sin `Last-Event-ID` | 400 `validation_failed` |
 | `Last-Event-ID` presente | Manda sobre `after`. Si está mal formado, `resync` |

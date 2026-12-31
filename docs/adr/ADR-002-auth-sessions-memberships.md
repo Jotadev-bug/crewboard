@@ -273,6 +273,7 @@ Un generador de claves propio que use la IP la pasa por `normalizeIP(request.ip)
 | Lecturas: organizaciones, miembros, invitaciones, proyectos, tableros, tareas y comentarios | 600/min por usuario, en un solo contador que va antes de la membresía |
 | Leer un tablero | Además, 3 a la vez por usuario, tras comprobar el rol |
 | Abrir el flujo de eventos | 30/min por usuario |
+| Flujos de eventos abiertos a la vez | 20 por usuario |
 
 El tope de tableros simultáneos existe porque el límite por minuto no frena una ráfaga: cada lectura ocupa una de las 10 conexiones del pool, y 1000 a la vez de una sola persona daban 503 a las demás organizaciones ✔. La plaza se libera cuando termina la consulta, no cuando el cliente se va: abortar la petición no permite saltárselo.
 
