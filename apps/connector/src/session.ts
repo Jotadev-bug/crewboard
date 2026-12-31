@@ -30,6 +30,28 @@ export const retryDelay = (
   { retryMs, maxRetryMs }: Pick<Timing, 'retryMs' | 'maxRetryMs'>,
 ): number => Math.min(retryMs * 2 ** (failures - 1), maxRetryMs) * (0.5 + Math.random() / 2);
 
+/** Tells the inventory loops that an order may have just changed something. */
+export class Activity {
+  #until = 0;
+  #wake = new AbortController();
+
+  /** Reads now, and often for a while: an agent takes a moment to start working. */
+  note(forMs: number): void {
+    this.#until = performance.now() + forMs;
+    this.#wake.abort();
+    this.#wake = new AbortController();
+  }
+
+  get isRecent(): boolean {
+    return performance.now() < this.#until;
+  }
+
+  /** Aborted by the next `note`. */
+  get next(): AbortSignal {
+    return this.#wake.signal;
+  }
+}
+
 export interface Session extends Pick<Context, 'out' | 'err'> {
   device: Device;
   store: Store;
@@ -38,6 +60,7 @@ export interface Session extends Pick<Context, 'out' | 'err'> {
   adapters: readonly AgentAdapter[];
   timing: Timing;
   signal: AbortSignal;
+  activity: Activity;
 }
 
 export const pause = (ms: number, signal: AbortSignal): Promise<void> =>

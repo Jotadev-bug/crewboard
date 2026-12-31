@@ -277,6 +277,7 @@ async function handle(session: Session, received: unknown): Promise<void> {
     store.saveCommand({ ...entry, stage: 'accepted', accepted: true });
     // Not interrupted by Ctrl+C: its result would be lost.
     outcome = await perform(decision, timing.effectMs);
+    session.activity.note(timing.idleMs);
   }
   const receipt = receiptOf(leaseId, outcome);
   store.saveCommand({ ...entry, stage: 'finished', accepted, receipt });

@@ -25,7 +25,7 @@ import { Device } from './device.js';
 import { ConnectorError } from './errors.js';
 import { allowedKinds, controlOf } from './policy.js';
 import { assertPrivate } from './private-folder.js';
-import { pause, retryDelay, type Session, type Timing } from './session.js';
+import { Activity, pause, retryDelay, type Session, type Timing } from './session.js';
 import { lockControl, openStore } from './store.js';
 
 const TIMING: Timing = {
@@ -160,7 +160,7 @@ const isActive = ({ sessions }: SessionInventory): boolean =>
   sessions.some(({ state }) => state === 'working' || state === 'waiting_input');
 
 async function inventoryLoop(session: Session, adapter: AgentAdapter): Promise<void> {
-  const { device, store, config, timing, signal, out, err } = session;
+  const { device, store, config, timing, signal, activity, out, err } = session;
   let readFailures = 0;
   let readProblem: string | null = null;
   let sendFailures = 0;
@@ -169,6 +169,8 @@ async function inventoryLoop(session: Session, adapter: AgentAdapter): Promise<v
 
   while (!signal.aborted) {
     let wait: number;
+    // Taken before reading: an order that ends meanwhile is not missed.
+    const next = activity.next;
     try {
       const inventory = await collectInventory(adapter, config);
       if (signal.aborted) return;
@@ -184,7 +186,7 @@ async function inventoryLoop(session: Session, adapter: AgentAdapter): Promise<v
       if (readProblem !== null) out(`${adapter.id} can be read again.`);
       readProblem = null;
       readFailures = 0;
-      wait = isActive(inventory) ? timing.activeMs : timing.idleMs;
+      wait = isActive(inventory) || activity.isRecent ? timing.activeMs : timing.idleMs;
     } catch (error) {
       if (!(error instanceof AdapterError)) throw error;
       // Nothing is saved or sent in its place: the server keeps what was last seen.
@@ -209,7 +211,7 @@ async function inventoryLoop(session: Session, adapter: AgentAdapter): Promise<v
         nextDelivery = performance.now() + retryDelay(sendFailures, timing);
       }
     }
-    await pause(wait, signal);
+    await pause(wait, AbortSignal.any([signal, next]));
   }
 }
 
@@ -270,6 +272,7 @@ export async function start(
     signal,
     out,
     err,
+    activity: new Activity(),
   };
   try {
     out(`Connecting to ${credentials.server}. Press Ctrl+C to stop.`);

@@ -188,9 +188,10 @@ describe('launch', () => {
       herdr.named('agent prompt')[0]?.at(-1) ?? '',
     ];
     const texts = sentences.map((sentence) => {
-      const file = /^Read the file (\.crewboard-[0-9a-f]{16}\/message\.md) of this folder\. /.exec(
-        sentence,
-      )?.[1];
+      const file =
+        /^Read the file (\.crewboard-[0-9a-f]{16}\/message\.md) and do what it says\. /.exec(
+          sentence,
+        )?.[1];
       return readFileSync(join(worktree, file ?? 'missing'), 'utf8');
     });
     expect(texts).toEqual([`# !whoami\n\n${NASTY}\n`, NASTY]);

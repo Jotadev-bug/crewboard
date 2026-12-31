@@ -74,7 +74,7 @@ Motivos: [ADR-008](../../docs/adr/ADR-008-durable-commands.md).
 
 ## Inventario
 
-- Se lee 2,5 s después de la lectura anterior si hay algún agente trabajando o esperando, y a los 15 s si no. Se envía si cambia algo, y al menos una vez por minuto.
+- Se lee 2,5 s después de la lectura anterior si hay algún agente trabajando o esperando, o si se acaba de cumplir una orden, y a los 15 s si no. Se envía si cambia algo, y al menos una vez por minuto.
 - **Si no se puede leer Orca, no se envía nada**: el heartbeat dice el motivo y el servidor conserva lo último. No es lo mismo que una lista vacía.
 - `state.db` (SQLite) guarda la última foto de cada adaptador y su contador, antes de enviarla. Sin conexión se conserva solo la última. Si se borra, el conector empieza otro `epoch`.
 

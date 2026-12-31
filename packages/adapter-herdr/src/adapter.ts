@@ -67,6 +67,13 @@ const PERMISSIONS = [
   'Read,Write,Edit',
 ];
 
+/**
+ * All that ever reaches the terminal. Without the second part, agents take the folder of the message
+ * for the one of the task, and what they write there is ignored by Git.
+ */
+const sentenceFor = (file: string): string =>
+  `Read the file ${file} and do what it says. Work in the root of the repository, which is the current directory. The folder of that file is only for the message: do not write in it.`;
+
 const STATES = new Map<string, RuntimeState>([
   ['working', 'working'],
   ['blocked', 'waiting_input'],
@@ -221,7 +228,7 @@ export class HerdrAdapter implements AgentAdapter {
           '--session-id',
           randomUUID(),
           // The first message of the agent. If it has to ask for trust, it waits behind the dialog.
-          `Read the file ${file} of this folder. It has the task that you have to do. Do it.`,
+          sentenceFor(file),
         ],
         createdAt: this.#environment.now().getTime(),
         started: false,
@@ -263,10 +270,7 @@ export class HerdrAdapter implements AgentAdapter {
     }
     const file = await this.#prepare(() => leaveMessage(launch.worktree, message));
     try {
-      await this.#herdr.prompt(
-        launch.name,
-        `Read the file ${file} of this folder. It has a message for you. Do what it says.`,
-      );
+      await this.#herdr.prompt(launch.name, sentenceFor(file));
       return { outcome: 'accepted' };
     } catch (error) {
       if (refusedWith(error, 'agent_blocked', 'agent_not_found')) throw withoutEffect(error);

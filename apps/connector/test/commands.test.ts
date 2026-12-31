@@ -233,6 +233,16 @@ describe('orders', () => {
     expect(output()).not.toContain('SECRET');
   });
 
+  it('shows what an order changed without waiting for the next idle reading', async () => {
+    const { orders, server, run } = await setUp();
+    run('control', { idleMs: 60_000 });
+    const inventories = () =>
+      server.received.filter(({ path }) => path === 'inventory').map(({ body }) => body);
+    await until(() => expect(inventories()).toHaveLength(1));
+    orders.enqueue(launch);
+    await until(() => expect(inventories().at(-1)).toContain(`mock-launch-${COMMAND_ID}`));
+  });
+
   it('asks for none in monitor mode', async () => {
     const { orders, server, launches, run } = await setUp();
     orders.enqueue(launch);

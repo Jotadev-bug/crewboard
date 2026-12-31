@@ -12,7 +12,7 @@ Orca no permite lanzar un agente con permisos restringidos (ADR-005). Herdr sí:
 
 `adapter-herdr` lanza Claude Code, le escribe, dice su estado y lo para. Solo se anuncia con versiones de Herdr probadas (0.9.5 en Windows) y solo actúa con `start --control` y la política local.
 
-1. **El texto remoto nunca pasa por la terminal ni por un argumento.** Va a `.crewboard-<azar>/message.md`, dentro del worktree del agente. Lo que se envía es una frase fija que pide leerlo. La carpeta es nueva en cada mensaje, así que no se sigue nada que el agente dejara allí, y lleva un `.gitignore` con `*`, para que `git add -A` no la incluya.
+1. **El texto remoto nunca pasa por la terminal ni por un argumento.** Va a `.crewboard-<azar>/message.md`, dentro del worktree del agente. Lo que se envía es una frase fija que pide leerlo y trabajar en la raíz del repositorio; sin lo segundo, el agente escribía junto al mensaje, donde Git lo ignora. La carpeta es nueva en cada mensaje, así que no se sigue nada que el agente dejara allí, y lleva un `.gitignore` con `*`, para que `git add -A` no la incluya.
 2. **Permisos fijos: leer y editar en su carpeta.** `--permission-mode acceptEdits --restricted --setting-sources "" --strict-mcp-config --tools "Read,Write,Edit"`. Sin shell, red, MCP ni ajustes o hooks del usuario o del repositorio. No hay opción para cambiarlos. El dueño solo puede elegir el modelo.
 3. **Se verifican.** Tras lanzar, y antes de cada mensaje o cancelación, se comparan los argumentos del proceso (`pane process-info`) con los pedidos, que incluyen un id de sesión que solo conoce el conector. Si al lanzar no coinciden, se cierra ese panel y el resultado es `unknown`.
 4. **Un worktree y una rama por lanzamiento** (`crewboard/cb-…`), desde el commit que el dueño tenga abierto, en `<carpeta del conector>-worktrees`: fuera de la carpeta de la credencial. Los crea Git con los hooks desactivados; `herdr worktree create` los ejecuta. Después el conector no vuelve a ejecutar Git ni nada en esa carpeta, y no la borra.
@@ -27,7 +27,8 @@ Orca no permite lanzar un agente con permisos restringidos (ADR-005). Herdr sí:
 | Herdr | `state` | Evidencia |
 |---|---|---|
 | `blocked` | `waiting_input` | Observado, con el aviso de confianza |
-| `working`, `done`, `idle` | El mismo | Documentado por Herdr; no observado con estos argumentos |
+| `working`, `done` | El mismo | Observado |
+| `idle` | `idle` | Documentado por Herdr: es `done` cuando el dueño ya lo ha visto |
 | Otro | `unknown` | – |
 | Panel cerrado por una cancelación | `done`, con `cancelled` si estaba ocupado, durante 24 h | Observado |
 
@@ -73,4 +74,5 @@ Por decidir: cómo se representan los hijos como runs (ADR-008), si se cancelan 
 
 1. `packages/adapter-herdr/test` pasa la batería de contrato y cubre las reglas con un Herdr falso y Git real. Ya se ejecuta.
 2. Con Herdr real y el conector completo contra un servidor simulado, en un repositorio nuevo: lanzar, ver `waiting_input`, rechazar un mensaje y cancelar. Hecho el 2026-12-31.
-3. **Pendiente:** lo mismo en un repositorio de confianza, hasta que el agente termine la tarea y reciba un mensaje; y que `--restricted` impide leer fuera de la carpeta.
+3. Lo mismo en un repositorio de confianza, con haiku: el agente termina la tarea, atiende dos mensajes, `--restricted` le niega leer un archivo de fuera sin mostrar ningún aviso, y cancelar cierra solo su panel. Hecho el 2026-12-31.
+4. **Pendiente:** Linux, macOS y otras versiones de Herdr.

@@ -1,6 +1,6 @@
 {
   "meta": {
-    "note": "Captured on 2026-12-31 with Herdr 0.9.5 and Claude Code 2.1.358 on Windows. Paths, names and ids are synthetic. Errors arrive on stderr with exit code 1. Only `agentListed` with `blocked` was captured: no agent got past the trust dialog."
+    "note": "Captured on 2026-12-31 with Herdr 0.9.5 and Claude Code 2.1.358 on Windows. Paths, names and ids are synthetic. Errors arrive on stderr with exit code 1. `agentListed` was captured with `blocked`; the rows with `working` and `done` only differ in `agent_status`."
   },
   "status": {
     "client": { "version": "0.9.5", "channel": "stable", "protocol": 22 },
