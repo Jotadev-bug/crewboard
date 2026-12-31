@@ -13,6 +13,7 @@ El 2026-12-31 se decidió dejar las revisiones de seguridad y las pasadas de QA 
 | DEV-009 (API) | Tokens de dispositivo, canje, rotación, revocación y latido sin revisión de seguridad ni de código |
 | DEV-009 (conector) | Guardado de la credencial y permisos de la carpeta sin revisión; Linux y macOS solo los prueba la CI |
 | DEV-010 | Ruta de inventario, política de repositorios publicados y `state.db` sin revisión; solo probado con adapter-mock de extremo a extremo |
+| DEV-020 | Dockerfile, Compose de producción, proxy y guía sin revisión; TLS, SSE a través del proxy y emparejamiento contra el despliegue sin probar |
 | Web conectada a la API | Sin revisión; las pantallas de entrada, invitaciones, miembros y proyectos no tienen pruebas automáticas de interfaz |
 | DEV-004, 005 y 007 | El último commit de cada una solo lo revisó el orquestador |
 
@@ -30,6 +31,8 @@ El 2026-12-31 se decidió dejar las revisiones de seguridad y las pasadas de QA 
 - La web en vivo no se ha probado detrás de un proxy con HTTPS y HTTP/2. Con HTTP/1.1, unas 6 pestañas abiertas agotan las conexiones del navegador (ADR-004).
 - Las sesiones que dejan de listarse nunca se borran: un host malicioso podría acumularlas sin límite.
 - No se ha medido el retraso de detección de un Orca real a través del conector (ADR-005).
+- La API no tiene ruta de salud: el healthcheck usa `/api/v1/me`, que no comprueba la base de datos.
+- `.env.example` y `PROJECT.md` mencionan `EVENT_RETENTION_DAYS`, pero la API no la lee: los eventos no se purgan.
 - Apagado del servidor con SIGTERM en Linux.
 - La web solo se ha probado en Chromium: faltan Firefox, Safari, un móvil real y un lector de pantalla.
 
