@@ -1,0 +1,262 @@
+{
+  "meta": {
+    "orcaVersion": "1.4.313",
+    "platform": "win32",
+    "args": [
+      "worktree",
+      "ps",
+      "--limit",
+      "10000",
+      "--json"
+    ],
+    "exitCode": 0,
+    "anonymized": true
+  },
+  "stdout": {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "ok": true,
+    "result": {
+      "worktrees": [
+        {
+          "workspaceKind": "git",
+          "worktreeId": "00000000-0000-4000-8000-000000000002::C:/Users/dev/projects/demo-1",
+          "repoId": "00000000-0000-4000-8000-000000000002",
+          "hostId": "local",
+          "identity": {
+            "key": "00000000-0000-4000-8000-000000000003:local:00000000-0000-4000-8000-000000000004",
+            "executionHostId": "local",
+            "instanceId": "00000000-0000-4000-8000-000000000004"
+          },
+          "terminalPlatform": "win32",
+          "repo": "Synthetic repo",
+          "path": "C:/Users/dev/projects/demo-1",
+          "branch": "refs/heads/feat/demo-2",
+          "isArchived": false,
+          "isMainWorktree": true,
+          "hasHostSidebarActivity": true,
+          "defaultBranch": true,
+          "worktreeInstanceId": "00000000-0000-4000-8000-000000000004",
+          "parentWorktreeId": null,
+          "childWorktreeIds": [],
+          "workspaceLineage": null,
+          "displayName": "Synthetic displayName",
+          "workspaceStatus": "in-progress",
+          "sortOrder": 3,
+          "lastActivityAt": 1767225600000,
+          "linkedIssue": null,
+          "linkedPR": null,
+          "linkedLinearIssue": null,
+          "linkedGitLabMR": null,
+          "linkedGitLabIssue": null,
+          "linkedItems": [],
+          "comment": "",
+          "isPinned": false,
+          "isActive": false,
+          "unread": false,
+          "liveTerminalCount": 1,
+          "hasAttachedPty": true,
+          "unverifiableTerminalCount": 0,
+          "lastOutputAt": 1767225601000,
+          "preview": "Synthetic preview",
+          "status": "active",
+          "agents": [
+            {
+              "paneKey": "00000000-0000-4000-8000-000000000005:00000000-0000-4000-8000-000000000006",
+              "address": "term_00000000-0000-4000-8000-000000000007",
+              "orcaSessionId": "00000000-0000-4000-8000-000000000008",
+              "parentPaneKey": null,
+              "state": "done",
+              "agentType": "claude",
+              "prompt": "Synthetic prompt",
+              "taskTitle": null,
+              "displayName": null,
+              "conversationName": "Synthetic conversationName",
+              "lastAssistantMessage": "Synthetic lastAssistantMessage",
+              "toolName": null,
+              "toolInput": null,
+              "interrupted": false,
+              "mainAgent": {
+                "state": "done",
+                "stateStartedAt": 1767225602000
+              },
+              "stateStartedAt": 1767225602000,
+              "updatedAt": 1767225602000,
+              "hasLivePty": true,
+              "programStatus": {
+                "state": "done",
+                "observedAt": 1767225603000
+              }
+            }
+          ],
+          "sidebarStatus": "done",
+          "terminalVerdict": "live",
+          "environment": {
+            "id": "local",
+            "name": "local"
+          },
+          "parent": null,
+          "address": {
+            "environment": "local",
+            "worktree": "identity:00000000-0000-4000-8000-000000000003:local:00000000-0000-4000-8000-000000000004",
+            "line": "--environment local --worktree identity:00000000-0000-4000-8000-000000000003:local:00000000-0000-4000-8000-000000000004"
+          }
+        },
+        {
+          "workspaceKind": "git",
+          "worktreeId": "00000000-0000-4000-8000-000000000009::C:/Users/dev/projects/demo-4",
+          "repoId": "00000000-0000-4000-8000-000000000009",
+          "hostId": "local",
+          "identity": {
+            "key": "00000000-0000-4000-8000-000000000003:local:00000000-0000-4000-8000-000000000010",
+            "executionHostId": "local",
+            "instanceId": "00000000-0000-4000-8000-000000000010"
+          },
+          "terminalPlatform": "win32",
+          "repo": "Synthetic repo",
+          "path": "C:/Users/dev/projects/demo-4",
+          "branch": "refs/heads/feat/demo-5",
+          "isArchived": false,
+          "isMainWorktree": false,
+          "hasHostSidebarActivity": true,
+          "defaultBranch": false,
+          "cliCreated": true,
+          "worktreeInstanceId": "00000000-0000-4000-8000-000000000010",
+          "parentWorktreeId": null,
+          "childWorktreeIds": [],
+          "workspaceLineage": null,
+          "displayName": "Synthetic displayName",
+          "workspaceStatus": "in-progress",
+          "sortOrder": 6,
+          "lastActivityAt": 1767225604000,
+          "createdAt": 1767225604000,
+          "creatorProvenance": {
+            "kind": "host"
+          },
+          "linkedIssue": null,
+          "linkedPR": null,
+          "linkedLinearIssue": null,
+          "linkedGitLabMR": null,
+          "linkedGitLabIssue": null,
+          "linkedItems": [],
+          "comment": "",
+          "isPinned": false,
+          "isActive": false,
+          "unread": false,
+          "liveTerminalCount": 0,
+          "hasAttachedPty": false,
+          "unverifiableTerminalCount": 0,
+          "lastOutputAt": null,
+          "preview": "",
+          "status": "inactive",
+          "agents": [
+            {
+              "paneKey": "structured-agent-session-00000000-0000-4000-8000-000000000011:00000000-0000-4000-8000-000000000012",
+              "address": "orca_session_id:00000000-0000-4000-8000-000000000011",
+              "orcaSessionId": "00000000-0000-4000-8000-000000000011",
+              "parentPaneKey": null,
+              "state": "done",
+              "agentType": "claude",
+              "prompt": "Synthetic prompt",
+              "taskTitle": null,
+              "displayName": null,
+              "conversationName": "Synthetic conversationName",
+              "lastAssistantMessage": null,
+              "toolName": null,
+              "toolInput": null,
+              "interrupted": false,
+              "mainAgent": {
+                "state": "done",
+                "outcome": "interruption",
+                "stateStartedAt": 1767225605000
+              },
+              "stateStartedAt": 1767225605000,
+              "updatedAt": 1767225605000,
+              "children": [],
+              "subagentObservation": "live"
+            }
+          ],
+          "sidebarStatus": "failed",
+          "terminalVerdict": "none",
+          "environment": {
+            "id": "local",
+            "name": "local"
+          },
+          "parent": null,
+          "address": {
+            "environment": "local",
+            "worktree": "identity:00000000-0000-4000-8000-000000000003:local:00000000-0000-4000-8000-000000000010",
+            "line": "--environment local --worktree identity:00000000-0000-4000-8000-000000000003:local:00000000-0000-4000-8000-000000000010"
+          }
+        },
+        {
+          "workspaceKind": "git",
+          "worktreeId": "00000000-0000-4000-8000-000000000009::C:/Users/dev/projects/demo-7",
+          "repoId": "00000000-0000-4000-8000-000000000009",
+          "hostId": "local",
+          "identity": {
+            "key": "00000000-0000-4000-8000-000000000003:local:00000000-0000-4000-8000-000000000013",
+            "executionHostId": "local",
+            "instanceId": "00000000-0000-4000-8000-000000000013"
+          },
+          "terminalPlatform": "win32",
+          "repo": "Synthetic repo",
+          "path": "C:/Users/dev/projects/demo-7",
+          "branch": "refs/heads/feat/demo-2",
+          "isArchived": false,
+          "isMainWorktree": true,
+          "hasHostSidebarActivity": false,
+          "defaultBranch": true,
+          "worktreeInstanceId": "00000000-0000-4000-8000-000000000013",
+          "parentWorktreeId": null,
+          "childWorktreeIds": [],
+          "workspaceLineage": null,
+          "displayName": "Synthetic displayName",
+          "workspaceStatus": "in-progress",
+          "sortOrder": 8,
+          "lastActivityAt": 0,
+          "linkedIssue": null,
+          "linkedPR": null,
+          "linkedLinearIssue": null,
+          "linkedGitLabMR": null,
+          "linkedGitLabIssue": null,
+          "linkedItems": [],
+          "comment": "",
+          "isPinned": false,
+          "isActive": false,
+          "unread": false,
+          "liveTerminalCount": 0,
+          "hasAttachedPty": false,
+          "unverifiableTerminalCount": 0,
+          "lastOutputAt": null,
+          "preview": "",
+          "status": "inactive",
+          "agents": [],
+          "sidebarStatus": "inactive",
+          "terminalVerdict": "none",
+          "environment": {
+            "id": "local",
+            "name": "local"
+          },
+          "parent": null,
+          "address": {
+            "environment": "local",
+            "worktree": "identity:00000000-0000-4000-8000-000000000003:local:00000000-0000-4000-8000-000000000013",
+            "line": "--environment local --worktree identity:00000000-0000-4000-8000-000000000003:local:00000000-0000-4000-8000-000000000013"
+          }
+        }
+      ],
+      "hostScope": {
+        "hostIds": [
+          "local"
+        ],
+        "omittedHostIds": []
+      },
+      "totalCount": 3,
+      "truncated": false,
+      "installationId": "00000000-0000-4000-8000-000000000014"
+    },
+    "_meta": {
+      "runtimeId": "00000000-0000-4000-8000-000000000015"
+    }
+  }
+}

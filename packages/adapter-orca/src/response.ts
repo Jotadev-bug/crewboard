@@ -55,9 +55,18 @@ export const AgentSchema = z.object({
   /** Null while Orca does not know it. */
   agentType: z.unknown().optional(),
   state: z.string(),
-  mainAgent: z.object({ outcome: z.string().nullish() }).nullish(),
+  mainAgent: z
+    .object({
+      /** Differs from the row's when subagents are still busy after the turn. */
+      state: z.string().optional().catch(undefined),
+      outcome: z.string().nullish(),
+    })
+    .nullish(),
+  /** What a terminal program says about itself. Only a hint, so an odd one does not drop the row. */
+  programStatus: z.object({ state: z.string() }).optional().catch(undefined),
 });
 
+export type Agent = z.infer<typeof AgentSchema>;
 export type Inventory = z.infer<typeof InventorySchema>;
 export type Placement = z.infer<typeof PlacementSchema>;
 

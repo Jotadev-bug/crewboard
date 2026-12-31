@@ -11,6 +11,7 @@ import {
   AgentSchema,
   PlacementSchema,
   WorktreeSchema,
+  type Agent,
   type Inventory,
   type Placement,
 } from './response.js';
@@ -26,11 +27,16 @@ type Turn = Pick<RuntimeSession, 'state' | 'lastTurnOutcome'>;
 
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
 
-/** ADR-005, "Estados". `working`, `blocked` and `waiting` have not been observed yet. */
-function toTurn(state: string, outcome: string | null | undefined): Turn {
+/** ADR-005, "Estados". */
+function toTurn({ state, mainAgent, programStatus }: Agent): Turn {
+  const outcome = mainAgent?.outcome;
   switch (state) {
     case 'working':
-      return { state: 'working' };
+      // After an interruption in a terminal, Orca keeps this state for about two minutes while the
+      // program already says that it is idle.
+      return mainAgent?.state === 'working' && programStatus?.state === 'idle'
+        ? { state: 'unknown' }
+        : { state: 'working' };
     case 'blocked':
     case 'waiting':
       return { state: 'waiting_input' };
@@ -162,7 +168,7 @@ export function toSessionInventory(
         omissions.add('invalid_sessions');
         continue;
       }
-      const { orcaSessionId, state, mainAgent } = agent.data;
+      const { orcaSessionId } = agent.data;
       if (!orcaSessionId) {
         omissions.add('unidentified_sessions');
         continue;
@@ -172,7 +178,7 @@ export function toSessionInventory(
         externalId: toExternalId(orcaSessionId),
         kind: 'unknown',
         agentType: agentType.success ? agentType.data : 'unknown',
-        ...toTurn(state, mainAgent?.outcome),
+        ...toTurn(agent.data),
         repositoryRef,
         workspaceRef: `ws-${sha256(worktree.data.worktreeId).slice(0, 32)}`,
         ...(branch && { branch }),

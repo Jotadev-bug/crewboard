@@ -1,6 +1,6 @@
 # DEV-002: spike de Orca
 
-Fecha: 2026-12-26. Referencia: `PROJECT.md` §7.
+Fecha: 2026-12-26. Ampliado el 2026-12-31 con un agente en marcha. Referencia: `PROJECT.md` §7.
 
 ## Conclusión
 
@@ -8,7 +8,8 @@ Fecha: 2026-12-26. Referencia: `PROJECT.md` §7.
 - **`done` no significa éxito.** Los turnos fallidos y cancelados también llegan como `done`. El resultado solo está en `worktree ps` (`mainAgent.outcome`), no en `agent list`.
 - **`launch` debe seguir desactivado.** En una instalación sin tocar, Orca lanza los agentes con acceso total y `agent launch` no tiene opción para restringirlo.
 - **No hay `cancel` en la CLI** para una sesión cualquiera.
-- Solo se ha observado el estado `done`. `working`, `blocked` y `waiting` siguen siendo hipótesis respaldadas por el código fuente.
+- **`working`, `blocked` y `waiting` confirmados** con agentes reales; ver "Prueba con un agente en marcha".
+- **En terminal, `working` puede ser falso** durante unos dos minutos tras interrumpir al agente. El adaptador lo publica como `unknown`.
 
 Cada afirmación lleva su origen: **[O]** observado en esta máquina, **[A]** ayuda de la CLI, **[F]** código fuente del tag instalado.
 
@@ -39,8 +40,8 @@ No se ha copiado código de Orca. No se ha comprobado que el binario instalado s
 | Hosts | `host list --json` | No: apagado devuelve solo el local [O] | Probado, con un destino SSH desconectado | Opcional |
 | Terminales | `terminal list --json` | Sí [F] | Probado; solo terminales `exited` | No |
 | Leer conversación | `agent read`, `search`, `terminal read` | Sí [F] | **No ejecutado**: devuelve conversaciones | Nunca (invariante 5) |
-| Lanzar | `agent launch` | Sí [F] | No ejecutado | Desactivado |
-| Enviar mensaje | `agent send` | Sí [F] | No ejecutado; solo chats, rechaza terminales [A] | Desactivado |
+| Lanzar | `agent launch` | Sí [F] | Solo en la prueba del 2026-12-31 | Desactivado |
+| Enviar mensaje | `agent send` | Sí [F] | Solo en la prueba del 2026-12-31; solo chats, rechaza terminales [A] | Desactivado |
 | Cancelar | No existe `agent stop` [O] | – | Ver abajo | `cancel: false` |
 | Eventos | Sin suscripción general en la CLI [A] | – | `agent wait` solo espera un `agent send` | Polling |
 
@@ -56,16 +57,46 @@ Valores posibles de `state` según el código: `working`, `blocked`, `waiting`, 
 
 | Orca | Hipótesis inicial | Resultado | Propuesta para `RuntimeState` |
 |---|---|---|---|
-| `working` | `working` | No observado | `working` |
-| `blocked`, `waiting` | `waiting_input` | No observado. La ayuda dice que ambos piden a una persona [A] | `waiting_input` |
+| `working` | `working` | **Observado** en chat y terminal | `working` |
+| `working` con `mainAgent.state: "working"` y `programStatus.state: "idle"` | (no prevista) | **Observado** en terminal, tras una interrupción | `unknown` |
+| `blocked` | `waiting_input` | **Observado**: permiso pendiente en un chat | `waiting_input` |
+| `waiting` | `waiting_input` | **Observado**: pregunta en un chat y permiso pendiente en una terminal | `waiting_input` |
 | `done` + `success` | `done` | Observado | `done` |
 | `done` + `failure` | (no prevista) | **Observado**: la hipótesis era incompleta | `failed` |
 | `done` + `cancellation` | (no prevista) | **Observado**, con `interrupted: true` | Decisión del arquitecto; mientras tanto `done` |
 | `done` sin `outcome` | (no prevista) | **Observado** | `done`, sin afirmar éxito |
-| `done` + `superseded`, `interruption`, `unconfirmed` | (no prevista) | No observado; existen en el código [F] | `unknown` |
+| `done` + `interruption` | (no prevista) | **Observado**: el proceso murió a mitad de turno | `unknown` |
+| `done` + `superseded`, `unconfirmed` | (no prevista) | No observado; existen en el código [F] | `unknown` |
 | Otro valor | `unknown` | No observado | `unknown` |
 
 `idle` no tiene equivalente en `state`. Existe en `activity.status` [F], que es presentación del escritorio y puede faltar; no conviene basar el mapeo en él.
+
+### Prueba con un agente en marcha
+
+El 2026-12-31, con autorización del usuario: Orca 1.4.313 en Windows, Claude Code 2.1.358 (Haiku) y dos repositorios desechables, uno configurado en el adaptador y otro no. Orca se arrancó con `orca serve` y un perfil temporal (`ORCA_USER_DATA_PATH`), sin abrir el Orca del usuario. Se leyó con `OrcaAdapter`; solo se sustituyó el ejecutor de procesos, porque el real borra esa variable. Todo lo de esta sección es [O], salvo lo marcado.
+
+| Situación | Chat | Terminal |
+|---|---|---|
+| Recién abierto, sin ningún turno | – | `done` sin `outcome` y `prompt` vacío |
+| Trabajando | `working` | `working`; en el primer turno llegó unos 5 s tarde y en otro, de 5 s, no llegó a verse |
+| Permiso pendiente | `blocked` | `waiting` |
+| Pregunta pendiente | `waiting` | No probado |
+| Turno acabado con éxito | `done` + `success` | `done` **sin `outcome`** |
+| Interrumpido con el teclado | – | `working` unos 115 s más y después `done` sin `outcome` ni `prompt` |
+| Proceso muerto a mitad de turno | `done` + `interruption` | No probado |
+| El agente sale con normalidad | – | La fila desaparece, sin estado final |
+| Terminal cerrada con un permiso pendiente | – | La fila desaparece |
+| Worktree borrado | La fila desaparece | – |
+| Runtime muerto | Error `runtime_unavailable`, nunca una lista vacía | Igual |
+| Runtime reiniciado con una pregunta pendiente | `done` + `interruption`, mismo `orcaSessionId` | No probado |
+
+- **El `working` falso tras interrumpir es deliberado.** Orca da prioridad a los hooks y espera dos minutos de silencio antes de creer lo que dice el propio programa [F]. Ese aviso llega en `programStatus`, que solo traen las terminales. Con subagentes activos la fila es `working` y `mainAgent.state` es `done` [F]; ese caso sigue siendo `working`.
+- **En terminal no se puede saber si un turno acabó bien, se canceló o ni siquiera empezó**: los tres son `done` sin `outcome`.
+- **Solo se publicó el repositorio configurado**, con agentes en los dos. De cada sesión salieron el identificador, el tipo de agente, el estado, la referencia local, un hash del worktree y la rama.
+- **La rama puede llevar un nombre de usuario**: Orca crea las suyas con el prefijo `<usuario>/`.
+- `repo hide` no quita filas de `worktree ps`.
+- `terminal close --all` no detiene un chat.
+- Una llamada a `status` superó los 5 s de límite con la máquina cargada, y `worktree ps` llegó a 6,9 s con solo tres worktrees. El adaptador lo daría como `runtime_unreachable` y como una lectura lenta.
 
 ### Trampas del inventario
 
@@ -94,10 +125,12 @@ Valores posibles de `state` según el código: `working`, `blocked`, `waiting`, 
 
 ## Seguridad y privacidad
 
-1. **Lanzamiento con acceso total por defecto.** El ajuste inicial es `agentPermissionDefault: "full-access"` [F, `src/shared/settings/default-global-settings.ts`]. En los argumentos de lanzamiento eso equivale a `--dangerously-skip-permissions` en Claude y `--dangerously-bypass-approvals-and-sandbox` en Codex [F]. `agent launch` no ofrece ningún parámetro de permisos [A]. No se leyó la configuración de esta máquina.
+1. **Lanzamiento con acceso total por defecto.** El ajuste inicial es `agentPermissionDefault: "full-access"` [F, `src/shared/settings/default-global-settings.ts`]. En los argumentos de lanzamiento eso equivale a `--dangerously-skip-permissions` en Claude y `--dangerously-bypass-approvals-and-sandbox` en Codex [F]. `agent launch` no ofrece ningún parámetro de permisos [A]. No se leyó la configuración de esta máquina. En un perfil nuevo, la terminal se lanzó con `--dangerously-skip-permissions` [O]. Con `permissions.disableBypassPermissionsMode: "disable"` en el `.claude/settings.json` del repositorio, el agente arrancó en modo manual y pidió permiso [O].
 2. **Las respuestas de inventario ya traen contenido privado.** `agent list` incluye título y último mensaje; `worktree ps` añade prompt, herramienta y su entrada, comentario y datos de PR. El adaptador debe quedarse solo con los campos permitidos al validar y no registrar nunca la salida en bruto.
 3. **Variables `ORCA_*` heredadas** (`ORCA_ENVIRONMENT`, `ORCA_PAIRING_CODE`, `ORCA_USER_DATA_PATH`) pueden redirigir la CLI a otro runtime. El conector debe limpiarlas al crear el proceso.
-4. En Windows funciona `orca.exe` con argumentos separados y sin shell [O]. En la instalación conviven `orca.exe` y `orca.cmd`.
+4. **No apareció la pregunta de confianza en la carpeta.** Los tres directorios de prueba quedaron marcados como de confianza en `~/.claude.json` sin que nadie respondiera [O]. No se comprobó quién lo escribe.
+5. **Un perfil aislado no está aislado del todo.** `orca serve` reescribió dos scripts compartidos en `~/.orca/agent-hooks` (los de Antigravity) con rutas de su propia copia, y creó un directorio en `%LOCALAPPDATA%\Orca\daemon-host-profiles` [O]. Hay que guardar los originales antes de repetir la prueba.
+6. En Windows funciona `orca.exe` con argumentos separados y sin shell [O]. En la instalación conviven `orca.exe` y `orca.cmd`.
 
 ## Rendimiento
 
@@ -117,7 +150,10 @@ En `packages/adapter-orca/fixtures/1.4.313/win32/`. Cada archivo guarda versión
 | Errores | `agent-list-invalid-state`, `agent-show-unknown`, `worktree-current-outside` |
 | Terminal cerrado | `terminal-list-exited` |
 | Salida no JSON | `version-not-json.txt` |
-| **Activo y en espera** | **Faltan: no se observaron y no se han inventado** |
+| Trabajando | `worktree-ps-chat-working`, `worktree-ps-terminal-working` |
+| En espera | `worktree-ps-chat-blocked`, `worktree-ps-chat-waiting`, `worktree-ps-terminal-waiting` |
+| Terminal sin turnos, con turno acabado e interrumpida | `worktree-ps-terminal-new`, `-done`, `-interrupted`, `-interrupted-later` |
+| Proceso muerto a mitad de turno | `worktree-ps-chat-process-died` |
 
 Estructura, tipos, booleanos y enums son reales. Textos, rutas, ramas, IDs, fechas y números son sintéticos. Las filas son una muestra por forma y estado, de modo que `totalCount` y las listas no reflejan cantidades reales; `capabilities` y las CLIs instaladas están recortadas y `topologyRevisions` se vació porque sus claves son rutas.
 
@@ -129,14 +165,17 @@ node docs/spikes/orca/capture-fixtures.mjs <ruta-absoluta-al-ejecutable-de-orca>
 
 El script solo ejecuta lecturas, mantiene la salida en bruto en memoria y aborta ante un valor de enum o un mensaje de error que no esté en su lista. Un aborto significa revisar el valor a mano antes de permitirlo.
 
+Las capturas `worktree-ps-*` se hicieron con el mismo anonimizador y dos enums más, que el script todavía no incluye: `programStatus.state` (`working`, `idle`, `done`, `blocked`) y `programStatus.kind` (`permission`, `question`). Sin ellos, el script aborta si hay una terminal activa.
+
 ## Qué no se pudo probar
 
 - **Segunda máquina**, Linux, macOS y WSL. Tampoco `--environment` contra un Orca emparejado ni un SSH conectado.
-- **Agentes en `working`, `blocked` y `waiting`.** Un sondeo de unos nueve minutos con `worktree ps` cada 8 s (más lo que tarda la llamada) solo vio `done`. Provocarlos exige lanzar agentes, que no estaba autorizado.
-- Agente dormido a mitad de turno, `orcaSessionId: null`, y los resultados `superseded`, `interruption` y `unconfirmed`.
+- **El Orca de escritorio con agentes en marcha**: la prueba usó el servidor sin ventana. Tampoco Codex ni otros agentes, ni subagentes activos.
+- La cancelación de un chat desde la interfaz, y responder a un permiso o a una pregunta: no se respondió a ninguno.
+- Agente dormido a mitad de turno, `orcaSessionId: null`, y los resultados `superseded` y `unconfirmed`.
 - Orca no instalado, `starting`, `graph_not_ready`, `runtime_access_denied`, `incompatible_runtime` y timeouts.
 - El apagado real de la aplicación: se simuló con perfiles aislados.
-- `agent launch`, `agent send`, `agent wait` y su reintento idempotente. Solo se conocen por la ayuda.
+- `agent wait` y el reintento idempotente de `agent launch` y `agent send`. Lanzar y enviar funcionaron en la prueba, pero no se examinaron sus fallos.
 - Otras versiones de Orca y agentes distintos de Claude y Codex.
 
 ## Propuestas
@@ -147,4 +186,9 @@ Para el arquitecto (`adapter-core`):
 2. Que `listSessions()` pueda declarar un inventario parcial (hosts omitidos, truncado). Hoy devuelve solo un array.
 3. Que `probe()` devuelva un motivo tipado de indisponibilidad en lugar de solo `available: boolean`.
 
-Para cerrar el spike hace falta autorización del usuario para lanzar un agente en un repositorio de prueba y capturar `working` y `blocked`/`waiting`, y una segunda máquina.
+Las tres están aceptadas en ADR-005. De la prueba del 2026-12-31 salen dos más:
+
+4. Añadir a la tabla de estados de ADR-005 el `working` contradicho por `programStatus`, y pasar a "Observado" `working`, `blocked`, `waiting` e `interruption`.
+5. Decidir si `done` sin `outcome` y con `prompt` vacío debe ser `idle`. Hoy una terminal recién abierta se publica como `done`. Exige leer si `prompt` está vacío, sin sacarlo del adaptador.
+
+Para cerrar el spike falta una segunda máquina.

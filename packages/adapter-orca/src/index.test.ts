@@ -8,7 +8,7 @@ import { OrcaAdapter, type OrcaRepository } from './index.js';
 import type { CommandLimits, CommandOutput } from './process.js';
 
 // Recorded output of the real CLI (docs/spikes/orca). Everything built with `rows`, `failure` or
-// `status` below is SYNTHETIC: situations that nobody has captured yet.
+// `status` below is SYNTHETIC: situations that nobody has captured, or variations of one.
 
 interface Fixture {
   meta: { args: string[]; exitCode: number };
@@ -307,7 +307,67 @@ describe('listSessions', () => {
     expect(new Set(sessions.map((s) => s.workspaceRef)).size).toBe(8);
   });
 
-  // ADR-005, "Estados". Only the `done` rows with success, failure, cancellation or nothing are real.
+  // Each capture has a session in the configured repository. In the terminal ones there is also a
+  // chat, in the other repository.
+  const LIVE_CHAT = [{ localRef: 'live', path: 'C:/Users/dev/projects/demo-4' }];
+  const LIVE_TERMINAL = [{ localRef: 'live', path: 'C:/Users/dev/projects/demo-1' }];
+  const LIVE_CASES: [string, OrcaRepository[], string][] = [
+    ['chat-working', LIVE_CHAT, 'working'],
+    ['chat-blocked', LIVE_CHAT, 'waiting_input'],
+    ['chat-waiting', LIVE_CHAT, 'waiting_input'],
+    ['chat-process-died', LIVE_CHAT, 'unknown'],
+    ['terminal-new', LIVE_TERMINAL, 'done'],
+    ['terminal-working', LIVE_TERMINAL, 'working'],
+    ['terminal-waiting', LIVE_TERMINAL, 'waiting_input'],
+    ['terminal-done', LIVE_TERMINAL, 'done'],
+    ['terminal-interrupted', LIVE_TERMINAL, 'unknown'],
+    ['terminal-interrupted-later', LIVE_TERMINAL, 'done'],
+  ];
+
+  it.each(LIVE_CASES)('maps the recorded agent: %s', async (name, repositories, state) => {
+    const { sessions, omissions } = await list(recorded(`worktree-ps-${name}`), repositories);
+    // Orca reports no outcome in any of them, except for the process that died.
+    expect(sessions.map((s) => [s.repositoryRef, s.agentType, s.state, s.lastTurnOutcome])).toEqual(
+      [['live', 'claude', state, undefined]],
+    );
+    expect(omissions).toEqual([]);
+  });
+
+  it('publishes only the recorded agent of the configured repository', async () => {
+    const reply = recorded('worktree-ps-terminal-working');
+    const read = async (path: string) =>
+      (await list(reply, [{ localRef: 'live', path }])).sessions.map((s) => s.state);
+    expect(await read('C:/Users/dev/projects/demo-1')).toEqual(['working']);
+    expect(await read('C:/Users/dev/projects/demo-7')).toEqual(['unknown']);
+  });
+
+  // Orca keeps `working` for about two minutes after a terminal agent is interrupted.
+  // `working` over a main agent that is done means that its subagents are busy.
+  it.each<[string, unknown, unknown, string]>([
+    ['working', 'working', { state: 'idle' }, 'unknown'],
+    ['working', 'done', { state: 'idle' }, 'working'],
+    ['working', undefined, { state: 'idle' }, 'working'],
+    ['working', 7, { state: 'idle' }, 'working'],
+    ['working', 'working', { state: 'working' }, 'working'],
+    ['working', 'working', { state: 'done' }, 'working'],
+    ['working', 'working', { state: 'new' }, 'working'],
+    ['working', 'working', undefined, 'working'],
+    ['working', 'working', null, 'working'],
+    ['working', 'working', 'odd', 'working'],
+    ['working', 'working', { state: 7 }, 'working'],
+    ['waiting', 'waiting', { state: 'idle' }, 'waiting_input'],
+    ['done', 'done', { state: 'working' }, 'done'],
+  ])(
+    'maps %s with the main agent %j and the program %j to %s',
+    async (state, main, programStatus, expected) => {
+      const row = agent({ state, mainAgent: { state: main }, programStatus });
+      const { sessions, omissions } = await list(agents(row));
+      expect(sessions.map((s) => s.state)).toEqual([expected]);
+      expect(omissions).toEqual([]);
+    },
+  );
+
+  // ADR-005, "Estados". `superseded`, `unconfirmed` and unknown states have not been captured.
   it.each<[string, string | undefined, string, string | undefined]>([
     ['working', undefined, 'working', undefined],
     ['working', 'success', 'working', undefined],
