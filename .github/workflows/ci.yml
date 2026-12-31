@@ -108,6 +108,8 @@ jobs:
     env:
       PUBLIC_BASE_URL: https://localhost
       POSTGRES_PASSWORD: ci-only
+      DB_OWNER_PASSWORD: ci-only-owner
+      DB_APP_PASSWORD: ci-only-app
       AUTH_SECRET: ci-only-ci-only-ci-only-ci-only-ci-only
       COMPOSE_FILE: infra/compose.prod.yaml
     steps:
@@ -138,11 +140,20 @@ jobs:
           docker compose exec -T postgres dropdb -U crewboard --force crewboard
           docker compose exec -T postgres createdb -U crewboard crewboard
           docker compose exec -T postgres pg_restore -U crewboard -d crewboard --exit-on-error /tmp/restore.dump
+          docker compose run --rm -T db-roles
           docker compose run --rm -T migrator
+          docker compose run --rm -T db-grants
           docker compose run --rm -T api node dist/operator-cli.js revoke-all-sessions
           docker compose run --rm -T api node dist/operator-cli.js revoke-all-hosts
           docker compose up -d --wait --wait-timeout 180
           curl -fksS -o /dev/null https://localhost/login
+      - name: The API is not a superuser and cannot erase the audit log
+        run: |
+          url="$(docker compose exec -T api printenv DATABASE_URL)"
+          test "$(docker compose exec -T postgres psql "$url" -Atc 'select current_user, rolsuper from pg_roles where rolname = current_user')" = 'crewboard_app|f'
+          ! docker compose exec -T postgres psql "$url" -c 'delete from audit_entries'
+      - name: The proxy is not published over IPv6
+        run: test -z "$(sudo ss -ltnH '( sport = :80 or sport = :443 )' | grep -F '[::')"
       - if: failure()
         run: |
           sudo ss -tanp '( sport = :80 or sport = :443 )' || true

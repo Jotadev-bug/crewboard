@@ -13,6 +13,7 @@
 | `api`           | API y flujo de eventos (SSE, sin bufering)     | ninguno            |
 | `postgres`      | Datos, en una red sin salida                   | ninguno            |
 | `migrator`      | Aplica las migraciones antes de la API y acaba | ninguno            |
+| `db-roles`, `db-grants` | Crean los roles de la base y sus permisos, y acaban | ninguno |
 
 Las imágenes `web` y `api` se construyen en tu servidor desde el código; no se publican en ningún registro. La API y la web se ejecutan sin privilegios.
 
@@ -32,7 +33,7 @@ Las imágenes `web` y `api` se construyen en tu servidor desde el código; no se
    git checkout <etiqueta-o-commit>
    ```
 
-2. Copia `infra/production.env.example` a `.env.production` y rellena `PUBLIC_BASE_URL`, `POSTGRES_PASSWORD` y `AUTH_SECRET`. Genera cada secreto con:
+2. Copia `infra/production.env.example` a `.env.production` y rellena `PUBLIC_BASE_URL`, `POSTGRES_PASSWORD`, `DB_OWNER_PASSWORD`, `DB_APP_PASSWORD` y `AUTH_SECRET`. Genera cada secreto, todos distintos, con:
 
    ```sh
    docker run --rm node:26.15.1-alpine3.25 node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"
@@ -48,14 +49,16 @@ Las imágenes `web` y `api` se construyen en tu servidor desde el código; no se
 
 4. Comprueba que `https://tu-dominio/login` carga y que `https://tu-dominio/api/v1/me` responde 401.
 
-Si algo falla, `docker compose --env-file .env.production -f infra/compose.prod.yaml logs migrator api reverse-proxy`. La API no arranca con una configuración insegura y dice qué variable falla.
+Si algo falla, `docker compose --env-file .env.production -f infra/compose.prod.yaml logs db-roles migrator db-grants api reverse-proxy`. La API no arranca con una configuración insegura y dice qué variable falla.
 
 ### Variables
 
 | Variable                       | Obligatoria | Por defecto   | Qué es                                                             |
 | ------------------------------ | ----------- | ------------- | ------------------------------------------------------------------ |
 | `PUBLIC_BASE_URL`              | sí          | —             | Origen público, sin ruta, puerto ni barra final                    |
-| `POSTGRES_PASSWORD`            | sí          | —             | Solo letras, dígitos, `-` y `_`. Se fija al crear el volumen       |
+| `POSTGRES_PASSWORD`            | sí          | —             | Superusuario, solo para administrar. Se fija al crear el volumen   |
+| `DB_OWNER_PASSWORD`            | sí          | —             | Rol de las migraciones. Solo letras, dígitos, `-` y `_`            |
+| `DB_APP_PASSWORD`              | sí          | —             | Rol de la API. Mismos caracteres                                   |
 | `AUTH_SECRET`                  | sí          | —             | Al menos 32 caracteres aleatorios                                  |
 | `CREWBOARD_VERSION`            | no          | `0.0.0`       | Etiqueta de las imágenes que construyes                            |
 | `REGISTRATION_MODE`            | no          | `invite_only` | `invite_only` u `open`                                             |
@@ -65,6 +68,20 @@ Si algo falla, `docker compose --env-file .env.production -f infra/compose.prod.
 | `GITHUB_HOST`                  | no          | `github.com`  | Host de los repositorios que envían el webhook                     |
 | `GITHUB_WEBHOOK_KEY`           | no          | vacío         | Clave del webhook de GitHub; sin ella, desactivado                 |
 | `CREWBOARD_NETWORK_PREFIX`     | no          | `172.30.250`  | Red interna `/24`; la `.2` es el proxy, el único en que confía la API |
+
+### Roles de la base de datos
+
+| Rol               | Quién lo usa            | Qué puede                                                        |
+| ----------------- | ----------------------- | ---------------------------------------------------------------- |
+| `crewboard`       | Tú (copias) y `db-roles` | Superusuario; ni la API ni el migrador entran con él             |
+| `crewboard_owner` | `migrator`              | Dueño de la base y del esquema; no es superusuario               |
+| `crewboard_app`   | `api`                   | Leer y escribir filas; no cambia el esquema ni modifica ni borra la auditoría |
+
+`infra/postgres/roles.sql` los crea y reaplica los permisos en cada `up`.
+
+### Solo IPv4
+
+Los puertos 80 y 443 se publican solo en IPv4: la red del proxy no tiene IPv6 y los clientes IPv6 llegarían todos con la IP de la pasarela, compartiendo un único límite de intentos. **No publiques un registro AAAA** para el dominio; quien solo tenga IPv6 no podrá conectar.
 
 Si pones otro proxy o un CDN delante de Caddy, todos los clientes compartirán su límite de peticiones hasta que configures en Caddy los `trusted_proxies` de ese servicio.
 
@@ -127,10 +144,12 @@ Borra la base actual. La API debe seguir parada hasta revocar sesiones y hosts: 
 docker compose --env-file .env.production -f infra/compose.prod.yaml stop reverse-proxy web api
 docker compose --env-file .env.production -f infra/compose.prod.yaml cp ./crewboard-AAAA-MM-DD.dump postgres:/tmp/restore.dump
 docker compose --env-file .env.production -f infra/compose.prod.yaml exec postgres dropdb -U crewboard --force crewboard
-docker compose --env-file .env.production -f infra/compose.prod.yaml exec postgres createdb -U crewboard crewboard
+docker compose --env-file .env.production -f infra/compose.prod.yaml exec postgres createdb -U crewboard -O crewboard_owner crewboard
 docker compose --env-file .env.production -f infra/compose.prod.yaml exec postgres pg_restore -U crewboard -d crewboard --exit-on-error /tmp/restore.dump
 docker compose --env-file .env.production -f infra/compose.prod.yaml exec postgres rm /tmp/restore.dump
+docker compose --env-file .env.production -f infra/compose.prod.yaml run --rm db-roles
 docker compose --env-file .env.production -f infra/compose.prod.yaml run --rm migrator
+docker compose --env-file .env.production -f infra/compose.prod.yaml run --rm db-grants
 docker compose --env-file .env.production -f infra/compose.prod.yaml run --rm api node dist/operator-cli.js revoke-all-sessions
 docker compose --env-file .env.production -f infra/compose.prod.yaml run --rm api node dist/operator-cli.js revoke-all-hosts
 docker compose --env-file .env.production -f infra/compose.prod.yaml up -d --wait
@@ -161,6 +180,12 @@ Las invitaciones pendientes quedan revocadas: vuelve a enviarlas (para una organ
    ```
 
 Las migraciones no se deshacen. Para volver atrás: versión anterior y restauración de la copia.
+
+### Desde una instalación sin roles separados
+
+Si tu `.env.production` no tiene `DB_OWNER_PASSWORD` ni `DB_APP_PASSWORD`, añádelas (generadas como las demás y distintas) después del paso 2 y sigue igual. No cambies `POSTGRES_PASSWORD`. `db-roles` crea los roles y pasa las tablas existentes a `crewboard_owner`; los datos no se tocan. Haz antes la copia del paso 1.
+
+Para volver a la versión anterior no hace falta deshacer nada: sigue entrando como superusuario.
 
 ## Límites actuales
 

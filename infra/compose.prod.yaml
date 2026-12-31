@@ -19,7 +19,20 @@ x-api-image: &api-image
     dockerfile: infra/Dockerfile
     target: api
 
-x-database-url: &database-url postgresql://crewboard:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/crewboard
+# Creates the two roles the application logs in as and grants them what they need. The superuser
+# (POSTGRES_USER) is only for this and for backups.
+x-db-roles: &db-roles
+  image: postgres:18.7-alpine3.25
+  restart: 'no'
+  command:
+    ['psql', '-h', 'postgres', '-U', 'crewboard', '-d', 'crewboard', '-q', '-f', '/roles.sql']
+  environment:
+    PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    DB_OWNER_PASSWORD: ${DB_OWNER_PASSWORD:?set DB_OWNER_PASSWORD}
+    DB_APP_PASSWORD: ${DB_APP_PASSWORD:?set DB_APP_PASSWORD}
+  volumes:
+    - ./postgres/roles.sql:/roles.sql:ro
+  networks: [data]
 
 services:
   postgres:
@@ -39,22 +52,36 @@ services:
       timeout: 5s
       retries: 20
 
+  # One shot, before the migrations: roles, and ownership of what an earlier version created.
+  db-roles:
+    <<: [*service, *db-roles]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   # One shot, before the API serves. It exits with an error if a migration fails.
   migrator:
     <<: [*service, *api-image]
     restart: 'no'
     command: ['node', 'node_modules/@crewboard/database/dist/migrate-cli.js']
     environment:
-      DATABASE_URL: *database-url
+      DATABASE_URL: postgresql://crewboard_owner:${DB_OWNER_PASSWORD:?set DB_OWNER_PASSWORD}@postgres:5432/crewboard
     networks: [data]
     depends_on:
-      postgres:
-        condition: service_healthy
+      db-roles:
+        condition: service_completed_successfully
+
+  # One shot, after the migrations: takes back from the API what the new tables must not allow.
+  db-grants:
+    <<: [*service, *db-roles]
+    depends_on:
+      migrator:
+        condition: service_completed_successfully
 
   api:
     <<: [*service, *api-image]
     environment:
-      DATABASE_URL: *database-url
+      DATABASE_URL: postgresql://crewboard_app:${DB_APP_PASSWORD:?set DB_APP_PASSWORD}@postgres:5432/crewboard
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?set PUBLIC_BASE_URL}
       AUTH_SECRET: ${AUTH_SECRET:?set AUTH_SECRET}
       # Only the reverse proxy may say who the client is.
@@ -69,7 +96,7 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-      migrator:
+      db-grants:
         condition: service_completed_successfully
     healthcheck:
       # The API has no health route: an answer of its own, even 401, means it is serving.
@@ -107,9 +134,11 @@ services:
     image: caddy:2.11.9-alpine
     environment:
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?set PUBLIC_BASE_URL}
+    # IPv4 only: the edge network has no IPv6, so IPv6 clients would arrive with the address of the
+    # gateway and share one rate limit.
     ports:
-      - '${HTTP_PORT:-80}:80'
-      - '${HTTPS_PORT:-443}:443'
+      - '0.0.0.0:${HTTP_PORT:-80}:80'
+      - '0.0.0.0:${HTTPS_PORT:-443}:443'
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       # Certificates and their keys.
