@@ -22,6 +22,8 @@ import { createMemberService } from './modules/organizations/members.js';
 import { organizationRoutes } from './modules/organizations/routes.js';
 import { createProjectService } from './modules/projects/projects.js';
 import { projectRoutes } from './modules/projects/routes.js';
+import { sessionRoutes } from './modules/sessions/routes.js';
+import { createSessionService } from './modules/sessions/sessions.js';
 import { createCommentService } from './modules/tasks/comments.js';
 import { taskRoutes } from './modules/tasks/routes.js';
 import { createTaskService } from './modules/tasks/tasks.js';
@@ -81,6 +83,7 @@ export async function buildApp({ config, db, logStream, onRoute, streamTimings }
   const projects = createProjectService(db);
   const tasks = createTaskService(db);
   const comments = createCommentService(db);
+  const sessions = createSessionService(db, config.deviceOfflineAfterSeconds);
 
   const streams = createEventStreams(db, config.databaseUrl, app.log, streamTimings);
   // Before the server stops listening: it waits for the connections that are open.
@@ -94,6 +97,7 @@ export async function buildApp({ config, db, logStream, onRoute, streamTimings }
       taskRoutes(api, tasks, comments, guards);
       eventRoutes(api, streams, guards);
       hostRoutes(api, hosts, guards);
+      sessionRoutes(api, sessions, guards);
       connectorRoutes(api, devices, guards);
     },
     { prefix: '/api/v1' },

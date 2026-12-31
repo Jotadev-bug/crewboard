@@ -27,6 +27,7 @@ const MESSAGES: Partial<Record<ErrorCode, string>> = {
   reset_token_invalid: 'The link is not valid. Ask for another one.',
   version_conflict: 'Someone else changed this. Reload and try again.',
   active_run_exists: 'The task has a run that has not finished.',
+  already_linked: 'The task or the session already has a link. Remove it first.',
   stale_neighbors: 'The cards have changed. Reload and try again.',
   column_not_empty: 'The column still has tasks.',
   last_column_of_kind: 'Every state needs at least one column.',

@@ -40,7 +40,8 @@ En `modules/hosts/`. Decisiones y límites en [ADR-010](../../docs/adr/ADR-010-d
 - Toda escritura de un conector empieza por `lockDevice`, que bloquea el host y repite la comprobación del token.
 - Un host solo se revoca con `revokeHostsAndCommands`.
 - Offline se calcula al leer, con `isOnline` y `DEVICE_OFFLINE_AFTER_SECONDS` (45 por defecto, de 30 a 3600). No emite evento.
-- `inventory.ts` guarda la foto completa de un adaptador y emite un evento por cada sesión en la que cambia algo visible. Ninguna ruta lee las sesiones todavía (DEV-011), ni un inventario cambia el estado de un run.
+- `inventory.ts` guarda la foto completa de un adaptador y emite un evento por cada sesión en la que cambia algo visible. Conserva el vínculo con la tarea y no cambia el estado de un run.
+- En `modules/sessions/` están la lista de sesiones y su vínculo con una tarea ([ADR-011](../../docs/adr/ADR-011-session-task-link.md)). Vincula solo el dueño del host; desvincula cualquier `member`.
 - Falta `/connector/commands/*` (DEV-014).
 
 ## Añadir una ruta

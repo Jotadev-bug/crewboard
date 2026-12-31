@@ -233,6 +233,26 @@ describeWithDatabase('the inventory', () => {
     expect((await host.events()).slice(3)).toEqual([expect.objectContaining({ listed: true })]);
   });
 
+  it('keeps the link of a session with its task', async () => {
+    const host = await createHost();
+    await host.report(1, [session('a')]);
+    const org = host.orgId;
+    const project = await h.addRow('projects', { org_id: org, name: 'Project' });
+    const parent = { org_id: org, project_id: project, position: 1024 };
+    const column = await h.addRow('board_columns', { ...parent, name: 'To do', kind: 'Todo' });
+    const task = await h.addRow('tasks', { ...parent, column_id: column, title: 'Task' });
+    await h.pool.query('update agent_sessions set task_id = $1 where host_id = $2', [
+      task,
+      host.hostId,
+    ]);
+    await host.report(2, [session('a', { state: 'done' })]);
+    await host.report(3, []);
+    const links = await rowsOf(h.pool, 'select task_id from agent_sessions where host_id = $1', [
+      host.hostId,
+    ]);
+    expect(links).toEqual([{ task_id: task }]);
+  });
+
   it('only touches its own adapter and host', async () => {
     const [one, other] = [await createHost(), await createHost()];
     await one.register('second');
