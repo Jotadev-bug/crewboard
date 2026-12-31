@@ -34,16 +34,15 @@ El 2026-12-31 se decidió dejar las revisiones de seguridad y las pasadas de QA 
 - **Límite de producto:** Orca no puede lanzar agentes con permisos restringidos (ADR-005), así que el lanzamiento y la mensajería (DEV-015 y 016) solo se demuestran con el adaptador simulado. Un lanzamiento real necesita que Orca lo permita u otro adaptador, con su ADR.
 - `pg` avisa de que la versión 9 dejará de leer `pgpass.conf`, del que depende el entorno local.
 - La web en vivo no se ha probado detrás de un proxy con HTTPS y HTTP/2. Con HTTP/1.1, unas 6 pestañas abiertas agotan las conexiones del navegador (ADR-004).
-- Las sesiones que dejan de listarse nunca se borran: un host malicioso podría acumularlas sin límite.
 - No se ha medido el retraso de detección de un Orca real a través del conector (ADR-005).
 - La API no tiene ruta de salud: el healthcheck usa `/api/v1/me`, que no comprueba la base de datos.
-- `.env.example` y `PROJECT.md` mencionan `EVENT_RETENTION_DAYS`, pero la API no la lee: los eventos no se purgan.
 - Archivar un proyecto con runs activos sigue permitido; esos runs se pueden cerrar, pero no se admiten otros.
 - La integración de la API corre como máximo 4 archivos a la vez: con 16, la carga hacía fallar a ratos pruebas de tiempos y de eventos.
 - En cada lanzamiento normal aparece unos segundos el aviso «Requiere reconciliación», porque así lo pide el contrato: revisarlo en DEV-015.
 - `orca agent send` podría enviar mensajes a un chat abierto, pero no está activado: ADR-006 solo permite mensajes a sesiones lanzadas por el conector. El texto iría en la línea de comandos, visible para otros procesos. Falta anotarlo en ADR-005.
 - Despliegue (tras la revisión de seguridad): quien solo tenga IPv6 no puede conectar; `crewboard` sigue siendo superusuario para copias y roles; la API puede insertar auditoría falsa porque necesita `INSERT`; sin RLS (PROJECT.md §13.5).
 - Revisión de seguridad, aceptado por ahora: la CSP de la web permite `script-src 'unsafe-inline'` (usar nonce obligaría a generar las páginas en cada petición). No se encontró ningún XSS.
+- Tras la revisión de seguridad: renovar el secreto del webhook obliga a quitar y volver a registrar el repositorio; una IP que agote el límite de tokens inválidos frena también a sus conectores legítimos; no se repitió la prueba de carga; ADR-002 y ADR-010 no recogen los límites nuevos; las correcciones no se han vuelto a revisar.
 - Apagado del servidor con SIGTERM en Linux.
 - La web solo se ha probado en Chromium: faltan Firefox, Safari, un móvil real y un lector de pantalla.
 

@@ -64,6 +64,7 @@ Si algo falla, `docker compose --env-file .env.production -f infra/compose.prod.
 | `REGISTRATION_MODE`            | no          | `invite_only` | `invite_only` u `open`                                             |
 | `DEVICE_OFFLINE_AFTER_SECONDS` | no          | `45`          | Sin latido en ese tiempo, un host figura offline (30–3600)         |
 | `LOG_LEVEL`                    | no          | `info`        | `fatal`, `error`, `warn`, `info`, `debug`, `trace` o `silent`      |
+| `EVENT_RETENTION_DAYS`         | no          | `30`          | Días que se guardan los eventos (máximo un millón por organización) |
 | `HTTP_PORT` / `HTTPS_PORT`     | no          | `80` / `443`  | Puertos del servidor anfitrión                                     |
 | `GITHUB_HOST`                  | no          | `github.com`  | Host de los repositorios que envían el webhook                     |
 | `GITHUB_WEBHOOK_KEY`           | no          | vacío         | Clave del webhook de GitHub; sin ella, desactivado                 |

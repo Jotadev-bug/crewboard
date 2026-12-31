@@ -67,6 +67,8 @@ Web y API comparten origen. El proxy no almacena en búfer las respuestas SSE, s
 
 **Se revisa si** se necesita comunicación bidireccional frecuente, como terminales en vivo (fuera del MVP).
 
+- Además de por antigüedad (`EVENT_RETENTION_DAYS`), la purga conserva como mucho un millón de eventos por organización: solo por fecha, un equipo conectado podía llenar el disco (revisión de seguridad, 2026-12-31).
+
 ## Cómo se comprobará
 
 En DEV-008, DEV-010, DEV-014 y DEV-020:
