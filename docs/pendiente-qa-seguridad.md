@@ -27,7 +27,7 @@ El 2026-12-31 se decidió dejar las revisiones de seguridad y las pasadas de QA 
 - No hay registro sin invitación ni comentarios en la tarea desde la web.
 - Orca solo se ha observado con Claude en Windows: faltan Codex y otros agentes, subagentes activos, cancelar un chat, Linux, macOS y una segunda máquina. La skill `orca-adapter` aún dice que `working`, `blocked` y `waiting` no se han observado.
 - El nombre de una rama creada por Orca puede llevar un nombre de usuario, y la rama se publica al servidor.
-- En modo `monitor` la API guarda las capabilities que declara el conector sin comprobar que `launch`, `sendMessage` y `cancel` vengan en `false`. Decidirlo antes de DEV-013 y DEV-014.
+- **Límite de producto:** Orca no puede lanzar agentes con permisos restringidos (ADR-005), así que el lanzamiento y la mensajería (DEV-015 y 016) solo se demuestran con el adaptador simulado. Un lanzamiento real necesita que Orca lo permita u otro adaptador, con su ADR.
 - `pg` avisa de que la versión 9 dejará de leer `pgpass.conf`, del que depende el entorno local.
 - La web en vivo no se ha probado detrás de un proxy con HTTPS y HTTP/2. Con HTTP/1.1, unas 6 pestañas abiertas agotan las conexiones del navegador (ADR-004).
 - Las sesiones que dejan de listarse nunca se borran: un host malicioso podría acumularlas sin límite.
