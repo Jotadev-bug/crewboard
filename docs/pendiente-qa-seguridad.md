@@ -11,6 +11,7 @@ El 2026-12-31 se decidió dejar las revisiones de seguridad y las pasadas de QA 
 | DEV-008 | Todo el flujo de eventos (permisos, corte y límites) sin revisión de seguridad ni de código |
 | DEV-009 | El diseño (ADR-010) y la migración 0003 sin revisión |
 | DEV-009 (API) | Tokens de dispositivo, canje, rotación, revocación y latido sin revisión de seguridad ni de código |
+| DEV-009 (conector) | Guardado de la credencial y permisos de la carpeta sin revisión; Linux y macOS solo los prueba la CI |
 | Web conectada a la API | Sin revisión; las pantallas de entrada, invitaciones, miembros y proyectos no tienen pruebas automáticas de interfaz |
 | DEV-004, 005 y 007 | El último commit de cada una solo lo revisó el orquestador |
 
@@ -24,6 +25,7 @@ El 2026-12-31 se decidió dejar las revisiones de seguridad y las pasadas de QA 
 - Orca solo se ha observado con Claude en Windows: faltan Codex y otros agentes, subagentes activos, cancelar un chat, Linux, macOS y una segunda máquina. La skill `orca-adapter` aún dice que `working`, `blocked` y `waiting` no se han observado.
 - El nombre de una rama creada por Orca puede llevar un nombre de usuario, y la rama se publica al servidor.
 - En modo `monitor` la API guarda las capabilities que declara el conector sin comprobar que `launch`, `sendMessage` y `cancel` vengan en `false`. Decidirlo antes de DEV-013 y DEV-014.
+- `pg` avisa de que la versión 9 dejará de leer `pgpass.conf`, del que depende el entorno local.
 - Apagado del servidor con SIGTERM en Linux.
 - La web solo se ha probado en Chromium: faltan Firefox, Safari, un móvil real y un lector de pantalla.
 
