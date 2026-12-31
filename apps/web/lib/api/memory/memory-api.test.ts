@@ -142,6 +142,33 @@ describe('MemoryApi follows rest.md', () => {
     );
   });
 
+  it('keeps only the repository and the number of a link, and who reviewed', async () => {
+    const [task] = data.tasks;
+    const add = (url: string) =>
+      api.createTaskReference(org, task!.id, { ...v1, kind: 'pull_request', url });
+    const link = 'https://github.example/faro-norte/partes-marea/pull/7';
+    const { references } = await add(`${link}/files?token=secret`);
+    expect(references).toMatchObject([{ number: 7, url: link, reported: null }]);
+    expect((await add(link)).references).toHaveLength(1);
+    expect(await code(add('https://github.example/other/repo/pull/7'))).toBe(
+      'repository_not_in_project',
+    );
+    const used = data.references[0]!.repositoryId;
+    expect(await code(api.deleteRepository(org, DEMO_PROJECT_ID, used))).toBe('repository_in_use');
+
+    const { columns } = await board();
+    const of = (kind: string) => columns.find((column) => column.kind === kind)!.id;
+    const reviewed = data.tasks.find(({ columnId }) => columnId === of('InReview'))!;
+    expect((await api.getTaskReview(org, reviewed.id)).lastDecision).toBeNull();
+    const columnId = of('InProgress');
+    const last = data.tasks.filter((other) => other.columnId === columnId).at(-1)!;
+    const move = { columnId, previousTaskId: last.id, nextTaskId: null };
+    await api.moveTask(org, reviewed.id, { ...v1, expectedVersion: 1, ...move });
+    expect((await api.getTaskReview(org, reviewed.id)).lastDecision).toMatchObject({
+      decision: 'changes_requested',
+    });
+  });
+
   it('applies the change even when the answer is lost', async () => {
     api.scenario = 'lost';
     const { id } = data.tasks[0]!;

@@ -26,6 +26,7 @@ import {
   writeFilters,
 } from './model';
 import { type BoardRuns, type BoardSessions, staleReason } from './sessions';
+import { TaskReview } from '../reviews/task-review';
 import { TaskRuns } from '../runs/task-runs';
 import { TaskAgent } from './task-agent';
 import { CreateTaskSheet, EditTaskSheet } from './task-sheet';
@@ -517,6 +518,16 @@ export function Board(props: BoardProps) {
           readOnly={readOnly}
           agent={
             <>
+              <TaskReview
+                organization={organization}
+                board={board}
+                tasks={tasks}
+                taskId={sheet.taskId}
+                readOnly={readOnly}
+                now={now}
+                onMoved={changes.applyAnswer}
+                onReload={changes.reload}
+              />
               <TaskAgent
                 organization={organization}
                 taskId={sheet.taskId}

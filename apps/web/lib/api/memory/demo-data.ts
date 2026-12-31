@@ -6,8 +6,11 @@ import type {
   Member,
   Organization,
   Project,
+  Repository,
   RunDetail,
   Task,
+  TaskReference,
+  TaskReviewResponse,
 } from '@crewboard/protocol';
 
 // Invented people and work, only for development and tests.
@@ -35,6 +38,20 @@ export interface DemoRun extends Omit<RunDetail, 'host' | 'adapter'> {
   hostId: string;
 }
 
+/** Its repository and its link are looked up when it is read. */
+export type DemoReference = (TaskReference extends infer One
+  ? One extends TaskReference
+    ? Omit<One, 'canonicalRemote' | 'url'>
+    : never
+  : never) & { taskId: string };
+
+export interface DemoRepository extends Repository {
+  projectId: string;
+}
+
+/** Reserved for examples: a link of the demo leads nowhere. */
+export const DEMO_GIT_HOST = 'github.example';
+
 export interface DemoGrant extends HostGrant {
   hostId: string;
   userId: string;
@@ -51,6 +68,11 @@ export interface DemoData {
   /** Newest first. */
   runs: DemoRun[];
   grants: DemoGrant[];
+  repositories: DemoRepository[];
+  /** Oldest first. */
+  references: DemoReference[];
+  /** By task. */
+  decisions: Record<string, NonNullable<TaskReviewResponse['lastDecision']>>;
 }
 
 const PEOPLE = ['Irene Salvatierra', 'Mateo Quiroga', 'Nadia Benali', 'Tomás Arrieta'];
@@ -260,7 +282,48 @@ export function createDemoData(now = Date.now()): DemoData {
       ...rest,
     };
   };
+  const repository = (n: number, name: string): DemoRepository => ({
+    id: `a0000000-0000-4000-8000-00000000000${n}`,
+    projectId: DEMO_PROJECT_ID,
+    canonicalRemote: `${DEMO_GIT_HOST}/faro-norte/${name}`,
+  });
+  const repositories = [repository(1, 'avisos-oleaje'), repository(2, 'partes-marea')];
+  const reference = (n: number, taskNumber: number, minutes: number) => ({
+    id: `b0000000-0000-4000-8000-00000000000${n}`,
+    taskId: id(5, taskNumber),
+    repositoryId: repositories[1]!.id,
+    createdAt: ago(minutes),
+  });
+  const decision = (
+    person: number,
+    decided: 'accepted' | 'changes_requested',
+    minutes: number,
+  ) => ({
+    decision: decided,
+    reviewer: { userId: id(4, person), displayName: PEOPLE[person - 1]! },
+    decidedAt: ago(minutes),
+  });
   return {
+    repositories,
+    references: [
+      { ...reference(1, 10, 300), kind: 'branch', branch: 'fix/reintento-correo' },
+      {
+        ...reference(2, 10, 290),
+        kind: 'commit',
+        commitSha: '4f1c9a7be2d05836a1c4e7f90b2d6385c7e1fa04',
+      },
+      {
+        ...reference(3, 10, 280),
+        kind: 'pull_request',
+        number: 41,
+        reported: { state: 'merged', updatedAt: ago(35) },
+      },
+      { ...reference(4, 11, 200), kind: 'pull_request', number: 43, reported: null },
+    ],
+    decisions: {
+      [id(5, 11)]: decision(2, 'changes_requested', 60 * 26),
+      [id(5, 12)]: decision(1, 'accepted', 60 * 50),
+    },
     runs: [
       run(1, 9, 'UNKNOWN', 25, { state: 'unknown', reason: 'timeout' }),
       run(2, 6, 'RUNNING', 90, {}, { attempt: 2, sessionId: id(7, 1), startedAt: ago(89) }),

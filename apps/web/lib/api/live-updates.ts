@@ -151,6 +151,7 @@ export class LiveUpdates {
           queryKeys.hosts(this.#orgId),
           queryKeys.sessions(this.#orgId),
           queryKeys.runs(this.#orgId),
+          queryKeys.reviews(this.#orgId),
           queryKeys.grants(this.#orgId),
           queryKeys.organizations,
         );
@@ -253,8 +254,15 @@ function keysOf({ type, orgId, resourceId, payload }: EventEnvelope): QueryKey[]
       return [queryKeys.projects(orgId), queryKeys.board(orgId, resourceId)];
     case 'task.created':
     case 'task.updated':
-    case 'task.moved':
       return [queryKeys.board(orgId, String(payload['projectId']))];
+    case 'task.moved':
+      // It may be the decision of a person.
+      return [
+        queryKeys.board(orgId, String(payload['projectId'])),
+        queryKeys.taskReview(orgId, resourceId),
+      ];
+    case 'review.updated':
+      return [queryKeys.taskReview(orgId, String(payload['taskId']))];
     default:
       return [];
   }

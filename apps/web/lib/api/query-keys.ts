@@ -22,5 +22,10 @@ export const queryKeys = {
   taskRuns: (orgId: string, taskId: string) => ['org', orgId, 'runs', 'task', taskId] as const,
   run: (orgId: string, runId: string) => ['org', orgId, 'runs', 'run', runId] as const,
   board: (orgId: string, projectId: string) => ['org', orgId, 'board', projectId] as const,
+  /** The references of a task and the last decision about it. */
+  reviews: (orgId: string) => ['org', orgId, 'reviews'] as const,
+  taskReview: (orgId: string, taskId: string) => ['org', orgId, 'reviews', taskId] as const,
+  repositories: (orgId: string, projectId: string) =>
+    ['org', orgId, 'repositories', projectId] as const,
   task: (orgId: string, taskId: string) => ['org', orgId, 'task', taskId] as const,
 };

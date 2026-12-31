@@ -8,7 +8,9 @@ import type {
   CreateInvitationResponse,
   CreatePairingCodeResponse,
   CreateProjectRequest,
+  CreateRepositoryRequest,
   CreateRunRequest,
+  CreateTaskReferenceRequest,
   CreateTaskRequest,
   DeleteColumnRequest,
   HostGrantListResponse,
@@ -29,6 +31,9 @@ import type {
   RenameColumnRequest,
   ReorderColumnsRequest,
   ResetPasswordRequest,
+  RepositoryListResponse,
+  RepositoryResponse,
+  RepositoryWebhookResponse,
   RunListQuery,
   RunListResponse,
   RunResponse,
@@ -38,6 +43,7 @@ import type {
   SetHostGrantsRequest,
   SignInRequest,
   TaskResponse,
+  TaskReviewResponse,
   UpdateMemberRequest,
   UpdateProjectRequest,
   UpdateTaskRequest,
@@ -149,6 +155,32 @@ export interface CrewboardApi {
     columnId: string,
     body: DeleteColumnRequest,
   ): Promise<ProjectResponse>;
+
+  /** The only ones that the references of its tasks can point to. */
+  listRepositories(
+    orgId: string,
+    projectId: string,
+    signal?: AbortSignal,
+  ): Promise<RepositoryListResponse>;
+  createRepository(
+    orgId: string,
+    projectId: string,
+    body: CreateRepositoryRequest,
+  ): Promise<RepositoryResponse>;
+  deleteRepository(orgId: string, projectId: string, repositoryId: string): Promise<void>;
+  /** Its secret is only for whoever sets up GitHub. */
+  getRepositoryWebhook(
+    orgId: string,
+    projectId: string,
+    repositoryId: string,
+  ): Promise<RepositoryWebhookResponse>;
+  getTaskReview(orgId: string, taskId: string, signal?: AbortSignal): Promise<TaskReviewResponse>;
+  createTaskReference(
+    orgId: string,
+    taskId: string,
+    body: CreateTaskReferenceRequest,
+  ): Promise<TaskReviewResponse>;
+  deleteTaskReference(orgId: string, taskId: string, referenceId: string): Promise<void>;
 
   /**
    * Changes of the organization since that cursor or, without it, from now on. Null if this

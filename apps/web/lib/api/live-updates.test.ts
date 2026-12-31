@@ -238,3 +238,19 @@ it('changing page keeps the stream; changing organization, not', () => {
   expect(sources[0]!.readyState).toBe(2);
   expect(sources).toHaveLength(2);
 });
+
+it('reads the review of a task again when GitHub reports or a person decides', async () => {
+  const getReview = vi.fn().mockResolvedValue({ references: [] });
+  watchBoard();
+  watch(queryKeys.taskReview(ORG, ORG), getReview);
+  await wait(0);
+  live.start(ORG, '10');
+  sources[0]!.onopen();
+  sources[0]!.emit('review.updated', { taskId: ORG });
+  await wait(1_000);
+  expect(getReview).toHaveBeenCalledTimes(2);
+  sources[0]!.emit('review.updated', { taskId: PROJECT });
+  await wait(1_000);
+  expect(getReview).toHaveBeenCalledTimes(2);
+  expect(getBoard).toHaveBeenCalledTimes(1);
+});

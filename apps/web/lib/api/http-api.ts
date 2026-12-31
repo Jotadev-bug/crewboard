@@ -15,10 +15,14 @@ import {
   OrganizationResponseSchema,
   ProjectListResponseSchema,
   ProjectResponseSchema,
+  RepositoryListResponseSchema,
+  RepositoryResponseSchema,
+  RepositoryWebhookResponseSchema,
   RunListResponseSchema,
   RunResponseSchema,
   SessionListResponseSchema,
   TaskResponseSchema,
+  TaskReviewResponseSchema,
 } from '@crewboard/protocol';
 import type { CrewboardApi } from './client';
 import { ApiError, NoResponseError } from './errors';
@@ -162,6 +166,32 @@ export class HttpApi implements CrewboardApi {
       ProjectResponseSchema,
       body,
     );
+
+  listRepositories: CrewboardApi['listRepositories'] = async (orgId, projectId, signal) =>
+    get(
+      path`/organizations/${orgId}/projects/${projectId}/repositories`,
+      RepositoryListResponseSchema,
+      signal,
+    );
+  createRepository: CrewboardApi['createRepository'] = async (orgId, projectId, body) =>
+    post(
+      path`/organizations/${orgId}/projects/${projectId}/repositories`,
+      RepositoryResponseSchema,
+      body,
+    );
+  deleteRepository: CrewboardApi['deleteRepository'] = async (orgId, projectId, id) =>
+    request('DELETE', path`/organizations/${orgId}/projects/${projectId}/repositories/${id}`, null);
+  getRepositoryWebhook: CrewboardApi['getRepositoryWebhook'] = async (orgId, projectId, id) =>
+    get(
+      path`/organizations/${orgId}/projects/${projectId}/repositories/${id}/webhook`,
+      RepositoryWebhookResponseSchema,
+    );
+  getTaskReview: CrewboardApi['getTaskReview'] = async (orgId, taskId, signal) =>
+    get(path`/organizations/${orgId}/tasks/${taskId}/review`, TaskReviewResponseSchema, signal);
+  createTaskReference: CrewboardApi['createTaskReference'] = async (orgId, taskId, body) =>
+    post(path`/organizations/${orgId}/tasks/${taskId}/references`, TaskReviewResponseSchema, body);
+  deleteTaskReference: CrewboardApi['deleteTaskReference'] = async (orgId, taskId, id) =>
+    request('DELETE', path`/organizations/${orgId}/tasks/${taskId}/references/${id}`, null);
 
   openEvents: CrewboardApi['openEvents'] = (orgId, after) =>
     new EventSource(

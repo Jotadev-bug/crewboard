@@ -13,10 +13,13 @@ import {
   type HostStatus,
   LIMITS,
   type MemberRole,
+  type PullRequestState,
+  type ReviewDecision,
   type RunCommand,
   type RunState,
   type RuntimeState,
   type TaskPriority,
+  type TaskReferenceKind,
   type TaskState,
 } from '@crewboard/protocol';
 import type { StaleReason } from '../features/board/sessions';
@@ -158,6 +161,42 @@ const ORDER_STATES: Record<OrderKind, Record<CommandState, string>> = {
   },
 };
 
+const REFERENCE_KINDS: Record<TaskReferenceKind, string> = {
+  branch: 'Rama',
+  commit: 'Commit',
+  pull_request: 'Pull request',
+};
+
+/** [label, hint, error] */
+const REFERENCE_FIELDS: Record<TaskReferenceKind, [string, string, string]> = {
+  branch: [
+    'Nombre de la rama',
+    'Por ejemplo, feat/exportar-csv.',
+    `Escribe un nombre de rama válido en Git, de hasta ${LIMITS.referenceBranch} caracteres.`,
+  ],
+  commit: [
+    'SHA del commit',
+    'Completo: 40 caracteres.',
+    'Escribe el SHA completo: 40 cifras y letras de la «a» a la «f».',
+  ],
+  pull_request: [
+    'Enlace del pull request',
+    'Solo se guardan el repositorio y el número. El resto del enlace se descarta.',
+    'Pega un enlace como https://servidor/organización/repositorio/pull/12.',
+  ],
+};
+
+const PULL_REQUESTS: Record<PullRequestState, string> = {
+  open: 'Abierto',
+  closed: 'Cerrado sin integrar',
+  merged: 'Integrado',
+};
+
+const DECISIONS: Record<ReviewDecision, string> = {
+  accepted: 'Aceptada por',
+  changes_requested: 'Cambios pedidos por',
+};
+
 const OUTCOMES: Record<CloseRunRequest['outcome'], string> = {
   SUCCEEDED: 'Terminó bien',
   FAILED: 'Falló',
@@ -219,6 +258,9 @@ const ERRORS: Partial<Record<ErrorCode | OwnCode, string>> = {
   reset_token_invalid: 'El enlace ya no sirve: se ha usado o ha caducado.',
   email_taken: 'Ya hay una cuenta con este correo.',
   already_linked: 'La tarea o el agente ya tienen otro vínculo.',
+  repository_in_use:
+    'Hay tareas con referencias a este repositorio, quizá archivadas: no se puede borrar.',
+  repository_not_in_project: 'Ese repositorio no está en el proyecto.',
   active_run_exists: 'La tarea ya tiene una ejecución sin cerrar.',
   host_offline: 'El equipo está sin conexión: no se ha pedido nada.',
   unsupported_capability: 'Ese equipo no admite esta acción ahora.',
@@ -590,6 +632,101 @@ export const text = {
     awayUncertain: 'La ejecución de la tarea requiere reconciliación',
     failedTitle: 'No se ha podido actualizar el estado de las ejecuciones',
     failedEmpty: 'Las tarjetas no muestran las que hay sin cerrar. No significa que no haya.',
+  },
+
+  review: {
+    title: 'Revisión y Git',
+    last: (decision: ReviewDecision, name: string) => `${DECISIONS[decision]} ${name}.`,
+    at: (iso: string) => dateTime.format(new Date(iso)),
+    noDecision: 'Nadie la ha revisado todavía.',
+    decideBody:
+      'Aceptar la da por hecha; pedir cambios la devuelve a en curso. Lo decide una persona: un pull request integrado no la acepta.',
+    accept: 'Aceptar',
+    requestChanges: 'Pedir cambios',
+    deciding: 'Guardando…',
+    decided: (decision: ReviewDecision) =>
+      decision === 'accepted' ? 'Tarea aceptada.' : 'Cambios pedidos.',
+    taskChanged:
+      'La tarea cambió desde que la abriste y no se ha guardado tu decisión. Comprueba cómo está y decide otra vez.',
+    boardChanged: 'El tablero cambió a la vez y no se ha guardado tu decisión. Repítela.',
+    notInReview: 'La tarea ya no está en revisión: no se ha guardado tu decisión.',
+    decideUncertain:
+      'No sabemos si tu decisión se guardó: no llegó la respuesta. Se vuelve a comprobar: mira la última decisión antes de repetir.',
+    none: 'Sin ramas, commits ni pull requests.',
+    kind: (kind: TaskReferenceKind) => REFERENCE_KINDS[kind],
+    newTab: '(se abre en otra pestaña)',
+    reported: (state: PullRequestState, iso: string, now: number) =>
+      `${PULL_REQUESTS[state]} según GitHub, ${ago(iso, now)} (${dateTime.format(new Date(iso))}).`,
+    notReported: 'Estado desconocido: GitHub no ha informado de él.',
+    remove: 'Quitar',
+    removeOf: (value: string) => `Quitar ${value}`,
+    removing: 'Quitando…',
+    removed: 'Referencia quitada.',
+    removeUncertain:
+      'No sabemos si se quitó: no llegó la respuesta. Se vuelve a comprobar; si sigue aquí, puedes repetirlo.',
+    limit: `La tarea ha llegado al máximo de ${LIMITS.referencesPerTask} referencias.`,
+    add: 'Añadir una referencia',
+    kindLabel: 'Tipo',
+    value: (kind: TaskReferenceKind) => REFERENCE_FIELDS[kind][0],
+    hint: (kind: TaskReferenceKind) => REFERENCE_FIELDS[kind][1],
+    invalid: (kind: TaskReferenceKind) => REFERENCE_FIELDS[kind][2],
+    kept: (value: string) => `Se guardará ${value}, y nada más del enlace.`,
+    notInProject: (remote: string) =>
+      `${remote} no está entre los repositorios de este proyecto. Los añade alguien con rol de administración.`,
+    repositoryGone: 'Ese repositorio ya no está en el proyecto, o la tarea ya no existe.',
+    addSubmit: 'Añadir',
+    adding: 'Añadiendo…',
+    added: 'Referencia añadida. Nadie ha comprobado que exista.',
+    addUncertain: 'No sabemos si se añadió: no llegó la respuesta. Repetirlo es seguro.',
+    noRepositories:
+      'Este proyecto no tiene repositorios, y las referencias solo pueden apuntar a los suyos.',
+    toSettings: 'Añadir uno en los ajustes',
+    askAdmin: 'Los añade alguien con rol de administración.',
+    awayFailed: 'No se ha cambiado la revisión de la tarea',
+    awayUncertain: 'La revisión de la tarea requiere reconciliación',
+  },
+
+  repositories: {
+    title: 'Repositorios',
+    body: 'Las ramas, commits y pull requests de las tareas solo pueden ser de estos repositorios. Crewboard no entra en ellos ni comprueba que existan.',
+    empty: 'Todavía no hay ninguno.',
+    name: 'Repositorio',
+    hint: 'Como github.com/organización/repositorio.',
+    invalid: 'Escribe servidor/organización/repositorio, sin nada más.',
+    refused:
+      'El servidor no lo admite. Solo acepta repositorios del servidor de Git de esta instancia, normalmente github.com.',
+    limit: `El proyecto ha llegado al máximo de ${LIMITS.repositoriesPerProject} repositorios.`,
+    add: 'Añadir repositorio',
+    adding: 'Añadiendo…',
+    added: (remote: string) => `${remote} añadido.`,
+    remove: 'Borrar',
+    removeOf: (remote: string) => `Borrar ${remote}`,
+    removed: (remote: string) => `${remote} borrado.`,
+    uncertain:
+      'No sabemos si el cambio se hizo: no llegó la respuesta. Hemos vuelto a cargar la lista: compruébala antes de repetir.',
+    show: 'Ver webhook',
+    showOf: (remote: string) => `Ver el webhook de ${remote}`,
+    showUncertain: 'No llegó la respuesta. Puedes repetirlo.',
+    hide: 'Ocultar webhook',
+    hideOf: (remote: string) => `Ocultar el webhook de ${remote}`,
+    webhook: 'Webhook de GitHub',
+    webhookBody:
+      'Opcional: GitHub avisa del estado de los pull requests. En el repositorio, en Settings, Webhooks, crea uno con estos datos:',
+    url: 'Payload URL',
+    secret: 'Secret',
+    choices: [
+      'Content type: application/json.',
+      'SSL verification: activada.',
+      'Eventos: «Let me select individual events» y solo «Pull requests».',
+    ],
+    secretBody:
+      'No compartas el secreto: quien lo tenga puede falsear el estado de los pull requests de este repositorio. GitHub debe poder llegar a esa dirección desde Internet.',
+    webhookOff:
+      'Esta instancia no tiene activado el webhook, así que el estado de los pull requests es desconocido. Lo activa quien la administra, con la variable GITHUB_WEBHOOK_KEY. Todo lo demás funciona igual.',
+    copy: 'Copiar',
+    copyOf: (label: string) => `Copiar ${label}`,
+    copied: 'Copiado',
+    copyFailed: 'No se ha podido copiar. Selecciónalo y cópialo.',
   },
 
   menu: {

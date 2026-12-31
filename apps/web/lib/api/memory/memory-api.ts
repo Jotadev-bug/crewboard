@@ -7,7 +7,9 @@ import {
   CloseRunRequestSchema,
   COMMAND_TTL_SECONDS,
   CreatePairingCodeResponseSchema,
+  CreateRepositoryRequestSchema,
   CreateRunRequestSchema,
+  CreateTaskReferenceRequestSchema,
   CreateTaskRequestSchema,
   type Host,
   HostGrantListResponseSchema,
@@ -23,6 +25,10 @@ import {
   OrganizationListResponseSchema,
   PROTOCOL_VERSION,
   ProjectListResponseSchema,
+  parsePullRequestUrl,
+  RepositoryListResponseSchema,
+  RepositoryResponseSchema,
+  RepositoryWebhookResponseSchema,
   type RunDetail,
   RunListQuerySchema,
   RunListResponseSchema,
@@ -35,6 +41,8 @@ import {
   type Task,
   TaskCardSchema,
   TaskResponseSchema,
+  taskReferenceUrl,
+  TaskReviewResponseSchema,
   UpdateTaskRequestSchema,
 } from '@crewboard/protocol';
 import { closeOutcomes, launchOf, orderObstacle, type OrderKind, takesOrders } from '../../runs';
@@ -42,8 +50,10 @@ import type { CrewboardApi } from '../client';
 import { ApiError, NoResponseError } from '../errors';
 import {
   createDemoData,
+  DEMO_GIT_HOST,
   type DemoData,
   type DemoProject,
+  type DemoReference,
   type DemoRun,
   type DemoSession,
 } from './demo-data';
@@ -535,6 +545,135 @@ export class MemoryApi implements CrewboardApi {
     });
   }
 
+  listRepositories(orgId: string, projectId: string, signal?: AbortSignal) {
+    return this.#read(signal, RepositoryListResponseSchema, () => {
+      this.#authorize(orgId, 'viewer');
+      this.#project(projectId);
+      return {
+        repositories: this.#data.repositories
+          .filter((one) => one.projectId === projectId)
+          .sort((a, b) => a.canonicalRemote.localeCompare(b.canonicalRemote)),
+      };
+    });
+  }
+
+  async createRepository(orgId: string, projectId: string, input: unknown) {
+    const repository = await this.#change(() => {
+      this.#authorize(orgId, 'member');
+      const { canonicalRemote } = valid(CreateRepositoryRequestSchema, input);
+      if (!canonicalRemote.startsWith(`${DEMO_GIT_HOST}/`)) throw new ApiError('validation_failed');
+      if (this.#project(projectId).project.archivedAt) throw new ApiError('resource_archived');
+      const present = this.#data.repositories.filter((one) => one.projectId === projectId);
+      const same = present.find((one) => one.canonicalRemote === canonicalRemote);
+      if (same) return same;
+      if (present.length >= LIMITS.repositoriesPerProject) throw new ApiError('limit_reached');
+      const added = { id: crypto.randomUUID(), projectId, canonicalRemote };
+      this.#data.repositories.push(added);
+      return added;
+    });
+    return answer(RepositoryResponseSchema, { repository });
+  }
+
+  deleteRepository(orgId: string, projectId: string, repositoryId: string) {
+    return this.#change(() => {
+      this.#authorize(orgId, 'member');
+      this.#repository(projectId, repositoryId);
+      if (this.#data.references.some((one) => one.repositoryId === repositoryId)) {
+        throw new ApiError('repository_in_use');
+      }
+      this.#data.repositories = this.#data.repositories.filter(({ id }) => id !== repositoryId);
+    });
+  }
+
+  /** Nothing listens there, and it says so. */
+  getRepositoryWebhook(orgId: string, projectId: string, repositoryId: string) {
+    return this.#read(undefined, RepositoryWebhookResponseSchema, () => {
+      this.#authorize(orgId, 'member');
+      const { id } = this.#repository(projectId, repositoryId);
+      return {
+        webhook: {
+          url: `https://crewboard.example/api/v1/webhooks/github/${id}`,
+          secret: 'simulado-no-es-un-secreto-de-verdad',
+        },
+      };
+    });
+  }
+
+  getTaskReview(orgId: string, taskId: string, signal?: AbortSignal) {
+    return this.#read(signal, TaskReviewResponseSchema, () => {
+      this.#authorize(orgId, 'viewer');
+      return this.#review(this.#task(taskId).id);
+    });
+  }
+
+  async createTaskReference(orgId: string, taskId: string, input: unknown) {
+    const review = await this.#change(() => {
+      this.#authorize(orgId, 'member');
+      const body = valid(CreateTaskReferenceRequestSchema, input);
+      const task = this.#task(taskId);
+      if (task.archivedAt || this.#project(task.projectId).project.archivedAt) {
+        throw new ApiError('resource_archived');
+      }
+      const common = { id: crypto.randomUUID(), taskId, createdAt: new Date().toISOString() };
+      let added: DemoReference;
+      if (body.kind === 'pull_request') {
+        const { canonicalRemote, number } = parsePullRequestUrl(body.url)!;
+        const repository = this.#data.repositories.find(
+          (one) => one.projectId === task.projectId && one.canonicalRemote === canonicalRemote,
+        );
+        if (!repository) throw new ApiError('repository_not_in_project');
+        const { kind } = body;
+        added = { ...common, kind, repositoryId: repository.id, number, reported: null };
+      } else {
+        const { id: repositoryId } = this.#repository(task.projectId, body.repositoryId);
+        added =
+          body.kind === 'branch'
+            ? { ...common, repositoryId, kind: body.kind, branch: body.branch }
+            : { ...common, repositoryId, kind: body.kind, commitSha: body.commitSha };
+      }
+      const present = this.#data.references.filter((one) => one.taskId === taskId);
+      const url = this.#reference(added).url;
+      if (!present.some((one) => this.#reference(one).url === url)) {
+        if (present.length >= LIMITS.referencesPerTask) throw new ApiError('limit_reached');
+        this.#data.references.push(added);
+      }
+      return this.#review(taskId);
+    });
+    return answer(TaskReviewResponseSchema, review);
+  }
+
+  deleteTaskReference(orgId: string, taskId: string, referenceId: string) {
+    return this.#change(() => {
+      this.#authorize(orgId, 'member');
+      const found = this.#data.references.find((one) => one.id === referenceId);
+      if (found?.taskId !== taskId) throw new ApiError('not_found');
+      this.#data.references = this.#data.references.filter((one) => one !== found);
+    });
+  }
+
+  #repository(projectId: string, repositoryId: string) {
+    const found = this.#data.repositories.find(({ id }) => id === repositoryId);
+    if (found?.projectId !== projectId) throw new ApiError('not_found');
+    return found;
+  }
+
+  #reference({ taskId, ...reference }: DemoReference) {
+    void taskId;
+    const { canonicalRemote } = this.#data.repositories.find(
+      ({ id }) => id === reference.repositoryId,
+    )!;
+    return { ...reference, canonicalRemote, url: taskReferenceUrl(canonicalRemote, reference) };
+  }
+
+  #review(taskId: string) {
+    return {
+      references: this.#data.references
+        .filter((one) => one.taskId === taskId)
+        .map((one) => this.#reference(one)),
+      lastDecision: this.#data.decisions[taskId] ?? null,
+    };
+  }
+
   createTask(orgId: string, projectId: string, input: unknown) {
     return this.#write(null, () => {
       this.#authorize(orgId, 'member');
@@ -612,6 +751,14 @@ export class MemoryApi implements CrewboardApi {
       tasks.splice(tasks.indexOf(task), 1);
       const next = others[index];
       tasks.splice(next ? tasks.indexOf(next) : tasks.length, 0, task);
+      if (source.kind === 'InReview' && (target.kind === 'Done' || target.kind === 'InProgress')) {
+        const { userId, displayName } = this.#me();
+        this.#data.decisions[taskId] = {
+          decision: target.kind === 'Done' ? 'accepted' : 'changes_requested',
+          reviewer: { userId, displayName },
+          decidedAt: new Date().toISOString(),
+        };
+      }
       task.columnId = target.id;
       return touch(task);
     });

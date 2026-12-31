@@ -39,6 +39,7 @@ import {
   StaleNotice,
 } from '../shell/page';
 import { checkProject, ProjectFields } from './project-form';
+import { Repositories } from './repositories';
 
 export interface ProjectSettingsScreenProps {
   slug: string;
@@ -160,6 +161,7 @@ function Editable({ orgId, board }: { orgId: string; board: BoardSnapshot }) {
     <>
       <Details orgId={orgId} project={project} change={details} busy={busy} />
       <Columns orgId={orgId} board={board} change={columns} busy={busy} />
+      <Repositories orgId={orgId} projectId={project.id} />
       <Section title={text.settings.archiveTitle}>
         <p>{text.settings.archiveBody}</p>
         {archiveProblem}

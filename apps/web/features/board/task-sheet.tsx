@@ -251,7 +251,7 @@ export interface EditTaskSheetProps extends PeopleProps {
   orgId: string;
   taskId: string;
   readOnly: boolean;
-  /** The agent linked to the task, which is not part of the form. */
+  /** Its review, agent and runs, which are not part of the form. */
   agent: ReactNode;
   onReload: () => void;
   onClose: () => void;
@@ -315,6 +315,14 @@ function EditTaskForm(props: EditTaskSheetProps & { initial: Task }) {
   const invalid = validateDraft(draft);
   const errors = { ...invalid, ...assigneeError(save.error, save.variables?.to, draft) };
   const dirty = changedFields(draftOf(base), draft).length > 0;
+  // It was read again, as after deciding on its review. What is being written stays.
+  if (initial.version > base.version && !latest && !save.isPending) {
+    const now = draftOf(initial);
+    if (!dirty || changedFields(draftOf(base), now).length === 0) {
+      setBase(initial);
+      if (!dirty) setDraft(now);
+    }
+  }
   const submit = (from: Task, to: TaskDraft) => {
     if (Object.keys(validateDraft(to)).length === 0) save.mutate({ from, to });
   };

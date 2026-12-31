@@ -148,6 +148,25 @@ export function useRun(orgId: string, runId: string) {
   });
 }
 
+export function useTaskReview(orgId: string, taskId: string) {
+  const api = useApi();
+  return useQuery({
+    queryKey: queryKeys.taskReview(orgId, taskId),
+    queryFn: ({ signal }) => api.getTaskReview(orgId, taskId, signal),
+  });
+}
+
+/** Adding or removing one has no event: read again wherever they are shown. */
+export function useRepositories(orgId: string, projectId: string) {
+  const api = useApi();
+  return useQuery({
+    queryKey: queryKeys.repositories(orgId, projectId),
+    queryFn: ({ signal }) => api.listRepositories(orgId, projectId, signal),
+    select: ({ repositories }) => repositories,
+    staleTime: 0,
+  });
+}
+
 export function useTask(orgId: string, taskId: string) {
   const api = useApi();
   return useQuery({
