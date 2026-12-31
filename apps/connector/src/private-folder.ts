@@ -34,9 +34,13 @@ async function currentSid(): Promise<string> {
   return sid;
 }
 
+// Only .NET, with no cmdlet and no module loading: without the module cache of a user, looking for
+// Get-Acl took more than 30 s on a machine with many modules (the Windows runner of the CI).
 const READ_ACLS =
-  "$ErrorActionPreference = 'Stop'; " +
-  "$env:CREWBOARD_PATHS.Split('|') | ForEach-Object { (Get-Acl -LiteralPath $_).Sddl }";
+  "$ErrorActionPreference = 'Stop'; $PSModuleAutoLoadingPreference = 'None'; " +
+  "foreach ($p in $env:CREWBOARD_PATHS.Split('|')) { " +
+  '$item = if ([IO.Directory]::Exists($p)) { [IO.DirectoryInfo]::new($p) } else { [IO.FileInfo]::new($p) }; ' +
+  "[Console]::Out.WriteLine($item.GetAccessControl('Access,Owner,Group').GetSecurityDescriptorSddlForm('Access,Owner,Group')) }";
 
 /**
  * Owner and permissions of each path, in SDDL, which does not depend on the language of Windows.
