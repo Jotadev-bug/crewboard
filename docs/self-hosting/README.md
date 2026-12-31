@@ -97,7 +97,7 @@ node apps/connector/dist/cli.js repositories add <ruta-completa-del-repositorio>
 node apps/connector/dist/cli.js start
 ```
 
-No se publica nada hasta configurar Orca y al menos un repositorio. Credencial, datos enviados y resto de comandos: [`apps/connector/README.md`](../../apps/connector/README.md).
+No se publica nada hasta configurar Orca y al menos un repositorio. El conector solo observa: para que acepte órdenes hacen falta `start --control` y permisos dados en la propia máquina (ver «Control remoto» en su README), y con Orca todavía no se pueden lanzar agentes. Credencial, datos enviados y resto de comandos: [`apps/connector/README.md`](../../apps/connector/README.md).
 
 El conector exige `https` salvo en `localhost`. Para probar contra `https://localhost`, exporta el certificado de Caddy y señálalo con la variable de entorno `NODE_EXTRA_CA_CERTS`:
 

@@ -15,6 +15,7 @@ El 2026-12-31 se decidió dejar las revisiones de seguridad y las pasadas de QA 
 | DEV-010 | Ruta de inventario, política de repositorios publicados y `state.db` sin revisión; solo probado con adapter-mock de extremo a extremo |
 | DEV-020 | Dockerfile, Compose de producción, proxy y guía sin revisión; TLS, SSE a través del proxy y emparejamiento contra el despliegue sin probar |
 | DEV-011 (API y migración 0004) | Lectura de sesiones y vínculo con tareas sin revisión |
+| DEV-013 y 014 (conector y API, migración 0005) | Política local, concesiones, runs, órdenes, recibos y vencimiento sin revisión; el recorrido con conector y API reales juntos está sin probar |
 | Web conectada a la API | Sin revisión; las pantallas de entrada, invitaciones, miembros y proyectos no tienen pruebas automáticas de interfaz |
 | DEV-004, 005 y 007 | El último commit de cada una solo lo revisó el orquestador |
 
@@ -34,6 +35,8 @@ El 2026-12-31 se decidió dejar las revisiones de seguridad y las pasadas de QA 
 - No se ha medido el retraso de detección de un Orca real a través del conector (ADR-005).
 - La API no tiene ruta de salud: el healthcheck usa `/api/v1/me`, que no comprueba la base de datos.
 - `.env.example` y `PROJECT.md` mencionan `EVENT_RETENTION_DAYS`, pero la API no la lee: los eventos no se purgan.
+- Archivar un proyecto con runs activos sigue permitido; esos runs se pueden cerrar, pero no se admiten otros.
+- La integración de la API corre como máximo 4 archivos a la vez: con 16, la carga hacía fallar a ratos pruebas de tiempos y de eventos.
 - Apagado del servidor con SIGTERM en Linux.
 - La web solo se ha probado en Chromium: faltan Firefox, Safari, un móvil real y un lector de pantalla.
 
