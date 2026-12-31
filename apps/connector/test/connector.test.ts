@@ -55,7 +55,15 @@ const ROTATED: Answer = {
 };
 const NO_CONTENT: Answer = { status: 204 };
 
-const FAST: Timing = { heartbeatMs: 10, retryMs: 5, maxRetryMs: 10, rotateRetryMs: 5 };
+const FAST: Timing = {
+  heartbeatMs: 10,
+  retryMs: 5,
+  maxRetryMs: 10,
+  rotateRetryMs: 5,
+  activeMs: 5,
+  idleMs: 5,
+  refreshMs: 60_000,
+};
 
 let base: string;
 let folder: string;
@@ -63,7 +71,8 @@ let folder: string;
 beforeEach(async () => {
   base = await realpath(await mkdtemp(join(tmpdir(), 'crewboard-test-')));
   folder = join(base, 'home');
-  return () => rm(base, { recursive: true, force: true });
+  // Registered first, so it runs last: Windows does not delete files in use.
+  onTestFinished(() => rm(base, { recursive: true, force: true }));
 });
 
 const credentialFile = () => join(folder, 'credentials.json');
@@ -80,6 +89,7 @@ function context(overrides: Partial<Context> = {}) {
     err: (text) => lines.push(text),
     readLine,
     signal: stop.signal,
+    createAdapters: () => [],
     ...overrides,
   };
   return { value, stop, readLine, output: () => lines.join('\n') };

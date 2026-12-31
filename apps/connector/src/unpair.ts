@@ -7,6 +7,7 @@ import {
   readCredentials,
 } from './credentials.js';
 import { ConnectorError } from './errors.js';
+import { clearStore } from './store.js';
 
 /** Returns false if the server did not confirm that the host is revoked. */
 export async function unpair({ env, out, err }: Context): Promise<boolean> {
@@ -26,6 +27,12 @@ export async function unpair({ env, out, err }: Context): Promise<boolean> {
   }
 
   await deleteCredentials(folder);
+  try {
+    clearStore(folder);
+  } catch (error) {
+    // The credential is what matters, and it is already gone.
+    err((error as Error).message);
+  }
   if (problem !== null) {
     err(`The credential was deleted, but the host may still be active: ${problem}.`);
     err('Revoke it in the web.');

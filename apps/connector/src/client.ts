@@ -1,9 +1,11 @@
 import {
   ErrorResponseSchema,
+  InventoryResponseSchema,
   LIMITS,
   PairResponseSchema,
   RotateTokenResponseSchema,
   type HeartbeatRequest,
+  type InventoryRequest,
   type PairRequest,
   type PairResponse,
   type RotateTokenResponse,
@@ -72,7 +74,7 @@ async function post(
   path: string,
   expectedStatus: number,
   { server, signal, deviceToken }: ServerAddress & { deviceToken?: string },
-  body?: PairRequest | HeartbeatRequest,
+  body?: PairRequest | HeartbeatRequest | InventoryRequest,
 ): Promise<unknown> {
   const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
   let status: number;
@@ -126,4 +128,12 @@ export async function sendHeartbeat(
   heartbeat: HeartbeatRequest,
 ): Promise<void> {
   await post('heartbeat', 204, address, heartbeat);
+}
+
+export async function sendInventory(
+  address: DeviceAddress,
+  inventory: InventoryRequest,
+): Promise<void> {
+  const answer = await post('inventory', 200, address, inventory);
+  if (!InventoryResponseSchema.safeParse(answer).success) throw invalidAnswer();
 }

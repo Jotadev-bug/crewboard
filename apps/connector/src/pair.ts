@@ -8,6 +8,7 @@ import {
   type PairResponse,
 } from '@crewboard/protocol';
 import { pairHost, RequestError, unpairHost } from './client.js';
+import { readConfig } from './config.js';
 import { CONNECTOR_VERSION, type Context } from './context.js';
 import {
   connectorFolder,
@@ -77,6 +78,7 @@ export async function pair(
     throw new ConnectorError('This machine is already paired. Run "crewboard unpair" first.');
   }
   await preparePrivateFolder(folder);
+  const { repositories } = await readConfig(folder);
 
   err(`This machine will appear as "${label.data}" in ${server}.`);
   err('Pairing code:');
@@ -122,5 +124,12 @@ export async function pair(
     `The credential is in ${credentialsFile(folder)}. Other users of this machine cannot read it,`,
   );
   out('but any program that you run can, including your agents.');
+  if (repositories.length > 0) {
+    // They may have been chosen for another organization.
+    const refs = repositories.map(({ localRef }) => localRef).join(', ');
+    out(`This organization will see your agents in: ${refs}. See "crewboard repositories".`);
+  } else {
+    out('Nothing about your agents is published until you run "crewboard repositories add".');
+  }
   out('Run "crewboard start" to connect.');
 }

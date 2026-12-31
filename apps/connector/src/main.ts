@@ -1,4 +1,5 @@
 import { parseArgs } from 'node:util';
+import { addRepository, listRepositories, removeRepository, setOrca } from './config.js';
 import type { Context } from './context.js';
 import { ConnectorError } from './errors.js';
 import { pair } from './pair.js';
@@ -8,7 +9,11 @@ import { unpair } from './unpair.js';
 const USAGE = `Usage:
   crewboard pair --server <origin> [--label <name>]   Pair this machine. Asks for the code of the web
   crewboard start                                     Connect, in the foreground
-  crewboard unpair                                    Revoke this host and delete its credential`;
+  crewboard unpair                                    Revoke this host and delete its credential
+  crewboard repositories                              Show what is published. By default, nothing
+  crewboard repositories add <folder> --ref <name>    Publish the agents of a repository, as <name>
+  crewboard repositories remove <name>                Stop publishing them
+  crewboard orca <executable>                         Where Orca is. "off" to stop using it`;
 
 function parse(args: readonly string[]) {
   try {
@@ -18,6 +23,7 @@ function parse(args: readonly string[]) {
       options: {
         server: { type: 'string' },
         label: { type: 'string' },
+        ref: { type: 'string' },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -27,6 +33,32 @@ function parse(args: readonly string[]) {
   }
 }
 
+type Command = (context: Context) => Promise<boolean | void>;
+
+/** Null if it does not exist or has options or arguments of another. */
+function commandOf(
+  [command, ...args]: readonly string[],
+  options: { server?: string; label?: string; ref?: string },
+): Command | null {
+  const [first, second] = args;
+  const { server, label, ref } = options;
+  const given = Object.keys(options).sort().join();
+  const shape = `${command} ${args.length} ${given}`;
+  if (command === 'pair' && args.length === 0 && server !== undefined && ref === undefined) {
+    return (context) => pair(context, { server, label });
+  }
+  if (shape === 'start 0 ') return (context) => start(context);
+  if (shape === 'unpair 0 ') return unpair;
+  if (shape === 'repositories 0 ') return listRepositories;
+  if (shape === 'orca 1 ' && first) return (context) => setOrca(context, first);
+  if (command !== 'repositories' || args.length !== 2 || !second) return null;
+  if (first === 'add' && given === 'ref' && ref !== undefined) {
+    return (context) => addRepository(context, { path: second, localRef: ref });
+  }
+  if (first === 'remove' && given === '') return (context) => removeRepository(context, second);
+  return null;
+}
+
 /** Returns the exit code. */
 export async function main(args: readonly string[], context: Context): Promise<number> {
   const parsed = parse(args);
@@ -34,12 +66,8 @@ export async function main(args: readonly string[], context: Context): Promise<n
     context.out(USAGE);
     return 0;
   }
-  const [command, ...extra] = parsed?.positionals ?? [];
-  const { server, label } = parsed?.values ?? {};
-  const isPair = command === 'pair' && server !== undefined;
-  const isOther =
-    (command === 'start' || command === 'unpair') && server === undefined && label === undefined;
-  if (extra.length > 0 || !(isPair || isOther)) {
+  const run = parsed && commandOf(parsed.positionals, parsed.values);
+  if (!run) {
     context.err(USAGE);
     return 2;
   }
@@ -49,10 +77,7 @@ export async function main(args: readonly string[], context: Context): Promise<n
     if (context.env.NODE_TLS_REJECT_UNAUTHORIZED === '0') {
       throw new ConnectorError('Remove NODE_TLS_REJECT_UNAUTHORIZED: it disables certificates.');
     }
-    if (isPair) await pair(context, { server, label });
-    else if (command === 'start') await start(context);
-    else return (await unpair(context)) ? 0 : 1;
-    return 0;
+    return (await run(context)) === false ? 1 : 0;
   } catch (error) {
     if (!(error instanceof ConnectorError)) throw error;
     context.err(error.message);

@@ -2,7 +2,7 @@
 
 Conector local de Crewboard (CLI `crewboard`). Corre en el ordenador de cada persona y siempre inicia él la conexión. Emparejamiento, credencial y motivos: [ADR-010](../../docs/adr/ADR-010-device-pairing.md). Contrato: [rutas del conector](../../docs/protocol/README.md#conector).
 
-Hoy se empareja, envía heartbeats en modo `monitor` y renueva su credencial. **Todavía no informa de ningún agente** (`adapters: []`, hasta DEV-010) ni acepta comandos.
+Se empareja, envía heartbeats en modo `monitor`, renueva su credencial y publica el inventario de agentes de los repositorios que elijas. Solo lee: no acepta comandos.
 
 ## Usar
 
@@ -13,8 +13,27 @@ Desde la raíz, después de `pnpm turbo run build --filter=@crewboard/connector`
 | `pair --server <origen> [--label <nombre>]`      | Pide el código de la web, o lo lee de la entrada estándar. Sin `--label` usa el nombre del equipo         |
 | `start`                                          | Se conecta, en primer plano. Ctrl+C lo detiene; los agentes siguen                                        |
 | `unpair`                                         | Revoca el host y borra la credencial. Si el servidor no lo confirma, la borra igual, avisa y termina en 1 |
+| `repositories`                                   | Muestra qué se publica                                                                                    |
+| `repositories add <carpeta> --ref <nombre>`      | Publica los agentes de ese repositorio, con ese nombre                                                    |
+| `repositories remove <nombre>`                   | Deja de publicarlos                                                                                       |
+| `orca <ejecutable>`                              | Dónde está Orca, con ruta completa (en Windows, `orca.exe`). `off` deja de usarlo                         |
 
 Códigos de salida: 0, bien; 1, error, explicado en la salida de error; 2, uso incorrecto.
+
+## Qué se publica
+
+**Nada por defecto.** Hacen falta las dos cosas: `orca` y al menos un repositorio. Se guardan en `config.json`, en la carpeta del conector; solo tú lo cambias y `start` lo lee al arrancar. Una clave desconocida es un error.
+
+- De cada agente sale: el nombre que diste al repositorio, el tipo de agente, el estado, cómo acabó su último turno, la rama y dos identificadores opacos. Nunca rutas, títulos ni conversaciones.
+- Los agentes de otros repositorios no salen del equipo y no se avisa de que existen.
+- Al quitar un repositorio, sus agentes dejan de figurar como listados. El servidor conserva lo último que supo de ellos.
+- `unpair` no borra `config.json`. `pair` recuerda qué verá la organización nueva.
+
+## Inventario
+
+- Se lee 2,5 s después de la lectura anterior si hay algún agente trabajando o esperando, y a los 15 s si no. Se envía si cambia algo, y al menos una vez por minuto.
+- **Si no se puede leer Orca, no se envía nada**: el heartbeat dice el motivo y el servidor conserva lo último. No es lo mismo que una lista vacía.
+- `state.db` (SQLite) guarda la última foto de cada adaptador y su contador, antes de enviarla. Sin conexión se conserva solo la última. Si se borra, el conector empieza otro `epoch`.
 
 ## La credencial
 
@@ -23,6 +42,10 @@ Códigos de salida: 0, bien; 1, error, explicado en la salida de error; 2, uso i
 - Solo la puede leer tu usuario. **Cualquier programa que ejecutes, incluidos tus agentes, también puede.**
 - `start` no arranca si otros usuarios pueden leerla, y dice cómo corregirlo. En Windows acepta además a SYSTEM y a los administradores, que pueden leerla de todos modos.
 - `pair` no cambia los permisos de una carpeta que ya tenga otros archivos: pide una vacía.
+
+## Agentes simulados
+
+Solo para desarrollo: `pnpm --filter @crewboard/connector crewboard:mock start` usa `adapter-mock` en lugar de Orca, con un agente por repositorio configurado, y todo sale etiquetado como simulado. `CREWBOARD_MOCK_SCENARIO` puede señalar un JSON con `sessions`, `omissions` y `unavailable`, que se relee en cada lectura.
 
 ## Probar
 

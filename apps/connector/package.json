@@ -11,12 +11,14 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
-    "crewboard": "node dist/cli.js"
+    "crewboard": "node dist/cli.js",
+    "crewboard:mock": "node dist/mock-cli.js"
   },
   "dependencies": {
     "@crewboard/adapter-core": "workspace:*",
     "@crewboard/adapter-orca": "workspace:*",
-    "@crewboard/protocol": "workspace:*"
+    "@crewboard/protocol": "workspace:*",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@crewboard/adapter-mock": "workspace:*"
