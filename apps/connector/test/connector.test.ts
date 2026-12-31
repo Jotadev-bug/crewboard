@@ -18,7 +18,7 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { Context } from '../src/context.js';
 import { writeCredentials } from '../src/credentials.js';
 import { main } from '../src/main.js';
-import { isPrivateAcl, preparePrivateFolder } from '../src/private-folder.js';
+import { isPrivateAcl, isPrivateFileAcl, preparePrivateFolder } from '../src/private-folder.js';
 import { parseServer } from '../src/server.js';
 import { retryDelay, start, type Timing } from '../src/start.js';
 import { apiError, fakeServer, type Answer } from './fake-server.js';
@@ -153,6 +153,24 @@ describe('crewboard pair', () => {
       expect((await stat(credentialFile())).mode & 0o777).toBe(0o600);
     }
   });
+
+  // S-1-1-0 is Everyone, S-1-5-18 is SYSTEM and S-1-5-32-544 is Administrators, in any language.
+  it.runIf(isWindows).each([[['S-1-1-0']], [['S-1-5-18', 'S-1-5-32-544']]])(
+    'removes the explicit permissions of %j',
+    async (others) => {
+      const server = await fakeServer(() => PAIRED);
+      await mkdir(folder);
+      const own = `${userInfo().username}:(OI)(CI)F`;
+      const grants = [own, ...others.map((sid) => `*${sid}:(OI)(CI)F`)];
+      await run('icacls.exe', [folder, '/inheritance:r', '/grant', ...grants]);
+      expect(await main(['pair', '--server', server.origin], context().value)).toBe(0);
+      for (const path of [folder, credentialFile()]) {
+        const { stdout } = await run('icacls.exe', [path]);
+        expect(stdout.match(/:\(/g)).toHaveLength(1);
+        expect(stdout.toLowerCase()).toContain(`\\${userInfo().username.toLowerCase()}:(`);
+      }
+    },
+  );
 
   it('refuses if there is a credential, even a damaged one', async () => {
     const server = await fakeServer(() => PAIRED);
@@ -343,6 +361,16 @@ describe('crewboard start', () => {
     expect(server.received).toEqual([]);
   });
 
+  it.runIf(isWindows)('refuses to start if others can read only the file', async () => {
+    const server = await fakeServer(() => NO_CONTENT);
+    await saveCredentials(server.origin);
+    await run('icacls.exe', [credentialFile(), '/grant', '*S-1-1-0:R']);
+    const { value, output } = context();
+    expect(await main(['start'], value)).toBe(1);
+    expect(output()).toContain('/reset');
+    expect(server.received).toEqual([]);
+  });
+
   it('explains that the machine is not paired', async () => {
     const { value, output } = context();
     expect(await main(['start'], value)).toBe(1);
@@ -432,5 +460,11 @@ describe('details', () => {
     expect(acl(`D:PAI(A;OICI;FA;;;${sid}2)`)).toBe(false);
     expect(acl('D:NO_ACCESS_CONTROL')).toBe(false);
     expect(acl('')).toBe(false);
+
+    const fileAcl = (text: string) => isPrivateFileAcl(`file\r\n${text}\r\n`, sid);
+    expect(fileAcl(`D:AI(A;ID;FA;;;${sid})`)).toBe(true);
+    expect(fileAcl(`D:AI(A;;FR;;;WD)(A;ID;FA;;;${sid})`)).toBe(false);
+    expect(fileAcl('D:NO_ACCESS_CONTROL')).toBe(false);
+    expect(fileAcl('')).toBe(false);
   });
 });
