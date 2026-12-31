@@ -1,6 +1,6 @@
 # API de la web: rutas, permisos y DTO
 
-Contrato para DEV-005, DEV-006, DEV-008, DEV-009 y DEV-011. Los esquemas están en `packages/protocol/src/accounts.ts`, `board.ts`, `hosts.ts` y `sessions.ts` y mandan sobre este documento. Los motivos, en [ADR-002](../adr/ADR-002-auth-sessions-memberships.md). Los conflictos y eventos siguen a [ADR-003](../adr/ADR-003-postgresql-source-of-truth-event-log.md).
+Contrato para DEV-005, DEV-006, DEV-008, DEV-009, DEV-011, DEV-013 y DEV-014. Los esquemas están en `packages/protocol/src/accounts.ts`, `board.ts`, `hosts.ts`, `sessions.ts` y `runs.ts` y mandan sobre este documento. Los motivos, en [ADR-002](../adr/ADR-002-auth-sessions-memberships.md). Los conflictos y eventos siguen a [ADR-003](../adr/ADR-003-postgresql-source-of-truth-event-log.md).
 
 ## Reglas comunes
 
@@ -29,7 +29,7 @@ PostgreSQL no disponible: 503 `unavailable`. Cualquier otro fallo: 500 `internal
 
 **Roles:** `viewer` < `member` < `admin` < `owner`. La columna "Rol" indica el mínimo.
 
-**Lecturas.** Los `GET` de organizaciones, miembros, invitaciones, proyectos, tareas, comentarios, hosts y sesiones comparten un límite de 600 por minuto y persona. `GET /me` no cuenta. Además, una persona solo puede tener 3 tableros leyéndose a la vez, sumando todas sus organizaciones: el siguiente da 429 `rate_limited` con `Retry-After: 1` (ADR-002, punto 8).
+**Lecturas.** Los `GET` de organizaciones, miembros, invitaciones, proyectos, tareas, comentarios, hosts, concesiones, sesiones y runs comparten un límite de 600 por minuto y persona. `GET /me` no cuenta. Además, una persona solo puede tener 3 tableros leyéndose a la vez, sumando todas sus organizaciones: el siguiente da 429 `rate_limited` con `Retry-After: 1` (ADR-002, punto 8).
 
 **Reintentos.** Las mutaciones con `expectedVersion` se pueden repetir: la segunda da 409. Las que crean algo **no** se reintentan solas; si se pierde la respuesta, el cliente recarga antes de volver a enviar.
 
@@ -249,6 +249,99 @@ Orden: primero `waiting_input` y `working`; después, `observedAt` más reciente
 - Ante `already_linked` recarga las sesiones y muestra qué vínculo lo impide. No desvincula sola.
 - Con `truncated`, lo dice y ofrece filtrar por host.
 
+## Control remoto de un host (DEV-013)
+
+Motivos: [ADR-006](../adr/ADR-006-remote-control-policy.md).
+
+| Ruta (`/organizations/:orgId`) | Rol | Petición | Respuesta |
+|---|---|---|---|
+| `GET /hosts/:hostId/grants` | viewer | — | 200 `HostGrantListResponse`, por nombre y repositorio |
+| `PUT /hosts/:hostId/grants/:userId` | member y dueño. Un admin, solo con `grants: []` | `SetHostGrantsRequest` | 204. Sustituye todas las de esa persona en ese host |
+
+| Caso | Código |
+|---|---|
+| Quien pide no es el dueño, salvo un admin que las quita | 403 `forbidden` |
+| Host inexistente, revocado o de otra organización | 404 `not_found` |
+| `userId` es el propio dueño | 400 `validation_failed`: no las necesita |
+| `userId` no es miembro o es `viewer`, con `grants` no vacío | 422 `grantee_not_member` |
+| El host sumaría más de `LIMITS.grantsPerHost` | 409 `limit_reached` |
+
+- Se puede conceder con el host offline o en `monitor`, y sobre un repositorio que aún no permite nada: lo efectivo es la intersección.
+- **Transacción:** membresías de quien pide y de `userId` (`FOR SHARE`), host (`FOR NO KEY UPDATE`), concesiones, runs, comandos y cursor. Los comandos de esa persona sin empezar en ese host que ya no estén cubiertos pasan a `expired`, y su run como en ADR-002, punto 7. Si nada cambia, no hay evento ni auditoría.
+- `revokeHostsAndCommands` borra además las concesiones: las de los hosts que revoca y las que tenía la persona que se va o pasa a `viewer`.
+- `GET /hosts` envía siempre `control`, con `allowedToMe` para quien pregunta: `allowed` si es el dueño; si no, la intersección con sus concesiones; vacío para un `viewer`.
+- **La web** muestra en cada host el modo, qué permite cada repositorio y quién tiene concesiones. Explica que la política solo se cambia en la máquina. Antes de conceder avisa de que esa persona podrá ejecutar agentes en ese ordenador.
+
+## Runs (DEV-014)
+
+Motivos: [ADR-008](../adr/ADR-008-durable-commands.md).
+
+| Ruta (`/organizations/:orgId`) | Quién | Petición | Respuesta |
+|---|---|---|---|
+| `GET /runs` | viewer | query `RunListQuery` | 200 `RunListResponse`. Con `taskId`, los últimos `LIMITS.runsPerTask` |
+| `GET /runs/:runId` | viewer | — | 200 `RunResponse` |
+| `POST /tasks/:taskId/runs` | Permiso `launch_agent` | `CreateRunRequest` | 202 `RunResponse` |
+| `POST /runs/:runId/messages` | Permiso `send_message` | `SendRunMessageRequest` | 202 `RunResponse` |
+| `POST /runs/:runId/cancel` | Permiso `cancel_agent` | — | 202 `RunResponse` |
+| `POST /runs/:runId/attach` | member y dueño del host | `AttachRunSessionRequest` | 200 `RunResponse` |
+| `POST /runs/:runId/close` | Quien lo pidió, el dueño del host o un admin; mínimo, member | `CloseRunRequest` | 200 `RunResponse` |
+
+"Permiso" es: `member` o superior, y dueño del host o con una concesión para esa acción en ese repositorio. Ser admin no basta. En mensajes y cancelaciones cuenta el repositorio del run.
+
+**Pedir una orden** (las tres rutas con 202). Exigen la cabecera `Idempotency-Key` (`IdempotencyKeySchema`) y comparten un límite de 20 por minuto y persona. En una transacción, con este orden de bloqueo: membresía (`FOR SHARE`), proyecto (`FOR SHARE`), tarea (`FOR NO KEY UPDATE`), host (`FOR NO KEY UPDATE`), run, comandos y cursor. Con todo bloqueado, el primer fallo:
+
+| Caso | Código |
+|---|---|
+| Sin `Idempotency-Key` o mal formada | 400 `validation_failed` |
+| Tarea, run o host inexistente o de otra organización; host revocado | 404 `not_found` |
+| Sin permiso | 403 `forbidden` |
+| Clave ya usada en ese host por la misma persona para lo mismo | **202** con el run actual, sin crear nada |
+| Clave ya usada para otra cosa o por otra persona | 409 `idempotency_key_reused` |
+| Lanzar: tarea o proyecto archivados | 409 `resource_archived` |
+| Lanzar: `expectedVersion` distinta de la actual | 409 `version_conflict` |
+| Lanzar: hay un run sin terminar, `UNKNOWN` incluido | 409 `active_run_exists` |
+| Mensaje o cancelación: el run no está en `RUNNING` ni `WAITING_INPUT` | 422 `invalid_transition` |
+| Host offline | 409 `host_offline` |
+| Host en `monitor`; adaptador no registrado, no disponible o sin la capability; repositorio, acción o tipo de agente fuera de `control` | 422 `unsupported_capability` |
+| `LIMITS.pendingCommandsPerHost` comandos en `queued`, `leased`, `acknowledged` o `executing` | 409 `limit_reached` |
+
+"Lo mismo" es: al lanzar, la misma tarea, adaptador, repositorio y tipo de agente; en un mensaje, el mismo run y texto; al cancelar, el mismo run. `expectedVersion` no cuenta.
+
+Si todo vale, crea el comando con `expires_at` a `COMMAND_TTL_SECONDS` y, al lanzar, el run en `QUEUED` con el siguiente `attempt`. El `payload` lleva copia del título y la descripción de la tarea.
+
+**`attach`.** Para un run en `STARTING` o `UNKNOWN` con el lanzamiento en `succeeded` o `unknown` y sin sesión. Lo pasa a `RUNNING` y vincula la sesión a la tarea.
+
+| Caso | Código |
+|---|---|
+| Quien pide no es el dueño del host | 403 `forbidden` |
+| Sesión inexistente, no listada o de otro host o adaptador | 404 `not_found` |
+| La sesión está vinculada a otra tarea o es de otro run sin terminar; o la tarea, a otra sesión que no sea la de un run anterior suyo | 409 `already_linked` |
+| Ya tenía esa misma sesión | 200, sin cambios |
+| Cualquier otro estado, o ya tiene otra sesión | 422 `invalid_transition` |
+
+**`close`.** No detiene al agente ni desvincula la sesión.
+
+| Run | Lanzamiento | `CANCELLED` | `SUCCEEDED`, `FAILED` |
+|---|---|---|---|
+| `QUEUED` | `queued` | `CANCELLED`; el comando, `expired` | 422 `invalid_transition` |
+| `DISPATCHED` | `queued`, `leased`, `acknowledged` | `EXPIRED`; el comando, `expired` | 422 `invalid_transition` |
+| `STARTING` | `executing` | 422 `invalid_transition`: en 2 min como mucho habrá resultado o `UNKNOWN` | Igual |
+| `STARTING`, `RUNNING`, `WAITING_INPUT`, `UNKNOWN` | `succeeded`, `unknown` | Ese resultado | Ese resultado |
+| Terminado | — | 200 sin cambios si coincide, y también `EXPIRED` con `CANCELLED`; si no, 422 | Igual |
+
+Al cerrar, los demás comandos sin empezar del run pasan a `expired`; uno `unknown` se queda así. Donde `RUN_TRANSITIONS` no tiene salto directo se aplica la cadena por `RUNNING` o `UNKNOWN` (ADR-009): una sola escritura y un solo evento, con el estado final.
+
+**La web:**
+
+- Ofrece lanzar solo con `allowedToMe`, el host online, en `control` y con la capability. Si falta algo, dice qué. Es comodidad: decide la API.
+- Antes de lanzar muestra máquina, dueño, repositorio, tipo de agente y el texto exacto que se enviará. Ante `version_conflict`, recarga y vuelve a pedir confirmación.
+- Genera la `Idempotency-Key` al abrir la confirmación y la reutiliza si se pierde la respuesta. Otra confirmación, otra clave.
+- `UNKNOWN` se muestra como "Requiere reconciliación", sin botón de repetir: explica que el agente puede estar en marcha, y ofrece indicar la sesión o cerrar el run. Lo mismo en `STARTING` con el lanzamiento en `succeeded` y sin sesión.
+- Al cerrar un run avisa de que el agente no se detiene.
+- El estado del run va aparte del de la tarea, la sesión y el host. Con el host offline, es el último conocido.
+- Recarga los runs con `run.state.changed` y `command.state.changed`, y los hosts también con `host.control.changed`.
+- Un mensaje en `succeeded` es "Entregado al agente", nunca "Respondido".
+
 ## Flujo de eventos (DEV-008)
 
 | Ruta | Rol | Petición | Respuesta |
@@ -298,6 +391,9 @@ En la misma transacción que el cambio (ADR-003):
 | Un inventario cambia algo visible de una sesión | `agent.session.updated` | Sesión |
 | Emparejar un host | `host.status.changed` (`offline`, `lastSeenAt: null`) | Host |
 | Primer heartbeat, o el que lo devuelve de offline | `host.status.changed` (`online`) | Host |
+| Un heartbeat cambia `mode` o `control`, o cambian las concesiones | `host.control.changed` | Host |
+| Pedir, reclamar, vencer, anular o recibir el recibo de un comando | `command.state.changed` si cambia su estado, y `run.state.changed` si cambia el del run | Comando o run |
+| Un inventario, `attach` o `close` cambian un run | `run.state.changed`, y `task.session.changed` por cada vínculo que se haga o deshaga | Run o tarea |
 | Revocar un host, también con `unpair` | `host.status.changed` (`revoked`), y `command.state.changed` y `run.state.changed` por cada comando y run que cambie | Host, comando o run |
 | Expulsar, salir o pasar a `viewer` | Además de los anteriores: `host.status.changed` (`revoked`) por cada host, `command.state.changed` por cada comando anulado y `run.state.changed` por cada run que cambie | Host, comando o run |
 
@@ -310,6 +406,8 @@ Con `outcome: "succeeded"`, en la misma transacción. `subject_id` es el recurso
 `organization.created`, `invitation.created`, `invitation.revoked`, `invitation.accepted`, `member.role_changed`, `member.removed`, `member.left`, `host.revoked`. También las invitaciones que se revocan al bajar un rol o expulsar.
 
 DEV-009 añade `host.paired`, cuyo actor es quien pidió el código, y `host.token_rotated`, cuyo actor es el host. El actor de `host.revoked` es la persona, el host (`unpair`) o `system` (`revoke-all-hosts`).
+
+DEV-013 añade `host.grants_changed`, sobre el host. DEV-014, `run.requested`, `run.message_requested`, `run.cancel_requested`, `run.attached` y `run.closed`, sobre el run. Sin textos. Los rechazos quedan en el comando, no en la auditoría.
 
 El comando `create-organization` escribe `organization.created` e `invitation.created` con `actor_kind = 'system'` y sin `actor_id`. Con `--reissue`, `invitation.revoked` por cada pendiente e `invitation.created`; la organización no cambia.
 
@@ -335,4 +433,11 @@ Lo que no pertenece a una organización, como entrar o cambiar la contraseña, v
 | DEV-011 | Dos `PUT` simultáneos, a la misma tarea o con la misma sesión: uno da 204 y el otro 409, con un solo evento. Un `PUT` a la vez que se revoca el host no deja un vínculo hecho después de revocarlo |
 | DEV-011 | Un inventario nuevo conserva el vínculo. Al pasar el host a offline, `state` y `observedAt` no cambian y `host.status` sí |
 | DEV-011 | Dos navegadores: uno vincula y el otro ve agente, máquina y estado en la tarjeta sin recargar; con el host offline, ambos ven "último conocido" |
+| DEV-013 | Cada fila de sus tablas, con un viewer y con un usuario de otra organización en cada ruta, y `orgId` de A con `hostId` y `userId` de B por alguien que pertenece a ambas |
+| DEV-013 | Un admin no concede, tampoco a sí mismo, y sí quita. Expulsar o pasar a `viewer` borra las concesiones, también a la vez que el dueño concede |
+| DEV-013 | `allowedToMe` del dueño, de alguien con concesión, de un admin sin ella y de un viewer |
+| DEV-014 | Cada fila de sus tablas, con un viewer, un admin sin concesión y un usuario de otra organización en cada ruta, y `orgId` de A con `taskId`, `runId`, `hostId` y `sessionId` de B por alguien que pertenece a ambas |
+| DEV-014 | Dos `POST` simultáneos de la misma tarea: con la misma clave, un solo run y dos 202; con claves distintas, un 202 y un 409 |
+| DEV-014 | Retirar la concesión a la vez que se reclama: si no había empezado queda `expired` y su `executing` posterior da 409; si `executing` ya se aceptó, sigue su curso |
+| DEV-014 | Si falla el último paso de una petición, no quedan run, comando ni evento |
 | DEV-007 | Ante `version_conflict` o `stale_neighbors`, recarga el tablero y permite repetir; nunca reintenta sola |

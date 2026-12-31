@@ -14,8 +14,9 @@ Un adaptador traduce un runtime (Orca u otro) al contrato `AgentAdapter` de `@cr
 8. **Capabilities reales.** Lo no anunciado falta o rechaza con `unsupported` y efecto `none`.
 9. **Efecto `none` solo con certeza.** Ante la duda, resultado `unknown` o `AdapterError` con efecto `unknown`.
 10. **Sin reintentos propios** en `launch`, `sendMessage` ni `cancel`.
-11. **`operationId` identifica la operación.** Si el runtime admite idempotencia, se le pasa.
-12. **Tiempo máximo y límite de salida** en cada llamada. El conector no solapa llamadas a `listSessions()`.
+11. **`launch` solo con permisos restringidos.** Se anuncia si el adaptador puede fijarlos y verificarlos en cada lanzamiento. Nunca los relaja.
+12. **`operationId` identifica la operación.** Si el runtime admite idempotencia, se le pasa.
+13. **Tiempo máximo y límite de salida** en cada llamada. El conector no solapa llamadas a `listSessions()`.
 
 `AdapterError` no admite mensaje ni causa: el texto del runtime puede contener rutas y acabaría en los registros.
 

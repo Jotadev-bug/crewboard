@@ -33,6 +33,8 @@ Del inventario al run vinculado:
 | `done`, `failed`, `idle` | Sin cambios. Se muestra el resultado y se sugiere revisar |
 | `unknown`, ausente o host desconectado | Sin cambios. Se muestra la antigüedad |
 
+Se aplica a los runs en `STARTING`, `RUNNING`, `WAITING_INPUT` o `UNKNOWN`. **La primera vez** que se vincula su sesión, el run pasa a `RUNNING` sea cual sea el estado de esta, y después se aplica la tabla.
+
 Un run termina por decisión de una persona o por evidencia de un comando, no porque acabe un turno.
 
 ## Conector
@@ -64,7 +66,14 @@ En `pair`: límite por IP, cuerpo y código. Un código usado, caducado, sustitu
 
 ### Heartbeat
 
-Informa de cada adaptador: disponible, con sus capabilities ya limitadas por la política local, o no disponible, con el motivo. En modo `monitor`, `launch`, `sendMessage` y `cancel` van a `false`.
+Informa de cada adaptador: disponible, con sus capabilities ya limitadas por la política local, o no disponible, con el motivo.
+
+| Modo | `launch`, `sendMessage`, `cancel` | `control` |
+|---|---|---|
+| `monitor` | `false`. Si no, 400 `validation_failed` y no se guarda nada | Ausente o vacío. Si no, lo mismo |
+| `control` | `true` si el adaptador lo anuncia **y** algún repositorio lo permite | Una entrada por cada repositorio que acepta órdenes |
+
+El servidor guarda `control` tal cual, y `[]` si falta. Si `mode` o `control` cambian, sin contar el orden, emite `host.control.changed`, salvo en el primer heartbeat.
 
 Un adaptador no disponible se comunica aquí. **No se envía un inventario vacío.**
 
@@ -142,6 +151,8 @@ El servidor ante un recibo aplica la primera fila que coincida:
 | El comando ya acabó de otra forma | 409 `receipt_conflict` |
 | Cualquier otro | 422 `invalid_transition` |
 
+"Anterior" es en la cadena `queued`, `leased`, `acknowledged`, `executing`, resultado. Ante un comando `expired` o `rejected`, cualquier otro recibo es `receipt_conflict`.
+
 Ante un 409 o un 422 en un recibo final, el conector lo anota y abandona el comando.
 
 El comando conserva su último `leaseId` al terminar o quedar `unknown`.
@@ -172,15 +183,84 @@ Del comando `launch_agent` al run:
 | `succeeded` | `RUNNING` cuando el inventario muestre la sesión |
 | `failed` / `rejected` / `expired` / `unknown` | `FAILED` / `REJECTED` / `EXPIRED` / `UNKNOWN` |
 
-Si el comando vuelve a `queued`, el run permanece en `DISPATCHED`. Los otros comandos no cambian el run por sí solos.
+Si el comando vuelve a `queued`, el run permanece en `DISPATCHED`. Los otros comandos no cambian el run por sí solos. Un recibo tardío cambia siempre el comando, pero el run solo si no ha terminado: `failed` lo lleva a `FAILED`; `succeeded` lo deja en `UNKNOWN` hasta ver la sesión.
 
-Un comando que no valida con `LeasedCommandSchema` se lee con `CommandEnvelopeSchema` y se rechaza con `unsupported_command`. En modo `monitor` todo se rechaza con `policy_denied`.
+#### Reclamar
 
-Al arrancar, el conector revisa su diario y nunca repite el efecto:
+Motivos: [ADR-008](../adr/ADR-008-durable-commands.md). `commands/next` espera hasta 20 s. Repite la consulta al empezar, con cada aviso de eventos de su organización y al acabar; entre medias no retiene conexión. En una transacción:
+
+1. Bloquea el host y repite la comprobación del token: 401 si se revocó.
+2. Si su `mode` no es `control`, 204.
+3. Elige el comando `queued` más antiguo, por `(created_at, id)`, con `expires_at` futuro y sin otro del mismo run en `leased`, `acknowledged` o `executing`. Bloquea su run y después el comando, y comprueba que sigue en `queued`.
+4. Pasa a `leased`, con `lease_id` nuevo y `COMMAND_LEASE_SECONDS`. Si es un lanzamiento, el run pasa a `DISPATCHED`. Emite los eventos.
+
+Al aceptar `executing`, la lease pasa a durar `EXECUTION_LEASE_SECONDS` desde ese momento. Repetir el recibo no la alarga.
+
+**Vencimiento.** La API lo ejecuta al arrancar y cada 10 s, una transacción por host, bloqueándolo. Aplica la tabla de leases vencidas y pasa a `expired` los `queued` caducados, con su run a `EXPIRED` si era el lanzamiento.
+
+#### Encontrar la sesión de un run
+
+La misma función se ejecuta al aplicar un inventario y al recibir `succeeded`, porque pueden llegar en cualquier orden. Busca la sesión con ese `externalSessionId` en el host y adaptador del run:
+
+1. Guarda `runs.agent_session_id` y pasa el run a `RUNNING`, con `started_at`.
+2. Vincula sesión y tarea (ADR-011) si ambas están libres. Si la tarea estaba vinculada a la sesión de un run **anterior suyo ya terminado**, la sustituye. En cualquier otro caso no toca el vínculo.
+3. El paso 2 va en un `SAVEPOINT`: si choca con otro vínculo simultáneo, se omite y el inventario se guarda igual.
+
+#### Política local
+
+Motivos: [ADR-006](../adr/ADR-006-remote-control-policy.md). En `config.json`, opcional y compatible con `version: 1`. No sale de la máquina salvo lo indicado en `control`:
+
+```json
+{
+  "version": 1,
+  "maxActiveAgents": 1,
+  "repositories": [
+    {
+      "localRef": "demo",
+      "path": "C:\\work\\demo",
+      "control": { "allowed": ["launch_agent", "send_message"], "agentTypes": ["claude"] }
+    }
+  ]
+}
+```
+
+| Orden | Qué hace |
+|---|---|
+| `crewboard control <nombre> --allow launch_agent,send_message --agents claude` | Permite esas acciones en ese repositorio. Explica qué supone y quién podrá pedirlas |
+| `crewboard control <nombre> --off` | Deja de aceptar órdenes en él |
+| `crewboard control --max-agents <n>` | Cambia `maxActiveAgents`, de 1 a 20. Por defecto, 1 |
+| `crewboard start` | `monitor`. No llama a `commands/next` |
+| `crewboard start --control` | `control`. Error si ningún repositorio lo permite |
+
+El conector rechaza con el primer fallo, **antes** de `acknowledged`:
+
+| Comprobación | Motivo |
+|---|---|
+| Valida con `LeasedCommandSchema`. Si no, se lee con `CommandEnvelopeSchema` | `unsupported_command` |
+| Está en modo `control` | `policy_denied` |
+| El adaptador está configurado y `probe()` lo da por disponible | `adapter_unavailable` |
+| `probe()` anuncia la capability (`CAPABILITY_OF`) | `unsupported_capability` |
+| Mensaje o cancelación: el diario tiene un lanzamiento de ese `runId` con ese `externalSessionId` | `session_not_launched_here` |
+| El repositorio está configurado y tiene `control`. En mensajes y cancelaciones, el del lanzamiento | `repository_not_allowed` |
+| `allowed` incluye esa acción | `policy_denied` |
+| Lanzar: `agentTypes` incluye el tipo | `agent_type_not_allowed` |
+| Lanzar: menos de `maxActiveAgents` sesiones en `working` o `waiting_input` en un inventario leído en ese momento, las lanzara quien las lanzara. Si no se puede leer, `adapter_unavailable` | `concurrency_limit` |
+
+#### Diario del conector
+
+En `state.db`, versión de esquema 2. Una fila por `command_id`, con `host_id`, `lease_id`, `run_id`, `kind`, `adapter_type`, `repository_ref`, `stage` (`intent`, `accepted` o `finished`), el último recibo, si se entregó y la fecha. **Nunca el título, las instrucciones ni el mensaje.**
+
+- Las órdenes rechazadas también se guardan, como `finished`, hasta entregar el recibo.
+- Pasados 30 días de la entrega se borran las filas, salvo los lanzamientos cuya sesión siga en el último inventario.
+- Si el runtime no contesta en `COMMAND_TIMEOUT_SECONDS`, el recibo es `unknown` con `timeout`. Un resultado posterior se ignora.
+- Un recibo sin entregar se reenvía con la espera de ADR-004 y mientras tanto no se piden órdenes.
+- Si llega un `commandId` que ya consta como `intent`, no hubo efecto: se procesa como nuevo con la lease nueva. Si consta como `accepted` o `finished` tras `executing`, **no se llama al runtime**: envía `acknowledged`, `executing` y el recibo guardado, o `unknown`, con la lease nueva.
+
+Al arrancar, tras el primer heartbeat aceptado, el conector revisa su diario y nunca repite el efecto:
 
 | Diario | Acción |
 |---|---|
-| Recibo final guardado | Lo reenvía |
+| Recibo final sin entregar | Lo reenvía |
 | `executing` aceptado, sin resultado | Envía `unknown` |
 | Intención sin aceptación guardada | Envía `failed` con `operation_failed` |
 
@@ -202,7 +282,7 @@ data: {}
 - Un bloque solo con `id:` es el latido: el navegador guarda el cursor sin avisar a la página.
 - El cliente lee con `EventEnvelopeSchema`. Si el tipo es conocido, valida con `DomainEventSchema` e invalida consultas. Si no, lo ignora.
 
-Los eventos `member.changed`, `project.created` y `project.updated` se añadieron con ADR-002, y `task.session.changed`, con ADR-011. Un cliente anterior los ignora. Qué ruta emite cada uno está en [rest.md](rest.md).
+Los eventos `member.changed`, `project.created` y `project.updated` se añadieron con ADR-002, `task.session.changed`, con ADR-011, y `host.control.changed`, con ADR-006. Un cliente anterior los ignora. Qué ruta emite cada uno está en [rest.md](rest.md).
 
 ## Errores
 
@@ -225,7 +305,18 @@ Además de las tablas de §6.1:
 | DEV-009 | Las pruebas de ADR-010 |
 | DEV-010 | `adapter-orca` supera la batería; un inventario antes del primer heartbeat da 409 `adapter_not_registered`, no deja filas y se acepta al reenviarlo tras el heartbeat; un error de lectura no envía inventario; perder el SQLite se recupera con otro `epoch` |
 | DEV-011 | Cada fila de las tablas de inventario; lo simulado se ve etiquetado; lo indicado en [rest.md](rest.md#aceptación) |
-| DEV-012 | Host desconectado y sesión no listada conservan el último estado y su fecha |
+| DEV-012 | Host desconectado, runtime caído y sesión no listada conservan el último estado y su fecha, sin eventos ni cambios en vínculos ni runs |
+| DEV-012 | Con el conector real y `crewboard:mock`: 60 s sin red, API reiniciada y conector matado y arrancado. Al volver, el tablero coincide con el runtime, hay un solo evento `online` y ninguno por sesiones que no cambiaron |
+| DEV-012 | Un agente que termina durante el corte aparece como terminado al volver, y hasta entonces como "último conocido" |
+| DEV-013 | Un heartbeat `monitor` que anuncia una capability o `control` da 400 y no cambia nada |
+| DEV-013 | Conector: `start` queda en `monitor` aunque haya `control`; `start --control` sin repositorios se niega; ningún mensaje del servidor cambia `config.json`; cada fila de la tabla de rechazos, sin llamar al adaptador |
 | DEV-014 | Cada fila de las tablas de recibos y leases; ningún efecto sin `executing` aceptado |
+| DEV-014 | Dos reclamos simultáneos del mismo host no reciben el mismo comando. Una lease antigua da 409. Un recibo repetido no cambia nada ni emite evento |
+| DEV-014 | Host revocado entre reclamo y `executing`: 401 y ningún efecto |
+| DEV-014 | Matar el conector antes de `executing`, después de aceptado y después del efecto: `queued`, `unknown` y `unknown`; el adaptador cuenta como máximo un lanzamiento |
+| DEV-014 | Recibo antes que inventario y al revés acaban igual. El diario no contiene las instrucciones ni el mensaje |
+| DEV-015 | De la web al adaptador y vuelta: un clic doble, una respuesta perdida o un reinicio dan un solo lanzamiento, o un run `UNKNOWN` que una persona resuelve |
+| DEV-015 | Un adaptador real solo anuncia `launch` si fija y verifica permisos restringidos en cada lanzamiento. Lo hecho con el simulado se presenta como simulado |
+| DEV-016 | Un mensaje aceptado se muestra como "entregado", no como respondido. Uno a una sesión que no lanzó ese conector se rechaza |
 
-Todavía sin contrato: DTO de repositorios, runs y revisiones. Cada uno se define en `packages/protocol` antes de empezar su issue. Ya existen `CanonicalRemoteSchema` y `ReviewUrlSchema`, de uso obligatorio en ellos. Siguen la misma regla que los CHECK de la base de datos: sin puerto ni subgrupos en el repositorio.
+Todavía sin contrato: DTO de repositorios y revisiones. Cada uno se define en `packages/protocol` antes de empezar su issue. Ya existen `CanonicalRemoteSchema` y `ReviewUrlSchema`, de uso obligatorio en ellos. Siguen la misma regla que los CHECK de la base de datos: sin puerto ni subgrupos en el repositorio.
