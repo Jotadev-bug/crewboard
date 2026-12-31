@@ -37,15 +37,30 @@ Un run termina por decisión de una persona o por evidencia de un comando, no po
 
 ## Conector
 
-La organización y el host salen del token de dispositivo. Límite de cuerpo: `LIMITS.connectorBodyBytes`.
+La organización y el host salen del token de dispositivo, que va en `Authorization: Bearer`. Límite de cuerpo: `LIMITS.connectorBodyBytes`; en `pair`, `LIMITS.webBodyBytes`. Emparejamiento, token, rotación y límites de peticiones: [ADR-010](../adr/ADR-010-device-pairing.md).
 
 | Ruta (`/api/v1`) | Petición | Respuesta |
 |---|---|---|
 | `POST /connector/pair` | `PairRequest` | 201 `PairResponse` |
+| `POST /connector/rotate` | Sin cuerpo | 201 `RotateTokenResponse` |
+| `POST /connector/unpair` | Sin cuerpo | 204. Revoca el host |
 | `POST /connector/heartbeat` | `HeartbeatRequest` | 204 |
 | `POST /connector/inventory` | `InventoryRequest` | 200 `InventoryResponse` |
 | `POST /connector/commands/next` | Sin cuerpo | 200 `LeasedCommand` o 204 |
 | `POST /connector/commands/:commandId/result` | `CommandReceipt` | 200 `CommandReceiptResponse` |
+
+`pair` es la única sin token. Orden de comprobación en las demás, con el primer fallo:
+
+| Paso | Fallo |
+|---|---|
+| 1. Token: formato, existencia, caducidad, credencial y host sin revocar | 401 `unauthenticated`, sin decir cuál |
+| 2. Límite de peticiones del host | 429 `rate_limited` |
+| 3. Cuerpo | 400 `validation_failed` o `unsupported_schema_version` |
+| 4. Reglas de cada ruta. Toda escritura repite el paso 1 con el host bloqueado | 401, 409 o 422 |
+
+Si no se pudo comprobar el token, 503 o 500, nunca 401: un 401 detiene el conector.
+
+En `pair`: límite por IP, cuerpo y código. Un código usado, caducado, sustituido o inventado da 404 `pairing_code_invalid`; con `LIMITS.hostsPerOrganization` hosts, 409 `limit_reached`.
 
 ### Heartbeat
 
@@ -53,7 +68,9 @@ Informa de cada adaptador: disponible, con sus capabilities ya limitadas por la 
 
 Un adaptador no disponible se comunica aquí. **No se envía un inventario vacío.**
 
-El heartbeat **registra** cada adaptador que incluye. El servidor crea o actualiza su fila en `host_adapters` y confirma la transacción antes de responder 204. Un adaptador registrado que deja de aparecer en un heartbeat conserva su fila y su último inventario.
+El heartbeat **registra** cada adaptador que incluye. El servidor crea o actualiza su fila en `host_adapters` y confirma la transacción antes de responder 204. Un adaptador registrado que deja de aparecer en un heartbeat conserva su fila y su último inventario. Si el host sumaría más de `LIMITS.adaptersPerHost` filas, 409 `limit_reached` y no se guarda nada.
+
+En la misma transacción actualiza `last_seen_at`, `connector_version` y `mode`, y revoca las credenciales del host anteriores a la que se usa. DEV-009 implementa la ruta completa en la API; su conector envía `adapters: []` hasta DEV-010.
 
 ### Inventario
 
@@ -205,9 +222,10 @@ Además de las tablas de §6.1:
 |---|---|
 | DEV-004 | Los estados de `database` y `protocol` tienen los mismos valores |
 | DEV-008 | Los tres bloques SSE anteriores, y que un tipo desconocido no rompe el cliente |
+| DEV-009 | Las pruebas de ADR-010 |
 | DEV-010 | `adapter-orca` supera la batería; un inventario antes del primer heartbeat da 409 `adapter_not_registered`, no deja filas y se acepta al reenviarlo tras el heartbeat; un error de lectura no envía inventario; perder el SQLite se recupera con otro `epoch` |
 | DEV-011 | Cada fila de las tablas de inventario; lo simulado se ve etiquetado |
 | DEV-012 | Host desconectado y sesión no listada conservan el último estado y su fecha |
 | DEV-014 | Cada fila de las tablas de recibos y leases; ningún efecto sin `executing` aceptado |
 
-Todavía sin contrato: DTO de repositorios, hosts, sesiones, runs, emparejamiento desde la web y revisiones. Cada uno se define en `packages/protocol` antes de empezar su issue. Ya existen `CanonicalRemoteSchema` y `ReviewUrlSchema`, de uso obligatorio en ellos. Siguen la misma regla que los CHECK de la base de datos: sin puerto ni subgrupos en el repositorio.
+Todavía sin contrato: DTO de repositorios, sesiones, runs y revisiones. Cada uno se define en `packages/protocol` antes de empezar su issue. Ya existen `CanonicalRemoteSchema` y `ReviewUrlSchema`, de uso obligatorio en ellos. Siguen la misma regla que los CHECK de la base de datos: sin puerto ni subgrupos en el repositorio.

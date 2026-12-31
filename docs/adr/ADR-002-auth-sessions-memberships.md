@@ -176,7 +176,7 @@ Sobre los enlaces de restablecimiento:
 |---|---|
 | Miembros expulsados y roles rebajados | Repasar miembros y roles de cada organización y repetir los cambios |
 | Contraseñas antiguas, quizá cambiadas porque alguien las conocía | `reset-password` a quien la cambiara después de la copia o, en la duda, a todos |
-| Hosts revocados y sus credenciales | Volver a revocarlos (DEV-009 lo añade al procedimiento) |
+| Hosts revocados y sus credenciales | `revoke-all-hosts` antes de arrancar, salvo que conste que no se revocó ninguno desde la copia (ADR-010, punto 5) |
 
 DEV-020 incluye esta tabla en la guía de restauración.
 
@@ -252,7 +252,7 @@ DEV-005 implementa los pasos sobre las tablas que ya existen. DEV-009 y DEV-013 
 
 Pasar a alguien a `viewer` ejecuta los pasos 2, 4, 5 y 6, con sus mismos eventos, y conserva sus tareas: un viewer no puede invitar, tener hosts ni pedir acciones, y tampoco podría revocar su propio host después (§13.2).
 
-**Orden de bloqueo** para todas las transacciones: usuario → organización → membresías (por `user_id`) → invitaciones → proyecto → columnas (por `id`) → tareas (por `id`) → hosts → runs → comandos → cursor. Asignar una tarea bloquea antes la membresía del responsable. Ante un `40P01`, la API repite la transacción una vez.
+**Orden de bloqueo** para todas las transacciones: usuario → organización → membresías (por `user_id`) → invitaciones → códigos de emparejamiento → proyecto → columnas (por `id`) → tareas (por `id`) → hosts → runs → comandos → cursor. Asignar una tarea bloquea antes la membresía del responsable. Ante un `40P01`, la API repite la transacción una vez.
 
 ### 8. Límite de peticiones
 

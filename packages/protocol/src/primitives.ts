@@ -8,6 +8,8 @@ export const LIMITS = {
   taskInstructions: 20_000,
   message: 10_000,
   hostLabel: 100,
+  /** Not revoked. Counted when a device is paired. */
+  hostsPerOrganization: 200,
   displayName: 100,
   email: 254,
   passwordMin: 12,
@@ -29,9 +31,9 @@ export const LIMITS = {
   /** Archived ones too: removing a member writes all of theirs in one transaction. */
   tasksPerOrganization: 50_000,
   commentsPerPage: 100,
-  /** HTTP body limit for every /connector route. */
+  /** HTTP body limit for every /connector route that needs a device token. `pair` uses the web one. */
   connectorBodyBytes: 1_048_576,
-  /** HTTP body limit for every route used by the web. */
+  /** HTTP body limit for every route used by the web, and for `/connector/pair`. */
   webBodyBytes: 131_072,
 } as const;
 

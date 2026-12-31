@@ -80,7 +80,12 @@ export const AdapterUnavailableReasonSchema = z.enum([
   'unexpected_response',
 ]);
 
-const RuntimeVersionSchema = z.string().min(1).max(64);
+/** Without control characters: PostgreSQL cannot store NUL. */
+const RuntimeVersionSchema = z
+  .string()
+  .min(1)
+  .max(64)
+  .regex(/^\P{Cc}*$/u);
 
 export const AdapterAvailabilitySchema = z.discriminatedUnion('available', [
   z.object({

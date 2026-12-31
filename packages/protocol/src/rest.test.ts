@@ -147,7 +147,13 @@ describe('shared text rules', () => {
     ['left\u200emark', false],
   ])('name %j: valid = %s', (value, valid) => {
     expect(accepts(nameText(100), value)).toBe(valid);
-    const pair = { ...v1, code: 'ABCD-EFGH', label: value, os: 'windows', connectorVersion: '0' };
+    const pair = {
+      ...v1,
+      code: 'ABCD-EFGH-JKMN',
+      label: value,
+      os: 'windows',
+      connectorVersion: '0',
+    };
     expect(accepts(PairRequestSchema, pair)).toBe(valid);
   });
 

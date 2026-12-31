@@ -150,7 +150,7 @@ describe('connector messages', () => {
   it('ignores an organization sent by the device', () => {
     const request = {
       schemaVersion: 1,
-      code: 'ABCD-EFGH',
+      code: 'ABCD-EFGH-JKMN',
       label: 'laptop',
       os: 'windows',
       connectorVersion: '0.0.0',

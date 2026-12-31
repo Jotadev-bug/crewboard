@@ -4,6 +4,7 @@ export * from './states.js';
 export * from './runtime.js';
 export * from './commands.js';
 export * from './connector.js';
+export * from './hosts.js';
 export * from './events.js';
 export * from './errors.js';
 export * from './accounts.js';

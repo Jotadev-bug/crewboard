@@ -16,6 +16,8 @@ export const ERROR_STATUS = {
   /** Unknown, expired, revoked or already used. Never says which one. */
   invitation_invalid: 404,
   reset_token_invalid: 404,
+  /** Unknown, expired, replaced or already used. Never says which one. */
+  pairing_code_invalid: 404,
   version_conflict: 409,
   active_run_exists: 409,
   idempotency_key_reused: 409,

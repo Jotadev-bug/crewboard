@@ -1,6 +1,6 @@
 # API de la web: rutas, permisos y DTO
 
-Contrato para DEV-005 y DEV-006. Los esquemas están en `packages/protocol/src/accounts.ts` y `board.ts` y mandan sobre este documento. Los motivos, en [ADR-002](../adr/ADR-002-auth-sessions-memberships.md). Los conflictos y eventos siguen a [ADR-003](../adr/ADR-003-postgresql-source-of-truth-event-log.md).
+Contrato para DEV-005, DEV-006, DEV-008 y DEV-009. Los esquemas están en `packages/protocol/src/accounts.ts`, `board.ts` y `hosts.ts` y mandan sobre este documento. Los motivos, en [ADR-002](../adr/ADR-002-auth-sessions-memberships.md). Los conflictos y eventos siguen a [ADR-003](../adr/ADR-003-postgresql-source-of-truth-event-log.md).
 
 ## Reglas comunes
 
@@ -175,6 +175,31 @@ Crear y desarchivar una tarea y cambiar columnas o el proyecto bloquean el proye
 
 Del más nuevo al más antiguo, por `(created_at, id)`. `before` es el id del último recibido; si no pertenece a esa tarea, 404. `nextBefore` es `null` cuando no quedan más.
 
+## Hosts y emparejamiento (DEV-009)
+
+Motivos y pasos de cada transacción: [ADR-010](../adr/ADR-010-device-pairing.md). Las rutas `/connector/*`, en [README.md](README.md#conector).
+
+| Ruta (`/organizations/:orgId`) | Rol | Petición | Respuesta |
+|---|---|---|---|
+| `GET /hosts` | viewer | — | 200 `HostListResponse`: sin los revocados, por nombre |
+| `POST /pairing-codes` | member | — | 201 `CreatePairingCodeResponse` |
+| `POST /hosts/:hostId/revoke` | member si es suyo; si no, admin | — | 204. También si ya estaba revocado |
+
+| Caso | Código |
+|---|---|
+| Un `viewer` pide un código o revoca | 403 `forbidden` |
+| Un `member` revoca un host ajeno | 403 `forbidden` |
+| Host inexistente o de otra organización | 404 `not_found` |
+| Más de 20 códigos por hora y persona | 429 `rate_limited` |
+
+- Pedir un código anula el anterior de esa persona en esa organización. Repetir la petición es seguro.
+- La web muestra el código una vez, cuándo caduca y la orden `crewboard pair --server <origen>`, sin el código dentro. No lo guarda.
+- `status` lo calcula el servidor. Offline no significa que los agentes se hayan detenido: `lastSeenAt`, `mode` y `adapters` son lo último que se supo.
+- La web repite `GET /hosts` cada 15 s mientras la página está visible y al recibir `host.status.changed`. Pasar a offline no emite evento.
+- Los adaptadores con `simulated: true` se muestran etiquetados.
+- Antes de revocar, la web avisa de que los agentes de esa máquina siguen en marcha y de que para volver hay que emparejarla de nuevo.
+- La página recuerda que cambiar o restablecer la contraseña no revoca los hosts.
+
 ## Flujo de eventos (DEV-008)
 
 | Ruta | Rol | Petición | Respuesta |
@@ -219,15 +244,20 @@ En la misma transacción que el cambio (ADR-003):
 | Editar, asignar, archivar o reasignar por una expulsión | `task.updated`, uno por tarea | Tarea |
 | Mover | `task.moved` | Tarea |
 | Comentar | `task.comment.created` | Comentario |
+| Emparejar un host | `host.status.changed` (`offline`, `lastSeenAt: null`) | Host |
+| Primer heartbeat, o el que lo devuelve de offline | `host.status.changed` (`online`) | Host |
+| Revocar un host, también con `unpair` | `host.status.changed` (`revoked`), y `command.state.changed` y `run.state.changed` por cada comando y run que cambie | Host, comando o run |
 | Expulsar, salir o pasar a `viewer` | Además de los anteriores: `host.status.changed` (`revoked`) por cada host, `command.state.changed` por cada comando anulado y `run.state.changed` por cada run que cambie | Host, comando o run |
 
-Crear, sustituir o revocar invitaciones no emite evento: solo interesa a los admin, que recargan la lista.
+Crear, sustituir o revocar invitaciones no emite evento: solo interesa a los admin, que recargan la lista. Tampoco pedir un código de emparejamiento ni rotar un token.
 
-## Auditoría (DEV-005)
+## Auditoría (DEV-005 y DEV-009)
 
 Con `outcome: "succeeded"`, en la misma transacción. `subject_id` es el recurso afectado. Sin correos ni tokens.
 
 `organization.created`, `invitation.created`, `invitation.revoked`, `invitation.accepted`, `member.role_changed`, `member.removed`, `member.left`, `host.revoked`. También las invitaciones que se revocan al bajar un rol o expulsar.
+
+DEV-009 añade `host.paired`, cuyo actor es quien pidió el código, y `host.token_rotated`, cuyo actor es el host. El actor de `host.revoked` es la persona, el host (`unpair`) o `system` (`revoke-all-hosts`).
 
 El comando `create-organization` escribe `organization.created` e `invitation.created` con `actor_kind = 'system'` y sin `actor_id`. Con `--reissue`, `invitation.revoked` por cada pendiente e `invitation.created`; la organización no cambia.
 
@@ -248,4 +278,5 @@ Lo que no pertenece a una organización, como entrar o cambiar la contraseña, v
 | DEV-006 | Un cambio confirmado entre las lecturas del tablero no aparece en él y sí en los eventos posteriores a su cursor |
 | DEV-006 | Un tablero con `LIMITS.tasksPerBoard` tareas valida con `BoardSnapshotSchema` |
 | DEV-008 | Cada fila de la tabla del flujo de eventos y los dos órdenes de carga |
+| DEV-009 | Las pruebas de ADR-010 y cada fila de sus tablas de errores, con un viewer y con un usuario de otra organización en cada ruta |
 | DEV-007 | Ante `version_conflict` o `stale_neighbors`, recarga el tablero y permite repetir; nunca reintenta sola |
