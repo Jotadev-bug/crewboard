@@ -33,6 +33,17 @@ async function dragTo(page: Page, from: Locator, x: number, y: number) {
   await page.mouse.move(x, y, { steps: 8 });
 }
 
+/**
+ * Picks a card up. dnd-kit starts to listen to the keyboard in a task after the one that announces
+ * it, so on a slow machine the next key could be lost. The task of this timer comes after that one.
+ */
+async function pickUp(page: Page, title: string, key: 'Space' | 'Enter' = 'Space') {
+  await grip(page, title).focus();
+  await page.keyboard.press(key);
+  await expect(page.locator('[data-announcer]')).toContainText(`Has cogido «${title}»`);
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve)));
+}
+
 let pageErrors: string[];
 
 test.beforeEach(async ({ page }) => {
@@ -115,8 +126,7 @@ test.describe('create', () => {
 
 test.describe('move with the keyboard', () => {
   test('inside its column, keeping the focus', async ({ page }) => {
-    await grip(page, TIDE).focus();
-    await page.keyboard.press('Space');
+    await pickUp(page, TIDE);
     await expect(page.locator('[data-announcer]')).toContainText('posición 1 de 3');
     await page.keyboard.press('ArrowDown');
     await expect(page.locator('[data-announcer]')).toContainText('posición 2 de 3');
@@ -128,8 +138,7 @@ test.describe('move with the keyboard', () => {
 
   test('to another column, skipping the ones it cannot reach', async ({ page }) => {
     const review = 'Reintentar el envío del parte si falla el correo';
-    await grip(page, review).focus();
-    await page.keyboard.press('Enter');
+    await pickUp(page, review, 'Enter');
     // From review: back to "En curso", over "Bloqueada" and "Espera respuesta".
     await page.keyboard.press('ArrowLeft');
     await expect(page.locator('[data-announcer]')).toContainText('En curso, posición 1 de 3');
@@ -140,8 +149,7 @@ test.describe('move with the keyboard', () => {
   });
 
   test('and Escape leaves everything as it was', async ({ page }) => {
-    await grip(page, CSV).focus();
-    await page.keyboard.press('Space');
+    await pickUp(page, CSV);
     await page.keyboard.press('ArrowRight');
     await page.keyboard.press('Escape');
     await expect(page.locator('[data-announcer]')).toContainText('Movimiento cancelado');
@@ -427,8 +435,7 @@ test.describe('regressions', () => {
     await dragTo(page, card(page, BUOYS), box.x + 60, box.y + box.height - 6);
     await expect(page.locator('[data-drop-line]')).toHaveCount(1);
     await page.mouse.up();
-    await grip(page, BUOYS).focus();
-    await page.keyboard.press('Space');
+    await pickUp(page, BUOYS);
     await expect(page.locator('[data-announcer]')).toContainText('posición 2 de 2');
     await page.keyboard.press('Space');
     await expect(page.locator('[data-announcer]')).toContainText('sigue en su sitio');
@@ -491,8 +498,7 @@ test.describe('regressions', () => {
   });
 
   test('a click on nothing does not send the focus back to the moved card', async ({ page }) => {
-    await grip(page, CSV).focus();
-    await page.keyboard.press('Space');
+    await pickUp(page, CSV);
     await page.keyboard.press('ArrowUp');
     await page.keyboard.press('Space');
     await expect(titles(column(page, 'Por hacer')).first()).toHaveText(CSV);
