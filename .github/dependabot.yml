@@ -15,3 +15,7 @@ updates:
     directory: /infra
     schedule:
       interval: weekly
+    # A new PostgreSQL major needs a data migration: a person decides when.
+    ignore:
+      - dependency-name: postgres
+        update-types: ['version-update:semver-major']
