@@ -206,13 +206,40 @@ describeWithDatabase('tasks', () => {
       expect(owners).toEqual([{ id: team.owner.userId, total: LIMITS.tasksPerOrganization }]);
     }, 60_000);
 
-    it('keeps the order of arrival of simultaneous ones', async () => {
+    it('gives simultaneous ones positions without gaps or repeats', async () => {
       const board = await setUp();
       const replies = await Promise.all(Array.from({ length: 10 }, () => create(board, {})));
       expect(replies.every(({ status }) => status === 201)).toBe(true);
       const positions = (await positionsOf(board.column('Todo'))).map(({ position }) => position);
       expect(positions).toEqual(positions.map((_, i) => (i + 1) * 1024));
     });
+  });
+
+  /** Leaves no room after the last card of a column. */
+  const fillUp = (columnId: string) =>
+    h.pool.query(
+      `update tasks set position = 2147483647 - last.position + tasks.position
+         from (select max(position) as position from tasks where column_id = $1) last
+        where column_id = $1`,
+      [columnId],
+    );
+
+  it('spreads the column when a task that is created or comes back does not fit last', async () => {
+    const board = await setUp();
+    const todo = board.column('Todo');
+    const seeded = await seedTasks(h, team, board, todo, 3, { gap: 1 });
+    const [shelved = ''] = await seedTasks(h, team, board, todo, 1, { archived: true });
+
+    await fillUp(todo);
+    const created = await createTask(team, board);
+    expect(await cardsOf(team, board, todo)).toEqual([...seeded, created.id]);
+
+    await fillUp(todo);
+    expect((await patch(shelved, { archived: false })).status).toBe(200);
+    expect(await cardsOf(team, board, todo)).toEqual([...seeded, created.id, shelved]);
+    const rows = await positionsOf(todo);
+    expect(rows.map(({ position }) => position)).toEqual([1024, 2048, 3072, 4096, 5120]);
+    expect(rows.map(({ version }) => version)).toEqual([1, 1, 1, 1, 2]);
   });
 
   describe('editing', () => {
@@ -349,6 +376,24 @@ describeWithDatabase('tasks', () => {
         [board.column('Todo')],
       );
       expect((await patch(id, { archived: false })).status).toBe(200);
+    });
+
+    it('gives the last place of the board to only one of those that come back', async () => {
+      const board = await setUp();
+      const done = board.column('Done');
+      await seedTasks(h, team, board, done, LIMITS.tasksPerBoard - 1);
+      const [a = '', b = ''] = await seedTasks(h, team, board, done, 2, { archived: true });
+      const pause = await pauseOn(h.pool, 'tasks', 'update');
+      const first = patch(a, { archived: false });
+      await pause.reached();
+      const second = patch(b, { archived: false }, team.admin);
+      await waitForLocks(h, 2);
+      await pause.release();
+      expect([outcomeOf(await first), outcomeOf(await second)]).toEqual([
+        [200, undefined],
+        [409, 'limit_reached'],
+      ]);
+      expect((await readBoard(team, board)).tasks).toHaveLength(LIMITS.tasksPerBoard);
     });
 
     it('waits for the run to finish, also if nobody knows how it is', async () => {
@@ -753,6 +798,81 @@ describeWithDatabase('tasks', () => {
       expect(body.task).toMatchObject({ assigneeUserId: team.owner.userId, version: 3 });
       const late = { expectedVersion: 3, assigneeUserId: team.viewer.userId };
       expect(outcomeOf(await patch(task.id, late))).toEqual([422, 'assignee_not_member']);
+    });
+
+    it('adds tasks after the one that is being moved to the end', async () => {
+      const board = await setUp();
+      const todo = board.column('Todo');
+      const [a = '', b = '', c = ''] = await seedTasks(h, team, board, todo, 3);
+      const [shelved = ''] = await seedTasks(h, team, board, todo, 1, { archived: true });
+      const pause = await pauseOn(h.pool, 'tasks', 'update');
+      const moving = move(a, todo, [c, null]);
+      await pause.reached();
+      const adding = [create(board, {}), patch(shelved, { archived: false }, team.admin)];
+      await waitForLocks(h, 3);
+      await pause.release();
+      expect((await moving).status).toBe(200);
+      const added = (await Promise.all(adding)).map((reply) => expectOk(reply).task.id);
+      const rows = await positionsOf(todo);
+      expect(rows.slice(0, 3).map(({ id }) => id)).toEqual([b, c, a]);
+      expect(
+        rows
+          .slice(3)
+          .map(({ id }) => id)
+          .sort(),
+      ).toEqual(added.sort());
+      expect(rows.map(({ position }) => position)).toEqual([2048, 3072, 4096, 5120, 6144]);
+    });
+
+    it('changes nothing in a project that is being archived', async () => {
+      const board = await setUp();
+      const task = await createTask(team, board);
+      const [shelved = ''] = await seedTasks(h, team, board, board.column('Done'), 1, {
+        archived: true,
+      });
+      const before = await contentsOf(h, team.orgId);
+      const archiving = 'update projects set archived_at = now() where id = $1';
+      const pending = await whileHolding(h, archiving, [board.project.id], async () => {
+        const pending = [
+          create(board, {}),
+          patch(task.id, { title: 'x' }),
+          patch(shelved, { archived: false }),
+          move(task.id, board.column('Ready')),
+          team.member.post(`${team.base}/tasks/${task.id}/comments`, { body: 'x' }),
+        ];
+        await waitForLocks(h, pending.length);
+        return pending;
+      });
+      expect((await Promise.all(pending)).map(outcomeOf)).toEqual(
+        Array(5).fill([409, 'resource_archived']),
+      );
+      const { projects, ...rest } = before;
+      expect(projects).toHaveLength(1);
+      expect(await contentsOf(h, team.orgId)).toMatchObject(rest);
+    });
+
+    it('changes nothing in a task that is being archived, not even its comments', async () => {
+      const board = await setUp();
+      const task = await createTask(team, board);
+      const events = await eventCount();
+      const archiving = 'update tasks set archived_at = now() where id = $1';
+      const pending = await whileHolding(h, archiving, [task.id], async () => {
+        const pending = [
+          patch(task.id, { title: 'x' }),
+          move(task.id, board.column('Ready')),
+          team.member.post(`${team.base}/tasks/${task.id}/comments`, { body: 'x' }),
+        ];
+        await waitForLocks(h, pending.length);
+        return pending;
+      });
+      expect((await Promise.all(pending)).map(outcomeOf)).toEqual(
+        Array(3).fill([409, 'resource_archived']),
+      );
+      expect(await readTask(team, task.id)).toMatchObject({
+        ...task,
+        archivedAt: expect.any(String),
+      });
+      expect(await eventCount()).toBe(events);
     });
 
     it('reads the role again when the change begins, not only at the door', async () => {

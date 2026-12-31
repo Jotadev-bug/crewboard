@@ -31,6 +31,7 @@ import {
   failOn,
   type Harness,
   pauseOn,
+  type Reply,
   rowsOf,
 } from './harness.js';
 
@@ -75,13 +76,13 @@ describeWithDatabase('projects and columns', () => {
     });
     expect(columns.map(({ kind }) => kind)).toEqual([...TASK_STATES]);
     expect(columns.map(({ name }) => name)).toEqual([
-      'Por hacer',
-      'Lista para empezar',
-      'En curso',
-      'Espera respuesta',
-      'Bloqueada',
-      'En revisión',
-      'Hecha',
+      'To do',
+      'Ready',
+      'In progress',
+      'Needs input',
+      'Blocked',
+      'In review',
+      'Done',
     ]);
     expect(await newEvents(0)).toEqual([['project.created', project.id, { version: 1 }]]);
     const board = await team.viewer.get(`${team.base}/projects/${project.id}/board`);
@@ -351,6 +352,45 @@ describeWithDatabase('projects and columns', () => {
       expect((await readBoard(team, board)).columns.at(-1)?.id).toBe(second);
     });
 
+    it('goes through its archived tasks in the same order as a removal of their assignee', async () => {
+      const board = await setUp();
+      const columnId = await addColumn(board, 'Done', 1);
+      const ids = await seedTasks(h, team, board, columnId, 9, { archived: true });
+      await h.pool.query('update tasks set assignee_user_id = $1 where column_id = $2', [
+        team.viewer.userId,
+        columnId,
+      ]);
+      const deadlocks = countDeadlocks(h);
+      // Both need every task. Stopped halfway, each would have some if their orders were different.
+      const lock = 'select 1 from tasks where id = $1 for update';
+      const middle = [...ids].sort()[4];
+      const [deleting, removing] = await whileHolding(h, lock, [middle], async () => {
+        const deleting = remove(board, columnId, 2);
+        await waitForLocks(h, 1);
+        const removing = team.owner.post(`${team.base}/members/${team.viewer.userId}/remove`, {
+          reassignTasksTo: team.member.userId,
+        });
+        await waitForLocks(h, 2);
+        return [deleting, removing] as const;
+      });
+      expect([(await deleting).status, (await removing).status]).toEqual([200, 204]);
+      expect(await deadlocks()).toBe(0);
+      const rows = await rowsOf(
+        h.pool,
+        `select column_id, assignee_user_id, version, count(*)::int as total from tasks
+          where org_id = $1 group by 1, 2, 3`,
+        [team.orgId],
+      );
+      expect(rows).toEqual([
+        {
+          column_id: board.column('Done'),
+          assignee_user_id: team.member.userId,
+          version: 3,
+          total: 9,
+        },
+      ]);
+    });
+
     it('never loses the task that someone creates in it at the same time', async () => {
       const board = await setUp();
       const columnId = await addColumn(board, 'Todo', 1);
@@ -440,6 +480,34 @@ describeWithDatabase('projects and columns', () => {
     ]);
     expect(await deadlocks()).toBe(0);
     expect((await readBoard(team, board)).columns).toHaveLength(TASK_STATES.length + 1);
+  });
+
+  it('reads the role again when the change begins, not only at the door', async () => {
+    const board = await setUp();
+    const before = await contentsOf(h, team.orgId);
+    const columnPath = `${board.path}/columns/${board.column('Todo')}`;
+    const version = { expectedVersion: 1 };
+    // Holds the membership as a change of role does, once the guard has already passed.
+    const demotion = `update organization_members set role = 'member' where org_id = $1 and user_id = $2`;
+    const ids = [team.orgId, team.admin.userId];
+    const pending = await whileHolding(h, demotion, ids, async () => {
+      const pending = [
+        team.admin.post(`${team.base}/projects`, { name: 'x' }),
+        patch(board, { ...version, name: 'x' }),
+        team.admin.post(`${board.path}/columns`, { ...version, name: 'x', kind: 'Todo' }),
+        team.admin.patch(columnPath, { ...version, name: 'x' }),
+        team.admin.post(`${board.path}/columns/reorder`, {
+          ...version,
+          columnIds: board.columns.map(({ id }) => id).reverse(),
+        }),
+        team.admin.post(`${columnPath}/delete`, version),
+      ];
+      await waitForLocks(h, pending.length);
+      return pending;
+    });
+    const replies: Reply<unknown>[] = await Promise.all(pending);
+    expect(replies.map(outcomeOf)).toEqual(Array(6).fill([403, 'forbidden']));
+    expect(await contentsOf(h, team.orgId)).toEqual(before);
   });
 
   it('leaves nothing half done if the event cannot be written', async () => {
