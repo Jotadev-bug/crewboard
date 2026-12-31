@@ -40,14 +40,15 @@ Motivos y riesgos: [ADR-006](../../docs/adr/ADR-006-remote-control-policy.md).
 - **Quien pueda pedir un lanzamiento hace trabajar a un agente en tu ordenador, con tu usuario y con las instrucciones que quiera.** Pueden tú y quienes elijas en la web, y también quien se haga con tu cuenta o con el servidor.
 - Decide `config.json` y nada más: ningún mensaje del servidor lo cambia ni activa el control. Los cambios se aplican al reiniciar `start`.
 - Mensajes y cancelaciones llegan solo a los agentes que lanzó este conector.
-- **Orca no puede lanzar agentes todavía** (ADR-005). Con él, `--control` no añade nada.
+- **Orca no puede lanzar agentes todavía**: los inicia con acceso total y su CLI no permite restringirlo (ADR-005). Con él, `--control` no añade nada.
+- Al conectar, `start --control` dice qué has permitido y el runtime no admite.
 
 ### Órdenes
 
 Motivos: [ADR-008](../../docs/adr/ADR-008-durable-commands.md).
 
 - Una cada vez. Se comprueba la política, se guarda la intención en `state.db`, se pide permiso al servidor y solo si lo da se llama al runtime.
-- **Un efecto no se repite nunca.** Si no se sabe si ocurrió (el conector se cerró a medias, o el runtime no contestó en 60 s), el resultado es `unknown` y decide una persona.
+- **Un efecto no se repite nunca.** Si no se sabe si ocurrió (el conector se cerró a medias, o el runtime no contestó en 60 s), el resultado es `unknown` y decide una persona: `start` avisa de que mires si el agente está en marcha, y el run se resuelve en la web. Volver a lanzar es siempre un run nuevo.
 - Mientras un resultado no llegue al servidor no se piden más órdenes. Tras un cierre, se envía lo pendiente antes de nada.
 - `state.db` guarda de cada orden qué era, dónde y cómo acabó, durante 30 días. Nunca el título, las instrucciones ni el mensaje.
 - Ctrl+C espera a que el runtime conteste a la orden en marcha; otro Ctrl+C termina al momento.

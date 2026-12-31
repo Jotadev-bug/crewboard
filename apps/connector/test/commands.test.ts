@@ -330,7 +330,7 @@ describe('orders', () => {
   ])('reports %s of the runtime as what it is, once', async (_name, effect, expected) => {
     const { orders, launches, run } = await setUp();
     launches.mockImplementation(effect);
-    run('control', { effectMs: 50 });
+    const { output } = run('control', { effectMs: 50 });
     orders.enqueue(launch);
     await until(() => expect(orders.receipts).toHaveLength(3));
     await aWhile();
@@ -339,6 +339,9 @@ describe('orders', () => {
     expect([schemaVersion, leaseId, typeof occurredAt]).toEqual([1, leaseOf(1), 'string']);
     expect(outcome).toEqual(expected);
     expect(launches).toHaveBeenCalledOnce();
+    // The owner is told what a person has to settle.
+    expect(output().includes('It is not launched again')).toBe(orders.state() === 'unknown');
+    expect(output().includes('choose it on the web')).toBe(orders.state() === 'succeeded');
   });
 
   it('takes no more orders until the result of the last one is delivered', async () => {

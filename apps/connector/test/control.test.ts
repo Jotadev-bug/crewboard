@@ -161,7 +161,7 @@ describe('the command line', () => {
     await mkdir(repository);
   });
 
-  function context() {
+  function context(capabilities = ALL) {
     const stop = new AbortController();
     const lines: string[] = [];
     const value: Context = {
@@ -170,7 +170,7 @@ describe('the command line', () => {
       err: (text) => lines.push(text),
       readLine: () => Promise.reject(new Error('not expected')),
       signal: stop.signal,
-      createAdapters: () => [new MockAdapter({ capabilities: ALL })],
+      createAdapters: () => [new MockAdapter({ capabilities })],
     };
     return { value, stop, output: () => lines.join('\n') };
   }
@@ -246,13 +246,15 @@ describe('the command line', () => {
         })),
       });
 
+    let printed = '';
     const heartbeatOf = async (args: string[]) => {
-      const { value, stop } = context();
+      const { value, stop, output } = context();
       const before = server.received.length;
       const running = main(args, value);
       await until(() => expect(server.received.length).toBeGreaterThan(before + 1));
       stop.abort();
       expect(await running).toBe(0);
+      printed = output();
       return HeartbeatRequestSchema.parse(JSON.parse(server.received[before]?.body ?? ''));
     };
     const only = (changes: Partial<AdapterCapabilities>) => [
@@ -279,6 +281,7 @@ describe('the command line', () => {
     const monitor = await heartbeatOf(['start']);
     expect(monitor).toMatchObject({ mode: 'monitor', adapters: only({}) });
     expect(monitor.control).toBeUndefined();
+    expect(printed).not.toContain('does not support');
     expect(await heartbeatOf(['start', '--control'])).toMatchObject({
       mode: 'control',
       adapters: only({ launch: true, sendMessage: true }),
@@ -290,6 +293,14 @@ describe('the command line', () => {
         },
       ],
     });
+    expect(printed).not.toContain('does not support');
     expect(await readFile(file, 'utf8')).toBe(text(true));
+
+    // What was allowed and the runtime cannot do is said, not only left out of the heartbeat.
+    const limited = context({ ...ALL, launch: false });
+    const running = main(['start', '--control'], limited.value);
+    await until(() => expect(limited.output()).toContain('mock does not support: launch_agent.\n'));
+    limited.stop.abort();
+    expect(await running).toBe(0);
   });
 });

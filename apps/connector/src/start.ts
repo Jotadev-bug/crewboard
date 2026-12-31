@@ -4,6 +4,8 @@ import {
   COMMAND_TIMEOUT_SECONDS,
   HEARTBEAT_INTERVAL_SECONDS,
   PROTOCOL_VERSION,
+  type AdapterStatus,
+  type CommandKind,
   type HeartbeatRequest,
   type HostMode,
   type SessionInventory,
@@ -49,11 +51,24 @@ async function loadCredentials(folder: string): Promise<Credentials> {
   return credentials;
 }
 
-/**
- * Also registers the adapters: the server refuses their inventories before that. Returns whether
- * any of them can carry out orders now.
- */
-async function beat({ device, adapters, mode, config }: Session): Promise<boolean> {
+/** What the owner allowed and a runtime that can be used does not do. One line for each. */
+function describeUnsupported(
+  statuses: readonly AdapterStatus[],
+  allowed: ReadonlySet<CommandKind>,
+): string[] {
+  return statuses.flatMap(({ adapterType, availability }) => {
+    if (!availability.available) return [];
+    const missing = [...allowed].filter((kind) => !availability.capabilities[CAPABILITY_OF[kind]]);
+    if (missing.length === 0) return [];
+    const reason = availability.versionTested
+      ? ''
+      : ` in version ${availability.version}, not tested`;
+    return [`${adapterType} does not support${reason}: ${missing.join(', ')}.`];
+  });
+}
+
+/** Also registers the adapters: the server refuses their inventories before that. */
+async function beat({ device, adapters, mode, config }: Session): Promise<AdapterStatus[]> {
   const allowed = allowedKinds(mode, config);
   const heartbeat: HeartbeatRequest = {
     schemaVersion: PROTOCOL_VERSION,
@@ -63,15 +78,15 @@ async function beat({ device, adapters, mode, config }: Session): Promise<boolea
     ...(mode === 'control' && { control: controlOf(config) }),
   };
   await device.call((address) => sendHeartbeat(address, heartbeat));
-  return heartbeat.adapters.some(
-    ({ availability }) =>
-      availability.available &&
-      Object.values(CAPABILITY_OF).some((name) => availability.capabilities[name]),
-  );
+  return heartbeat.adapters;
 }
 
+const canAct = ({ availability }: AdapterStatus): boolean =>
+  availability.available &&
+  Object.values(CAPABILITY_OF).some((name) => availability.capabilities[name]);
+
 async function heartbeatLoop(session: Session, onConnected: () => void): Promise<void> {
-  const { device, mode, timing, signal, out, err } = session;
+  const { device, mode, config, timing, signal, out, err } = session;
   let failures = 0;
   let connected = false;
   while (!signal.aborted) {
@@ -81,13 +96,14 @@ async function heartbeatLoop(session: Session, onConnected: () => void): Promise
       const problem = await device.rotateIfDue();
       if (signal.aborted) return;
       if (problem !== null) err(`The credential was not renewed yet: ${problem}`);
-      const canAct = await beat(session);
+      const statuses = await beat(session);
       if (!connected) {
         out(
           mode === 'control'
-            ? `Connected in control mode.${canAct ? '' : ' No runtime can carry out orders now.'}`
+            ? `Connected in control mode.${statuses.some(canAct) ? '' : ' No runtime can carry out orders now.'}`
             : 'Connected in monitor mode: this machine accepts no remote actions.',
         );
+        describeUnsupported(statuses, allowedKinds(mode, config)).forEach(out);
       }
       connected = true;
       failures = 0;

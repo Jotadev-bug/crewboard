@@ -41,6 +41,17 @@ function receiptOf(leaseId: string, outcome: Outcome): CommandReceipt {
     : { ...base(leaseId), status: 'unknown', ...(code && { code }) };
 }
 
+/** What the owner of the machine has to know about how an order ended. Empty if nothing. */
+function noteOn(kind: string, receipt: CommandReceipt): string {
+  if (kind !== 'launch_agent') return '';
+  if (receipt.status === 'unknown') {
+    return ' The agent may have started. It is not launched again: look for it, and settle the run on the web.';
+  }
+  return receipt.status === 'succeeded' && !('externalSessionId' in receipt.result)
+    ? ' The agent started, but its session was not identified: choose it on the web.'
+    : '';
+}
+
 /** The server understood the receipt and will never take it. Anything else may be temporary. */
 const isRefusal = ({ status, code }: RequestError): boolean =>
   code !== null && (status === 400 || status === 404 || status === 409 || status === 422);
@@ -74,7 +85,8 @@ async function reportPending({ device, store, out, err }: Session): Promise<void
       const status = entry.accepted ? 'unknown' : 'failed';
       receipt = receiptOf(entry.leaseId, { status });
       store.saveCommand({ ...entry, stage: 'finished', receipt });
-      out(`An order was interrupted: ${entry.kind} in ${entry.repositoryRef}, ${status}.`);
+      const note = noteOn(entry.kind, receipt);
+      out(`An order was interrupted: ${entry.kind} in ${entry.repositoryRef}, ${status}.${note}`);
     }
     const final = receipt;
     try {
@@ -253,14 +265,11 @@ async function handle(session: Session, received: unknown): Promise<void> {
     // Not interrupted by Ctrl+C: its result would be lost.
     outcome = await perform(decision, timing.effectMs);
   }
-  store.saveCommand({
-    ...entry,
-    stage: 'finished',
-    accepted,
-    receipt: receiptOf(leaseId, outcome),
-  });
+  const receipt = receiptOf(leaseId, outcome);
+  store.saveCommand({ ...entry, stage: 'finished', accepted, receipt });
   const label = adapter.simulated ? ' (SIMULATED)' : '';
-  out(`Order ${command.kind} in ${repositoryRef}${label}: ${outcome.status}.`);
+  const note = noteOn(command.kind, receipt);
+  out(`Order ${command.kind} in ${repositoryRef}${label}: ${outcome.status}.${note}`);
 }
 
 /** One order at a time, and none while the result of another has not been reported. */
