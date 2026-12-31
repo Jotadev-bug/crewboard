@@ -459,7 +459,7 @@ export const text = {
     unknown:
       'No sabemos si el agente llegó a arrancar o cómo acabó: puede estar en marcha. No se repite sola, y no se puede pedir otra hasta que una persona lo aclare o su agente aparezca en la lista del equipo.',
     unidentified:
-      'El agente arrancó, pero el equipo no sabe decir cuál es. Indícalo, o cierra la ejecución si ya acabó.',
+      'El agente arrancó, pero todavía no se sabe cuál es. Suele aparecer solo en menos de un minuto. Si no aparece, hay que indicarlo, o cerrar la ejecución si ya acabó.',
     requestedBy: 'Pedida por',
     requested: (name: string, iso: string, now: number) => `${name}, ${ago(iso, now)}`,
     attempt: 'Intento',
