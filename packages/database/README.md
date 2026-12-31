@@ -39,6 +39,7 @@ Las migraciones pendientes se aplican en una sola transacción, así que no admi
 - **Estado de tarea.** Es el `kind` de su columna. No hay una segunda copia que pueda contradecirlo.
 - **Run activo.** Como máximo uno por tarea en `QUEUED`, `DISPATCHED`, `STARTING`, `RUNNING`, `WAITING_INPUT` o `UNKNOWN`. `UNKNOWN` bloquea porque el agente puede seguir en marcha.
 - **Adaptadores.** `host_adapters` guarda lo último que informó cada adaptador de un host. Una sesión exige que su adaptador exista ahí, para saber siempre si es simulada: el servidor debe procesar un heartbeat antes que el primer inventario.
+- **Sesión de una tarea.** `agent_sessions.task_id` une como máximo una sesión con una tarea ([ADR-011](../../docs/adr/ADR-011-session-task-link.md)). No es un run ni da control. La base de datos **no** comprueba quién vincula ni si la sesión está listada, el host revocado o la tarea archivada: lo hace la API.
 - **Un lanzamiento por run.** Un run admite un solo comando `launch_agent`, en cualquier estado. Volver a intentarlo es un run nuevo, así que un lanzamiento incierto no se repite.
 - **Quién pide un comando.** `commands.requested_by` es obligatorio y puede no ser quien pidió el run.
 - **Textos con formato limitado.** Los CHECK cierran el paso a rutas y a las formas habituales de credencial, pero no sustituyen la validación de la API:

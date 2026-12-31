@@ -676,6 +676,8 @@ export const agentSessions = pgTable(
       .$type<SessionMetadata>()
       .notNull()
       .default(sql`'{}'::jsonb`),
+    /** Set by a person, never by an inventory. It is not a run and grants no control (ADR-011). */
+    taskId: uuid('task_id'),
   },
   (t) => [
     // Through the adapter, so it is always known whether a session is simulated.
@@ -684,6 +686,13 @@ export const agentSessions = pgTable(
       columns: [t.orgId, t.hostId, t.adapterType],
       foreignColumns: [hostAdapters.orgId, hostAdapters.hostId, hostAdapters.adapterType],
     }),
+    foreignKey({
+      name: 'agent_sessions_task_fkey',
+      columns: [t.orgId, t.taskId],
+      foreignColumns: [tasks.orgId, tasks.id],
+    }),
+    // One session per task at most. Also the index that finds the sessions of a board.
+    unique('agent_sessions_task_key').on(t.orgId, t.taskId),
     unique('agent_sessions_external_key').on(t.orgId, t.hostId, t.adapterType, t.externalSessionId),
     unique('agent_sessions_org_host_id_key').on(t.orgId, t.hostId, t.id),
     check('agent_sessions_runtime_state_check', oneOf(t.runtimeState, RUNTIME_STATES)),

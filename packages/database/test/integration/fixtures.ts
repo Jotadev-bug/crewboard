@@ -50,6 +50,7 @@ export interface Org {
   spareTask: string;
   /** Reports the adapter 'mock'. */
   host: string;
+  /** Linked to task. */
   session: string;
   externalSession: string;
   /** Already has its launch_agent command. */
@@ -249,7 +250,10 @@ export async function seedOrg(db: Queryable): Promise<Org> {
   await add('host_credentials', { token_hash: o.tokenHash });
   await add('host_repo_bindings', { repository_id: o.repository });
   await add('host_adapters', { adapter_type: 'mock' });
-  o.session = await add('agent_sessions', { external_session_id: o.externalSession });
+  o.session = await add('agent_sessions', {
+    external_session_id: o.externalSession,
+    task_id: o.task,
+  });
   o.run = await add('runs', { task_id: o.task });
   await add('commands', { kind: 'launch_agent', idempotency_key: o.idempotencyKey });
   await add('review_refs', { external_number: 1 });

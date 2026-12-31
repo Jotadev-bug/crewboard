@@ -250,6 +250,8 @@ const violations: Record<string, Violation> = {
   ],
 
   agent_sessions_adapter_fkey: ['agent_sessions', (_, b) => ({ host_id: b.host })],
+  agent_sessions_task_fkey: ['agent_sessions', (_, b) => ({ task_id: b.spareTask })],
+  agent_sessions_task_key: ['agent_sessions', (a) => ({ task_id: a.task })],
   agent_sessions_external_key: [
     'agent_sessions',
     (a) => ({ external_session_id: a.externalSession }),
