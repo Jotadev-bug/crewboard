@@ -281,6 +281,29 @@ describeWithDatabase('the rules every route follows', () => {
       expect(limited(replies)).toEqual(onlyLast(120));
     });
 
+    it('600 reads per person, from any address, before looking at the membership', async () => {
+      const reader = await h.register();
+      const orgId = await h.createOrg({ viewer: reader });
+      const reads = routes.filter(({ method, path }) => method === 'GET' && path !== '/me');
+      expect(reads.length).toBeGreaterThanOrEqual(7);
+      let i = 0;
+      const replies = await attempts(601, () => {
+        const { path } = reads[(i += 1) % reads.length] ?? { path: '' };
+        return reader.moved().get(withIds(path));
+      });
+      expect(limited(replies)).toEqual(onlyLast(600));
+      expect(Number(replies.at(-1)?.headers['retry-after'])).toBeGreaterThan(0);
+      for (const { path } of reads) {
+        const reply = await reader.get(withIds(path, orgId));
+        expect([path, reply.status, codeOf(reply)]).toEqual([path, 429, 'rate_limited']);
+      }
+
+      // It can still see who it is and make changes, and nobody else pays for it.
+      expect((await reader.get('/me')).status).toBe(200);
+      expect((await reader.post('/auth/revoke-sessions')).status).toBe(204);
+      expect((await (await h.register()).get('/organizations')).status).toBe(200);
+    }, 60_000);
+
     // ADR-002, test 21.
     it('tells apart the clients behind the proxy, and does not believe them', async () => {
       const app = await h.start({ trustedProxies: ['10.9.9.9'] });

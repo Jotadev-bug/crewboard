@@ -490,6 +490,56 @@ describeWithDatabase('projects and columns', () => {
       expect(later).toEqual([{ type: 'task.updated', resource_id: task.id }]);
     });
 
+    it('is read by the same person at most three times at once', async () => {
+      const board = await setUp();
+      const other = await createBoard(team);
+      const read = (path = board.path, actor = team.viewer) => actor.get(`${path}/board`);
+      const lock = 'lock table board_columns in access exclusive mode';
+      const [waiting, another] = await whileHolding(h, lock, [], async () => {
+        const waiting = [read(), read(), read(other.path)];
+        await waitForLocks(h, 3);
+        // If it were let in, it would wait like them and never answer here.
+        const refused = await Promise.race([
+          read(other.path),
+          new Promise<null>((resolve) => setTimeout(resolve, 2_000, null)),
+        ]);
+        expect(refused && outcomeOf(refused)).toEqual([429, 'rate_limited']);
+        expect(refused?.headers['retry-after']).toBe('1');
+        // The rest still works, for them and for everyone else.
+        expect((await team.viewer.get(`${team.base}/projects`)).status).toBe(200);
+        const another = read(board.path, team.member);
+        await waitForLocks(h, 4);
+        return [waiting, another] as const;
+      });
+      const replies = await Promise.all([...waiting, another]);
+      expect(replies.map(({ status }) => status)).toEqual([200, 200, 200, 200]);
+      expect((await read()).status).toBe(200);
+    });
+
+    it('does not count the reads that failed as if they went on', async () => {
+      const board = await setUp();
+      for (let i = 0; i < 4; i += 1) {
+        const missing = await team.viewer.get(`${team.base}/projects/${ID}/board`);
+        expect(outcomeOf(missing)).toEqual([404, 'not_found']);
+      }
+      expect((await team.viewer.get(`${board.path}/board`)).status).toBe(200);
+    });
+
+    it('does not let one person leave the other organizations without answers', async () => {
+      const board = await setUp();
+      await seedTasks(h, team, board, board.column('Todo'), LIMITS.tasksPerBoard);
+      const other = await createTeam(h);
+      const theirs = await createBoard(other);
+      const burst = Promise.all(
+        Array.from({ length: 1_000 }, () => team.viewer.get(`${board.path}/board`)),
+      );
+      const seen = [];
+      for (let i = 0; i < 10; i += 1) seen.push(await other.viewer.get(`${theirs.path}/board`));
+      expect(seen.map(({ status }) => status)).toEqual(Array(10).fill(200));
+      const statuses = new Set((await burst).map(({ status }) => status));
+      expect([...statuses].sort()).toEqual([200, 429]);
+    }, 60_000);
+
     it('fits in the contract with every task it can have', async () => {
       const board = await setUp();
       const title = 'ñ'.repeat(LIMITS.taskTitle);

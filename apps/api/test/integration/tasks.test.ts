@@ -507,18 +507,21 @@ describeWithDatabase('tasks', () => {
   describe('many people at once', () => {
     /** Moves like the web does: with a new board after every conflict. */
     const moveUntilDone = async (
-      board: Board,
       taskId: string,
       columnId: string,
       actor: Browser,
       place: (others: string[]) => number,
     ) => {
       for (let attempt = 0; attempt < 60; attempt += 1) {
-        const { tasks } = await readBoard(team, board);
-        const version = tasks.find(({ id }) => id === taskId)?.version;
-        const others = tasks
-          .filter((task) => task.columnId === columnId && task.id !== taskId)
-          .map(({ id }) => id);
+        // Without the API: nobody can read this many boards at once.
+        const [{ version } = { version: 0 }] = await rowsOf<{ version: number }>(
+          h.pool,
+          'select version from tasks where id = $1',
+          [taskId],
+        );
+        const others = (await positionsOf(columnId))
+          .map(({ id }) => id)
+          .filter((id) => id !== taskId);
         const index = place(others);
         const neighbors = [others[index - 1] ?? null, others[index] ?? null];
         const reply = await move(taskId, columnId, neighbors, version, actor);
@@ -580,7 +583,7 @@ describeWithDatabase('tasks', () => {
       const people = [team.owner, team.admin, team.member];
       await Promise.all(
         ids.map((id, i) =>
-          moveUntilDone(board, id, todo, people[i % 3] ?? team.owner, (others) =>
+          moveUntilDone(id, todo, people[i % 3] ?? team.owner, (others) =>
             Math.min(i, others.length),
           ),
         ),
@@ -595,8 +598,8 @@ describeWithDatabase('tasks', () => {
       const left = await seedTasks(h, team, board, review, 5, { gap: 1 });
       const deadlocks = countDeadlocks(h);
       await Promise.all([
-        ...right.map((id) => moveUntilDone(board, id, review, team.owner, () => 0)),
-        ...left.map((id) => moveUntilDone(board, id, progress, team.admin, () => 0)),
+        ...right.map((id) => moveUntilDone(id, review, team.owner, () => 0)),
+        ...left.map((id) => moveUntilDone(id, progress, team.admin, () => 0)),
       ]);
       expect([...(await cardsOf(team, board, review))].sort()).toEqual([...right].sort());
       expect([...(await cardsOf(team, board, progress))].sort()).toEqual([...left].sort());

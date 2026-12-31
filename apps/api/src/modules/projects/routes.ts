@@ -20,14 +20,16 @@ const schemaVersion = PROTOCOL_VERSION;
 export function projectRoutes(
   app: FastifyInstance,
   projects: ProjectService,
-  { session, member, mutation }: Guards,
+  { session, member, mutation, reading, atOnce }: Guards,
 ): void {
-  const reading = { onRequest: [session, member('viewer')] };
+  const viewing = { onRequest: [session, reading, member('viewer')] };
   const managing = { onRequest: [session, mutation, member('admin')] };
+  /** Each one holds a connection for longer than any other read. */
+  const readingBoard = atOnce(3);
   const context = (request: FastifyRequest) =>
     [paramOf(request, 'orgId'), personOf(request).id] as const;
 
-  app.get('/organizations/:orgId/projects', reading, async (request, reply) => {
+  app.get('/organizations/:orgId/projects', viewing, async (request, reply) => {
     const list = await projects.list(paramOf(request, 'orgId'));
     return send(reply, 200, ProjectListResponseSchema, { schemaVersion, projects: list });
   });
@@ -100,9 +102,10 @@ export function projectRoutes(
     },
   );
 
-  app.get('/organizations/:orgId/projects/:projectId/board', reading, async (request, reply) => {
+  app.get('/organizations/:orgId/projects/:projectId/board', viewing, async (request, reply) => {
     const orgId = paramOf(request, 'orgId');
-    const board = await projects.board(orgId, paramOf(request, 'projectId'));
+    const projectId = paramOf(request, 'projectId');
+    const board = await readingBoard(request, reply, () => projects.board(orgId, projectId));
     return send(reply, 200, BoardSnapshotSchema, { schemaVersion, ...board });
   });
 }

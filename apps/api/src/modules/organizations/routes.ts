@@ -27,16 +27,16 @@ export function organizationRoutes(
   invitations: InvitationService,
   guards: Guards,
 ): void {
-  const { session, member, mutation } = guards;
+  const { session, member, mutation, reading } = guards;
 
-  app.get('/organizations', { onRequest: session }, async (request, reply) => {
+  app.get('/organizations', { onRequest: [session, reading] }, async (request, reply) => {
     const organizations = await members.organizationsOf(personOf(request).id);
     return send(reply, 200, OrganizationListResponseSchema, { schemaVersion, organizations });
   });
 
   app.get(
     '/organizations/:orgId/members',
-    { onRequest: [session, member('viewer')] },
+    { onRequest: [session, reading, member('viewer')] },
     async (request, reply) => {
       const reader = { id: personOf(request).id, role: request.memberRole ?? 'viewer' };
       const list = await members.list(paramOf(request, 'orgId'), reader);
@@ -76,7 +76,7 @@ export function organizationRoutes(
 
   app.get(
     '/organizations/:orgId/invitations',
-    { onRequest: [session, member('admin')] },
+    { onRequest: [session, reading, member('admin')] },
     async (request, reply) => {
       const list = await invitations.list(paramOf(request, 'orgId'));
       return send(reply, 200, InvitationListResponseSchema, { schemaVersion, invitations: list });

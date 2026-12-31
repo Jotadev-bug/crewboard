@@ -52,6 +52,16 @@ export function setCookies(reply: FastifyReply, cookies: string[]): void {
 
 const ipOf = (request: FastifyRequest) => normalizeIP(request.ip);
 
+/** Always throws. */
+function refuse(request: FastifyRequest, reply: FastifyReply, retryAfter: number): never {
+  request.log.warn(
+    { event: 'auth.rate_limited', userId: request.person?.id, ip: request.ip },
+    'rate limited',
+  );
+  reply.header('retry-after', retryAfter);
+  throw new ApiError('rate_limited');
+}
+
 export type Guards = ReturnType<typeof createGuards>;
 
 /**
@@ -75,12 +85,33 @@ export function createGuards(app: FastifyInstance, db: Db, accounts: AccountServ
     return async (request, reply) => {
       const result = await count(request);
       if (result.isAllowed || !result.isExceeded) return;
-      request.log.warn(
-        { event: 'auth.rate_limited', userId: request.person?.id, ip: request.ip },
-        'rate limited',
-      );
-      reply.header('retry-after', result.ttlInSeconds);
-      throw new ApiError('rate_limited');
+      refuse(request, reply, result.ttlInSeconds);
+    };
+  };
+
+  /**
+   * Refuses the work that a person asks for while `max` of theirs is still being done: a limit per
+   * minute does not stop a burst from taking every connection. It is not a guard, because the place
+   * is free when the work ends and not when the client leaves.
+   */
+  const atOnce = (max: number) => {
+    const busy = new Map<string, number>();
+    return async <T>(
+      request: FastifyRequest,
+      reply: FastifyReply,
+      work: () => Promise<T>,
+    ): Promise<T> => {
+      const { id } = personOf(request);
+      const others = busy.get(id) ?? 0;
+      if (others >= max) refuse(request, reply, 1);
+      busy.set(id, others + 1);
+      try {
+        return await work();
+      } finally {
+        const left = (busy.get(id) ?? 1) - 1;
+        if (left > 0) busy.set(id, left);
+        else busy.delete(id);
+      }
     };
   };
 
@@ -124,5 +155,8 @@ export function createGuards(app: FastifyInstance, db: Db, accounts: AccountServ
       limit(max, timeWindow, (request) => paramOf(request, 'orgId')),
     /** Shared by every mutation without a limit of its own. */
     mutation: limit(120, '1 minute', (request) => request.person?.id ?? ipOf(request)),
+    /** After `session`. Shared by every read of an organization, and by their list. */
+    reading: limit(600, '1 minute', (request) => personOf(request).id),
+    atOnce,
   };
 }

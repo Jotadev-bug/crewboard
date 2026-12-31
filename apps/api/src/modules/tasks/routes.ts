@@ -24,9 +24,9 @@ export function taskRoutes(
   app: FastifyInstance,
   tasks: TaskService,
   comments: CommentService,
-  { session, member, mutation }: Guards,
+  { session, member, mutation, reading }: Guards,
 ): void {
-  const reading = { onRequest: [session, member('viewer')] };
+  const viewing = { onRequest: [session, reading, member('viewer')] };
   const writing = { onRequest: [session, mutation, member('member')] };
   const context = (request: FastifyRequest) =>
     [paramOf(request, 'orgId'), personOf(request).id] as const;
@@ -41,7 +41,7 @@ export function taskRoutes(
     return send(reply, 201, TaskResponseSchema, { schemaVersion, task });
   });
 
-  app.get('/organizations/:orgId/tasks/:taskId', reading, async (request, reply) => {
+  app.get('/organizations/:orgId/tasks/:taskId', viewing, async (request, reply) => {
     const task = await tasks.read(paramOf(request, 'orgId'), paramOf(request, 'taskId'));
     return send(reply, 200, TaskResponseSchema, { schemaVersion, task });
   });
@@ -66,7 +66,7 @@ export function taskRoutes(
     return send(reply, 200, TaskResponseSchema, { schemaVersion, task });
   });
 
-  app.get('/organizations/:orgId/tasks/:taskId/comments', reading, async (request, reply) => {
+  app.get('/organizations/:orgId/tasks/:taskId/comments', viewing, async (request, reply) => {
     const { limit, before } = parseQuery(CommentListQuerySchema, request.query);
     const orgId = paramOf(request, 'orgId');
     const query = { limit, before: lower(before) };
