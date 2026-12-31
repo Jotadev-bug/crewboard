@@ -898,7 +898,6 @@ API_PORT=3001
 DATABASE_URL=postgresql://project:local-dev-only@localhost:5432/project
 AUTH_SECRET=replace-with-random-secret
 REGISTRATION_MODE=invite_only
-DEVICE_HEARTBEAT_SECONDS=15
 DEVICE_OFFLINE_AFTER_SECONDS=45
 EVENT_RETENTION_DAYS=30
 LOG_LEVEL=info
