@@ -24,6 +24,9 @@ import { createMemberService } from './modules/organizations/members.js';
 import { organizationRoutes } from './modules/organizations/routes.js';
 import { createProjectService } from './modules/projects/projects.js';
 import { projectRoutes } from './modules/projects/routes.js';
+import { createReferenceService } from './modules/reviews/references.js';
+import { createRepositoryService } from './modules/reviews/repositories.js';
+import { reviewRoutes } from './modules/reviews/routes.js';
 import { createCommandQueue } from './modules/runs/queue.js';
 import { runRoutes } from './modules/runs/routes.js';
 import { createRunService } from './modules/runs/runs.js';
@@ -93,6 +96,9 @@ export async function buildApp(options: AppOptions) {
   const comments = createCommentService(db);
   const sessions = createSessionService(db, config.deviceOfflineAfterSeconds);
 
+  const repositories = createRepositoryService(db, config.githubHost);
+  const references = createReferenceService(db);
+
   const runs = createRunService(db, config.deviceOfflineAfterSeconds);
 
   const listener = createListener(config.databaseUrl, (err) =>
@@ -116,6 +122,7 @@ export async function buildApp(options: AppOptions) {
       hostRoutes(api, hosts, createGrantService(db), guards);
       sessionRoutes(api, sessions, guards);
       runRoutes(api, runs, guards);
+      reviewRoutes(api, repositories, references, guards);
       connectorRoutes(api, devices, queue, guards);
     },
     { prefix: '/api/v1' },

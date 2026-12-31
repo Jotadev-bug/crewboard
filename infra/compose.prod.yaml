@@ -62,6 +62,7 @@ services:
       REGISTRATION_MODE: ${REGISTRATION_MODE:-invite_only}
       DEVICE_OFFLINE_AFTER_SECONDS: ${DEVICE_OFFLINE_AFTER_SECONDS:-45}
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      GITHUB_HOST: ${GITHUB_HOST:-github.com}
     networks: [data, edge]
     depends_on:
       postgres:

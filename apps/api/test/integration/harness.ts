@@ -147,6 +147,7 @@ export async function createHarness(): Promise<Harness> {
         registrationMode: 'open',
         trustedProxies: [],
         deviceOfflineAfterSeconds: 45,
+        githubHost: 'github.com',
         host: '127.0.0.1',
         port: 0,
         logLevel: 'info',

@@ -2,7 +2,7 @@
 
 API HTTP de Crewboard (Fastify). Contrato: [rest.md](../../docs/protocol/rest.md). Cuentas, sesiones y permisos: [ADR-002](../../docs/adr/ADR-002-auth-sessions-memberships.md).
 
-Hoy incluye cuentas, sesiones, lectura de organizaciones, miembros, roles, invitaciones, proyectos, columnas, tareas, comentarios, el flujo de eventos, los hosts con su emparejamiento, los runs con sus órdenes y los comandos del operador.
+Hoy incluye cuentas, sesiones, lectura de organizaciones, miembros, roles, invitaciones, proyectos, columnas, tareas, comentarios, el flujo de eventos, los hosts con su emparejamiento, los runs con sus órdenes, los repositorios y referencias de Git y los comandos del operador.
 
 ## Arrancar
 
@@ -55,6 +55,14 @@ En `modules/runs/`. Decisiones en [ADR-008](../../docs/adr/ADR-008-durable-comma
 - Las órdenes sin empezar se anulan con `expireNotStarted`, que también termina el run que iban a lanzar.
 - `commands/next` espera hasta 20 s sin retener conexión. La despierta el mismo aviso que a los flujos de eventos. El proxy no debe cortar antes.
 - `server.ts` vence órdenes y leases al arrancar y cada 10 s. `buildApp` no lo hace: una prueba llama a `expireCommands`.
+
+## Repositorios, referencias y revisión
+
+En `modules/reviews/`. Decisiones en [ADR-012](../../docs/adr/ADR-012-git-references-github-webhook.md); casos de cada ruta en [rest.md](../../docs/protocol/rest.md#repositorios-referencias-y-revisión-dev-017).
+
+- `repositories.ts` guarda los repositorios permitidos de un proyecto, solo de `GITHUB_HOST` (`github.com` por defecto).
+- `references.ts` guarda ramas, commits y PR de una tarea. Del enlace de un PR solo quedan repositorio y número; el que se muestra se construye al responder. No lo guardes ni lo registres.
+- La decisión de una persona la guarda `move`, en `modules/tasks/tasks.ts`. No hay otra forma de escribirla.
 
 ## Añadir una ruta
 

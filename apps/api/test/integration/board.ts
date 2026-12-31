@@ -103,7 +103,15 @@ export const readTask = async (team: Team, taskId: string) =>
 /** Everything stored that belongs to an organization and that these routes can change. */
 export async function contentsOf(h: Harness, orgId: string) {
   const contents: Record<string, unknown[]> = {};
-  for (const table of ['projects', 'board_columns', 'tasks', 'task_comments', 'events']) {
+  for (const table of [
+    'projects',
+    'board_columns',
+    'tasks',
+    'task_comments',
+    'repositories',
+    'review_refs',
+    'events',
+  ]) {
     contents[table] = await rowsOf(h.pool, `select * from ${table} where org_id = $1 order by id`, [
       orgId,
     ]);

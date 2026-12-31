@@ -4,7 +4,9 @@ import {
   type CreateTaskRequest,
   LIMITS,
   type MoveTaskRequest,
+  type ReviewDecision,
   type Task,
+  type TaskState,
   type UpdateTaskRequest,
 } from '@crewboard/protocol';
 import { and, asc, count, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
@@ -44,6 +46,13 @@ const toTask = (row: TaskRow): Task => ({
 
 const isTask = (orgId: string, taskId: string) => and(eq(tasks.orgId, orgId), eq(tasks.id, taskId));
 
+/** What a person decides by moving a task (ADR-012, point 4). Undefined if it is not a review. */
+function decisionOf(from: TaskState, to: TaskState): ReviewDecision | undefined {
+  if (from !== 'InReview') return undefined;
+  if (to === 'Done') return 'accepted';
+  return to === 'InProgress' ? 'changes_requested' : undefined;
+}
+
 /** Without locking. The project of a task never changes; its column does. */
 export async function findTask(db: Queryable, orgId: string, taskId: string): Promise<TaskRow> {
   const [row] = await db.select(fields).from(tasks).where(isTask(orgId, taskId));
@@ -52,8 +61,8 @@ export async function findTask(db: Queryable, orgId: string, taskId: string): Pr
 }
 
 /**
- * What sessions and runs lock before anything of a host. While it lasts, nobody else links the task,
- * asks for a run of it or archives it.
+ * What sessions, runs and references lock before anything else. While it lasts, nobody else links the
+ * task, asks for a run of it, changes its references or archives it.
  */
 export async function lockTask(tx: Tx, orgId: string, actorId: string, taskId: string) {
   await lockActor(tx, orgId, actorId, 'member');
@@ -333,12 +342,18 @@ export function createTaskService(db: Db) {
         }
         if (!place) throw new ApiError('stale_neighbors');
 
+        const decision = decisionOf(source.kind, target.kind);
         await makeRoom(tx, orgId, place);
         const [moved] = await tx
           .update(tasks)
           .set({
             columnId,
             position: place.position,
+            ...(decision && {
+              reviewDecision: decision,
+              reviewedBy: actorId,
+              reviewedAt: sql`now()`,
+            }),
             version: sql`${tasks.version} + 1`,
             updatedAt: sql`now()`,
           })

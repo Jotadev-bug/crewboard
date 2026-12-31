@@ -23,6 +23,7 @@ describe('loadConfig', () => {
       registrationMode: 'invite_only',
       trustedProxies: [],
       deviceOfflineAfterSeconds: 45,
+      githubHost: 'github.com',
       host: '127.0.0.1',
       port: 3001,
       logLevel: 'info',
@@ -34,6 +35,12 @@ describe('loadConfig', () => {
       publicOrigin: 'https://crewboard.example.test',
       trustedProxies: ['10.0.0.5', '172.16.0.0/12', 'fd00::/16'],
     });
+  });
+
+  it('accepts another GitHub, in any case', () => {
+    expect(loadConfig({ ...local, GITHUB_HOST: 'Git.Example.test' }).githubHost).toBe(
+      'git.example.test',
+    );
   });
 
   it.each(['http://127.0.0.1:3000', 'http://[::1]:3000', 'https://localhost'])(
@@ -68,6 +75,12 @@ describe('loadConfig', () => {
       `DEVICE_OFFLINE_AFTER_SECONDS=${value}`,
       { ...local, DEVICE_OFFLINE_AFTER_SECONDS: value },
     ]),
+    ...['https://github.com', 'github.com/', 'git.example.test:8443', 'localhost', 'a b.c'].map(
+      (value): [string, Record<string, string>] => [
+        `GITHUB_HOST=${value}`,
+        { ...local, GITHUB_HOST: value },
+      ],
+    ),
     ['no TRUSTED_PROXIES in public', { ...published, TRUSTED_PROXIES: '' }],
     ...[
       'true',

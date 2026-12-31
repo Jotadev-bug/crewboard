@@ -76,6 +76,17 @@ export async function lockProject(
   return row;
 }
 
+/** Without locking. */
+export async function findProject(
+  db: Queryable,
+  orgId: string,
+  projectId: string,
+): Promise<ProjectRow> {
+  const [row] = await db.select(fields).from(projects).where(isProject(orgId, projectId));
+  if (!row) throw new ApiError('not_found');
+  return row;
+}
+
 /** In board order. */
 export async function columnsOf(
   db: Queryable,
