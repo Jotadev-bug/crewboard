@@ -2,7 +2,7 @@
 
 API HTTP de Crewboard (Fastify). Contrato: [rest.md](../../docs/protocol/rest.md). Cuentas, sesiones y permisos: [ADR-002](../../docs/adr/ADR-002-auth-sessions-memberships.md).
 
-Hoy incluye cuentas, sesiones, lectura de organizaciones, miembros, roles, invitaciones, proyectos, columnas, tareas, comentarios, el flujo de eventos y los comandos del operador.
+Hoy incluye cuentas, sesiones, lectura de organizaciones, miembros, roles, invitaciones, proyectos, columnas, tareas, comentarios, el flujo de eventos, los hosts con su emparejamiento y los comandos del operador.
 
 ## Arrancar
 
@@ -20,14 +20,27 @@ La API no arranca con una configuración insegura, sea cual sea `NODE_ENV`, y di
 
 No tienen ruta HTTP. Usan la misma configuración que la API y necesitan el build. El enlace sale por la salida estándar y no se vuelve a mostrar; todo lo demás, por la de error.
 
-| `pnpm --filter @crewboard/api operator …`                          | Qué hace                                                                           |
-| ------------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
-| `create-organization --name <n> --slug <s> --owner-email <correo>` | Crea una organización e imprime el enlace de su primer owner. Es la única forma    |
-| `create-organization --reissue --slug <s> --owner-email <correo>`  | Otro enlace, solo si nadie ha entrado todavía. Los anteriores dejan de servir      |
-| `reset-password --email <correo>`                                  | Anula la contraseña y las sesiones e imprime un enlace de un solo uso, de una hora |
-| `revoke-all-sessions`                                              | Con la API parada, al restaurar un backup: anula sesiones, enlaces e invitaciones  |
+| `pnpm --filter @crewboard/api operator …`                          | Qué hace                                                                                                                     |
+| ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| `create-organization --name <n> --slug <s> --owner-email <correo>` | Crea una organización e imprime el enlace de su primer owner. Es la única forma                                              |
+| `create-organization --reissue --slug <s> --owner-email <correo>`  | Otro enlace, solo si nadie ha entrado todavía. Los anteriores dejan de servir                                                |
+| `reset-password --email <correo>`                                  | Anula la contraseña y las sesiones e imprime un enlace de un solo uso, de una hora                                           |
+| `revoke-all-sessions`                                              | Con la API parada, al restaurar un backup: anula sesiones, enlaces, invitaciones y códigos de emparejamiento                 |
+| `revoke-all-hosts`                                                 | Con la API parada, después del anterior: revoca todos los hosts y borra los códigos. Hay que volver a emparejar cada máquina |
 
 Si el enlace de `reset-password` no sirve, o sospechas que alguien está usando la cuenta, para la API, repite el comando y vuelve a arrancarla. Con la API en marcha, una petición que ya estuviera en curso podría guardar otra contraseña y anular el enlace.
+
+Restaurar una copia devuelve la vida a los hosts revocados desde entonces. Ejecuta `revoke-all-hosts` salvo que conste que no se revocó ninguno. Revocar un host no detiene los agentes de esa máquina. Restablecer o cambiar una contraseña no revoca los hosts de esa persona.
+
+## Hosts y conectores
+
+En `modules/hosts/`. Decisiones y límites en [ADR-010](../../docs/adr/ADR-010-device-pairing.md); rutas `/connector/*` en el [protocolo](../../docs/protocol/README.md#conector).
+
+- Una ruta de conector usa `onRequest: device` y `bodyLimit: LIMITS.connectorBodyBytes`, y toma la organización y el host de `deviceOf`, nunca del cuerpo. No lee cookies.
+- Toda escritura de un conector empieza por `lockDevice`, que bloquea el host y repite la comprobación del token.
+- Un host solo se revoca con `revokeHostsAndCommands`.
+- Offline se calcula al leer, con `isOnline` y `DEVICE_OFFLINE_AFTER_SECONDS` (45 por defecto, de 30 a 3600). No emite evento.
+- Faltan `/connector/inventory` (DEV-010) y `/connector/commands/*` (DEV-014).
 
 ## Añadir una ruta
 
@@ -58,7 +71,7 @@ Si el enlace de `reset-password` no sirve, o sospechas que alguien está usando 
 - **DEV-014.** Quien cree un run debe bloquear antes su tarea: si no, alguien podría archivarla a la vez. Archivar un **proyecto** con runs activos hoy se permite, a diferencia de archivar una tarea: hay que decidirlo ahí.
 - **DEV-019.** Borrar una columna no deja auditoría, solo su evento `project.updated`.
 
-Lo que se pierda al expulsar a alguien o pasarlo a `viewer` (códigos de emparejamiento, concesiones) se añade a `revokeHostsAndCommands`, en `modules/organizations/members.ts`.
+Lo que se pierda al expulsar a alguien o pasarlo a `viewer`, como las concesiones de DEV-013, se añade a `revokeHostsAndCommands`, en `modules/hosts/revocation.ts`. El código de emparejamiento se borra aparte, antes que la membresía y las tareas, por el orden de bloqueo.
 
 ## Pruebas
 
