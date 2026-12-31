@@ -62,7 +62,7 @@ export function reviewRoutes(
         paramOf(request, 'projectId'),
         paramOf(request, 'repositoryId'),
       );
-      const webhook = webhooks.settingsOf(id);
+      const webhook = await webhooks.readSettings(...context(request), id);
       return send(reply, 200, RepositoryWebhookResponseSchema, { schemaVersion, webhook });
     },
   );

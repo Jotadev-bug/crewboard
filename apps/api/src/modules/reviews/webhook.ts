@@ -3,7 +3,12 @@ import { type GithubPullRequestDelivery, PULL_REQUEST_STATES } from '@crewboard/
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { type Db, inTransaction } from '../../database.js';
-import { recordEvents } from '../events/record.js';
+import { ApiError } from '../../errors.js';
+import { recordAudit, recordEvents } from '../events/record.js';
+import { lockActor } from '../organizations/locks.js';
+
+/** How far ahead the clock of GitHub may be. */
+const MAX_AHEAD_MS = 5 * 60_000;
 
 /** `ignored`: nothing here follows that pull request. `unchanged`: it was already known. */
 export type DeliveryOutcome = 'ignored' | 'unchanged' | 'updated';
@@ -21,9 +26,22 @@ export function createWebhookService(db: Db, publicOrigin: string, key: string |
   return {
     isEnabled: key !== null,
 
-    /** What an admin copies into GitHub. Never log it. */
-    settingsOf(repositoryId: string): { url: string; secret: string } | null {
+    /**
+     * What an admin copies into GitHub. Never log it. Who saw it stays in the audit: it keeps
+     * working after they stop being one.
+     */
+    async readSettings(
+      orgId: string,
+      actorId: string,
+      repositoryId: string,
+    ): Promise<{ url: string; secret: string } | null> {
       if (key === null) return null;
+      await inTransaction(db, async (tx) => {
+        await lockActor(tx, orgId, actorId, 'admin');
+        await recordAudit(tx, orgId, { kind: 'user', id: actorId }, [
+          { action: 'repository.webhook_secret_read', subjectId: repositoryId },
+        ]);
+      });
       return {
         url: `${publicOrigin}/api/v1/webhooks/github/${repositoryId}`,
         secret: secretOf(key, repositoryId),
@@ -41,13 +59,16 @@ export function createWebhookService(db: Db, publicOrigin: string, key: string |
     /**
      * Only after checking the signature: it is what gives access to the repository, and through it
      * to its organization. The state only goes forward, so a repeated or late delivery changes
-     * nothing.
+     * nothing. For the same reason, one from the future would stop all those that come after it.
      */
     async receive(
       repositoryId: string,
       { fullName, number, state, updatedAt }: GithubPullRequestDelivery,
     ): Promise<DeliveryOutcome> {
       const prUpdatedAt = new Date(updatedAt);
+      if (prUpdatedAt.getTime() > Date.now() + MAX_AHEAD_MS) {
+        throw new ApiError('validation_failed');
+      }
       return inTransaction(db, async (tx) => {
         const [repository] = await tx
           .select({ orgId: repositories.orgId, canonicalRemote: repositories.canonicalRemote })

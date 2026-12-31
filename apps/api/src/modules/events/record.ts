@@ -28,7 +28,8 @@ export type AuditAction =
   | 'run.message_requested'
   | 'run.cancel_requested'
   | 'run.attached'
-  | 'run.closed';
+  | 'run.closed'
+  | 'repository.webhook_secret_read';
 
 export interface NewAuditEntry {
   action: AuditAction;

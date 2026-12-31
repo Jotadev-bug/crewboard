@@ -20,6 +20,7 @@ import {
 } from './board.js';
 import {
   type App,
+  auditOf,
   createHarness,
   describeWithDatabase,
   eventsOf,
@@ -143,11 +144,21 @@ describeWithDatabase('the GitHub webhook', () => {
         secret: s.secret,
       },
     });
+    const read = {
+      action: 'repository.webhook_secret_read',
+      actor_kind: 'user',
+      actor_id: s.team.admin.userId,
+      subject_id: s.repositoryId,
+    };
+    const reads = async () =>
+      (await auditOf(h.pool, s.team.orgId)).filter(({ action }) => action === read.action);
+    expect(await reads()).toEqual([read]);
     expect((await get(s.team, 'member')).status).toBe(403);
     expect((await get(s.team, 'viewer')).status).toBe(403);
     expect((await get(other.team, 'admin')).status).toBe(404);
     const foreign = webhookPath(s.board, other.repositoryId);
     expect((await get(s.team, 'admin', foreign)).status).toBe(404);
+    expect(await reads()).toHaveLength(1);
     expect(h.log()).not.toContain(s.secret);
   });
 
@@ -242,6 +253,47 @@ describeWithDatabase('the GitHub webhook', () => {
       [s.team.orgId],
     );
     expect(actors).toEqual([{ actor_id: null }]);
+  });
+
+  it('refuses a date from the future, which would stop those that come later', async () => {
+    const s = await scene();
+    const at = (ms: number) => new Date(Date.now() + ms).toISOString();
+    const dated = (updated_at: string) =>
+      JSON.stringify({
+        repository: { full_name: REMOTE.slice(REMOTE.indexOf('/') + 1) },
+        pull_request: { number: 7, state: 'closed', merged: false, updated_at },
+      });
+    for (const date of ['9999-12-31T23:59:59Z', at(10 * 60_000)]) {
+      expect(await send(s, dated(date))).toEqual([400, 'validation_failed']);
+    }
+    expect(await s.reported()).toBeNull();
+    expect(await send(s, dated(at(60_000)))).toEqual([204, undefined]);
+    expect(await s.reported()).toMatchObject({ state: 'closed' });
+  });
+
+  it('gives another secret to a repository that is registered again', async () => {
+    const s = await scene();
+    const { admin, member } = s.team;
+    const { references } = expectOk(
+      await member.get<TaskReviewResponse>(`${s.team.base}/tasks/${s.task.id}/review`),
+    );
+    const repository = `${s.board.path}/repositories/${s.repositoryId}`;
+    expect((await admin.send('DELETE', repository)).body.error?.code).toBe('repository_in_use');
+    for (const { id } of references) {
+      const path = `${s.team.base}/tasks/${s.task.id}/references/${id}`;
+      expect((await member.send('DELETE', path)).status).toBe(204);
+    }
+    expect((await admin.send('DELETE', repository)).status).toBe(204);
+    const again = expectOk(
+      await admin.post<RepositoryResponse>(`${s.board.path}/repositories`, {
+        canonicalRemote: REMOTE,
+      }),
+    );
+    const { id } = again.repository;
+    expect(await send({ repositoryId: id, secret: s.secret }, delivery())).toEqual([
+      401,
+      'unauthenticated',
+    ]);
   });
 
   it('applies once the same delivery received twice at the same time', async () => {

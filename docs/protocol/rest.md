@@ -29,7 +29,7 @@ PostgreSQL no disponible: 503 `unavailable`. Cualquier otro fallo: 500 `internal
 
 **Roles:** `viewer` < `member` < `admin` < `owner`. La columna "Rol" indica el mínimo.
 
-**Lecturas.** Los `GET` de organizaciones, miembros, invitaciones, proyectos, tareas, comentarios, hosts, concesiones, sesiones y runs comparten un límite de 600 por minuto y persona. `GET /me` no cuenta. Además, una persona solo puede tener 3 tableros leyéndose a la vez, sumando todas sus organizaciones: el siguiente da 429 `rate_limited` con `Retry-After: 1` (ADR-002, punto 8).
+**Lecturas.** Los `GET` de organizaciones, miembros, invitaciones, proyectos, tareas, comentarios, hosts, concesiones, sesiones y runs comparten un límite de 600 por minuto y persona. `GET /me` no cuenta. Además, una persona solo puede tener 3 tableros leyéndose a la vez, sumando todas sus organizaciones: el siguiente da 429 `rate_limited` con `Retry-After: 1` (ADR-002, punto 8). Tableros, sesiones y runs (lista y detalle) comparten además un tope de 6 lecturas a la vez por persona, con la misma respuesta.
 
 **Reintentos.** Las mutaciones con `expectedVersion` se pueden repetir: la segunda da 409. Las que crean algo **no** se reintentan solas; si se pierde la respuesta, el cliente recarga antes de volver a enviar.
 
@@ -401,6 +401,9 @@ Opcional. Sin la variable `GITHUB_WEBHOOK_KEY` está desactivado y todo lo anter
 
 **Secreto de cada repositorio:** `HMAC-SHA256(GITHUB_WEBHOOK_KEY, "crewboard:github-webhook:v1:" + repositoryId)` en hexadecimal, con el id en minúsculas. No se guarda ni se registra.
 
+- Cada lectura del secreto queda en la auditoría como `repository.webhook_secret_read`, con quién y qué repositorio.
+- **Quien deja de ser admin conserva los secretos que vio.** Para renovar el de un repositorio, quítalo del proyecto y vuelve a registrarlo: tiene otro id y, por tanto, otro secreto y otra dirección, que hay que cambiar en GitHub. Antes hay que quitar sus referencias de las tareas; si no, 409 `repository_in_use`. Cambiar `GITHUB_WEBHOOK_KEY` renueva los de toda la instancia.
+
 El `POST` no usa cookies: queda fuera de la comprobación de `Origin` y de sesión. Se responde con el primer resultado:
 
 | Paso | Respuesta |
@@ -410,7 +413,7 @@ El `POST` no usa cookies: queda fuera de la comprobación de `Origin` y de sesi�
 | 3. Cuerpo demasiado grande o que no es `application/json` | 400 `validation_failed` |
 | 4. `X-Hub-Signature-256` ausente, mal formada (`GithubSignatureSchema`) o que no coincide | 401 `unauthenticated` |
 | 5. `X-GitHub-Event` distinto de `pull_request`, incluido `ping` | 204, sin interpretar el cuerpo |
-| 6. No cumple `GithubPullRequestDeliverySchema` | 400 `validation_failed` |
+| 6. No cumple `GithubPullRequestDeliverySchema`, o su `updatedAt` va más de 5 minutos por delante del reloj de la API: impediría aplicar las siguientes | 400 `validation_failed` |
 | 7. Repositorio borrado, `fullName` que no es el suyo o PR sin referencias | 204, sin cambios |
 | 8. Lo demás | 204 tras confirmar la transacción. Si falla, 503 o 500, y se puede reenviar desde GitHub |
 
