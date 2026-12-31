@@ -27,7 +27,7 @@ La fuente de verdad del diseño es `PROJECT.md` (62 KB). **No lo leas entero**: 
 
 ## Estado actual (2026-12-31)
 
-Fases 1–2. Hecho: monorepo y CI (DEV-001), spike de Orca (DEV-002), protocolo y contrato de adaptadores (DEV-003), esquema PostgreSQL (DEV-004), ADR-002 y DTOs REST, el adaptador Orca de solo lectura (parte de DEV-010), el Kanban web con datos simulados (DEV-007) la API de cuentas, sesiones, invitaciones y miembros (DEV-005) y la API de proyectos, columnas, tareas y comentarios (DEV-006). `apps/connector` sigue sin lógica y la web aún no habla con la API. Decisiones en `docs/adr/`. Los comandos disponibles están al final de este archivo.
+Fases 1–2. Hecho: monorepo y CI (DEV-001), spike de Orca (DEV-002), protocolo y contrato de adaptadores (DEV-003), esquema PostgreSQL (DEV-004), ADR-002 y DTOs REST, el adaptador Orca de solo lectura (parte de DEV-010), el Kanban web con datos simulados (DEV-007), la API de cuentas, sesiones, invitaciones y miembros (DEV-005) y la API de proyectos, columnas, tareas y comentarios (DEV-006). `apps/connector` sigue sin lógica y la web aún no habla con la API. Decisiones en `docs/adr/`. Los comandos disponibles están al final de este archivo.
 
 Siguiente: conectar la web a la API, DEV-008 (SSE) y DEV-009 (emparejamiento). Pendiente de verificar: el adaptador contra un Orca con agentes en marcha. Las revisiones de seguridad y QA quedan para el final: `docs/pendiente-qa-seguridad.md`.
 
