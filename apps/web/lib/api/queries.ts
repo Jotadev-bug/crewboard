@@ -81,6 +81,30 @@ export function useHosts(orgId: string) {
   });
 }
 
+/** Going offline, a runtime that fails and a newer reading have no event either (ADR-011). */
+const SESSIONS_INTERVAL_MS = HEARTBEAT_INTERVAL_SECONDS * 1_000;
+
+/** The sessions linked to the tasks of a board. After it, like projects and members. */
+export function useProjectSessions(orgId: string, projectId: string, enabled: boolean) {
+  const api = useApi();
+  return useQuery({
+    queryKey: queryKeys.projectSessions(orgId, projectId),
+    queryFn: ({ signal }) => api.listSessions(orgId, { projectId }, signal),
+    select: ({ sessions }) => sessions,
+    refetchInterval: SESSIONS_INTERVAL_MS,
+    enabled,
+  });
+}
+
+export function useHostSessions(orgId: string, hostId: string) {
+  const api = useApi();
+  return useQuery({
+    queryKey: queryKeys.hostSessions(orgId, hostId),
+    queryFn: ({ signal }) => api.listSessions(orgId, { hostId }, signal),
+    refetchInterval: SESSIONS_INTERVAL_MS,
+  });
+}
+
 export function useTask(orgId: string, taskId: string) {
   const api = useApi();
   return useQuery({

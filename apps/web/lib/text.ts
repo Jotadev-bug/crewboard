@@ -1,15 +1,19 @@
 import {
   type AdapterStatus,
   type AdapterUnavailableReason,
+  type AgentSession,
   type ErrorCode,
   type Host,
   type HostMode,
   type HostOs,
+  type HostStatus,
   LIMITS,
   type MemberRole,
+  type RuntimeState,
   type TaskPriority,
   type TaskState,
 } from '@crewboard/protocol';
+import type { StaleReason } from '../features/board/sessions';
 import type { Scenario } from './api/memory/memory-api';
 
 // Every text of the interface. Names of projects, columns and people come from the API.
@@ -67,6 +71,40 @@ const UNAVAILABLE: Record<AdapterUnavailableReason, string> = {
   unexpected_response: 'dio una respuesta que el conector no entiende',
 };
 
+/** None says that an agent stopped: nobody reports that. */
+const AGENT_STATES: Record<RuntimeState, string> = {
+  working: 'Trabajando',
+  waiting_input: 'Pide una respuesta',
+  idle: 'En reposo',
+  done: 'Ha terminado su turno',
+  failed: 'Ha fallado',
+  unknown: 'Estado desconocido',
+};
+
+const AGENT_KINDS: Record<AgentSession['kind'], string | null> = {
+  chat: 'chat',
+  terminal: 'terminal',
+  unknown: null,
+};
+
+const HOST_STATUSES: Record<HostStatus, string> = {
+  online: 'en línea',
+  offline: 'sin conexión',
+  revoked: 'revocado',
+};
+
+/** [on the card, in the task] */
+const STALE_REASONS: Record<StaleReason, [string, string]> = {
+  page: ['Página sin actualizar', 'Esta página no ha podido actualizarse.'],
+  revoked: ['Equipo revocado', 'El equipo se ha revocado y ya no informa a esta organización.'],
+  offline: ['Equipo sin conexión', 'El equipo está sin conexión.'],
+  adapter: [
+    'Herramienta no disponible',
+    'La herramienta de agentes de ese equipo no está disponible.',
+  ],
+  unlisted: ['Ya no aparece en su equipo', 'El equipo ya no incluye este agente en su lista.'],
+};
+
 type OwnCode = 'invalid_answer' | 'not_simulated';
 
 /** Only the codes that the routes of the web can return. A page may say it better. */
@@ -79,6 +117,7 @@ const ERRORS: Partial<Record<ErrorCode | OwnCode, string>> = {
   invitation_invalid: 'El enlace ya no sirve: se ha usado, ha caducado o se ha anulado.',
   reset_token_invalid: 'El enlace ya no sirve: se ha usado o ha caducado.',
   email_taken: 'Ya hay una cuenta con este correo.',
+  already_linked: 'La tarea o el agente ya tienen otro vínculo.',
   already_member: 'Esa persona ya pertenece a la organización.',
   last_owner: 'La organización necesita al menos una persona propietaria.',
   column_not_empty: 'La columna tiene tareas. Muévelas antes de borrarla.',
@@ -254,6 +293,79 @@ export const text = {
     uncertain: 'Requiere reconciliación',
     uncertainDetail:
       'No llegó la respuesta del servidor y no sabemos si el cambio se guardó. Se comprobará al cargar de nuevo el tablero.',
+  },
+
+  agent: {
+    title: 'Agente',
+    label: 'Agente vinculado',
+    simulated: 'Simulado',
+    name: (type: string) => (type === 'unknown' ? 'Agente sin identificar' : type),
+    at: (type: string, host: string) =>
+      `${type === 'unknown' ? 'Agente sin identificar' : type} en ${host}`,
+    state: ({ state, lastTurnOutcome }: Pick<AgentSession, 'state' | 'lastTurnOutcome'>) =>
+      lastTurnOutcome === 'failed' && state !== 'failed'
+        ? `${AGENT_STATES[state]}; su último turno falló`
+        : AGENT_STATES[state],
+    lastKnown: 'Último conocido:',
+    lastKnownWhy: (reason: StaleReason) => STALE_REASONS[reason][0],
+    seen: (iso: string, now: number) => `Comprobado ${ago(iso, now)}.`,
+    notNow: (iso: string, now: number, reason: StaleReason) =>
+      `Es de ${ago(iso, now)}. ${STALE_REASONS[reason][1]} No significa que el agente se haya detenido.`,
+    review: 'Conviene revisar su trabajo. No significa que la tarea esté hecha.',
+    kind: (kind: AgentSession['kind']) => AGENT_KINDS[kind],
+    host: 'Equipo',
+    hostStatus: (status: HostStatus) => HOST_STATUSES[status],
+    repository: 'Repositorio',
+    branch: 'Rama',
+    none: 'Ningún agente vinculado.',
+    unknown:
+      'No se ha podido comprobar si hay un agente vinculado. Se vuelve a intentar automáticamente.',
+    saysNothing: 'Vincular solo muestra aquí su estado: no le envía nada ni mueve la tarea.',
+    viewer: 'Tu rol es de solo lectura: no permite vincular ni desvincular agentes.',
+    archived: 'El proyecto está archivado y no admite vínculos nuevos.',
+    link: 'Vincular un agente',
+    linkSubmit: 'Vincular',
+    linking: 'Vinculando…',
+    linked: 'Agente vinculado.',
+    hostHint: 'Solo tus equipos: nadie más puede vincular los agentes que trabajan en ellos.',
+    hostOption: (label: string, status: HostStatus) => `${label} (${HOST_STATUSES[status]})`,
+    noHosts:
+      'Solo se pueden vincular agentes de tus propios equipos, y no tienes ninguno emparejado. Se emparejan en la página «Equipos».',
+    choose: 'Agentes de ese equipo',
+    chooseFirst: 'Elige un agente de la lista.',
+    noSessions: 'El equipo no ha informado de ningún agente.',
+    offlineList: 'El equipo está sin conexión: esta es la última lista conocida.',
+    neverSeen: 'El equipo aún no ha enviado ninguna señal.',
+    incomplete: 'La lista puede estar incompleta.',
+    truncated: `Hay más agentes de los que caben: se muestran ${LIMITS.sessionsPerList}.`,
+    listFailed: 'No se ha podido cargar la lista.',
+    takenBy: (task: string) => `Vinculado a «${task}»`,
+    linkUncertain:
+      'No sabemos si el agente quedó vinculado: no llegó la respuesta. Se está comprobando.',
+    linkUncertainMissing:
+      'No llegó la respuesta. Lo hemos comprobado y no está vinculado: puedes repetirlo.',
+    linkGone: 'Ese agente ya no está en la lista de su equipo. Elige otro.',
+    linkForbidden: 'Solo quien es dueño del equipo puede vincular sus agentes.',
+    taskTaken:
+      'No se ha vinculado: la tarea ya tenía otro agente, el que ves aquí. Desvincúlalo antes si quieres cambiarlo.',
+    sessionTaken: (task: string) =>
+      `No se ha vinculado: ese agente ya lo está a «${task}». Desvincúlalo allí antes.`,
+    unlink: 'Desvincular',
+    unlinking: 'Desvinculando…',
+    unlinked: 'Agente desvinculado.',
+    unlinkConfirm: '¿Desvincular este agente?',
+    unlinkBody: (owner: string | undefined) =>
+      `La tarea deja de mostrar su estado. El agente no se detiene. Para volver a vincularlo hace falta que lo haga ${owner ?? 'quien es dueño del equipo'}.`,
+    unlinkBodyOwn: 'La tarea deja de mostrar su estado. El agente no se detiene.',
+    unlinkUncertain:
+      'No sabemos si se desvinculó: no llegó la respuesta. Se vuelve a comprobar; si sigue aquí, puedes repetirlo sin riesgo.',
+    awayFailed: 'No se ha cambiado el agente de la tarea',
+    awayUncertain: 'El agente de la tarea requiere reconciliación',
+    awayCheck: 'No llegó la respuesta. Abre la tarea para comprobar cómo ha quedado.',
+    failedTitle: 'No se ha podido actualizar el estado de los agentes',
+    failedStale: (loadedAt: number) => `Ves lo que se sabía a las ${time.format(loadedAt)}.`,
+    failedEmpty:
+      'Las tarjetas no muestran qué agente trabaja en cada una. No significa que no haya ninguno.',
   },
 
   menu: {

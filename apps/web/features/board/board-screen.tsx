@@ -1,8 +1,9 @@
 'use client';
 
-import type { Organization } from '@crewboard/protocol';
-import { Sheet } from '@crewboard/ui';
-import { type ReactNode, useEffect, useState } from 'react';
+import type { AgentSession, Organization } from '@crewboard/protocol';
+import { Notice, Sheet } from '@crewboard/ui';
+import type { UseQueryResult } from '@tanstack/react-query';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { isSignedOut } from '../../lib/api/errors';
 import { useFollow } from '../../lib/api/live';
 import {
@@ -11,13 +12,23 @@ import {
   useConnectionLost,
   useMembers,
   useProjects,
+  useProjectSessions,
 } from '../../lib/api/queries';
 import { text } from '../../lib/text';
 import { OrganizationGate } from '../shell/organization-gate';
-import { keepsData, LoadFailure, SiteHeader, StaleNotice } from '../shell/page';
+import { describeError } from '../shell/errors';
+import {
+  keepsData,
+  LoadFailure,
+  RetryButton,
+  SignInElsewhere,
+  SiteHeader,
+  StaleNotice,
+} from '../shell/page';
 import { Board } from './board';
 import { ProblemList } from './notices';
 import { ProjectNav } from './project-nav';
+import type { BoardSessions } from './sessions';
 
 export interface BoardScreenProps {
   slug: string;
@@ -47,6 +58,8 @@ function Workspace({ organization, projectId }: { organization: Organization; pr
   const settled = !board.isPending;
   const projects = useProjects(orgId, settled);
   const members = useMembers(orgId, settled);
+  const sessionList = useProjectSessions(orgId, projectId, settled);
+  const sessions = useBoardSessions(sessionList);
   const [listOpen, setListOpen] = useState(false);
   const problem = queryProblem(board);
   const lost = useConnectionLost(board);
@@ -85,6 +98,8 @@ function Workspace({ organization, projectId }: { organization: Organization; pr
         <main className="flex min-w-0 flex-1 flex-col">
           <Notices>
             {shown ? <StaleNotice query={board} /> : null}
+            {/* When everything fails, one notice is enough. */}
+            {shown && !lost && !signedOut ? <SessionsNotice query={sessionList} /> : null}
             <ProblemList board={shown ? { projectId, loadedAt: board.dataUpdatedAt } : null} />
           </Notices>
           {problem && !shown ? (
@@ -101,6 +116,7 @@ function Workspace({ organization, projectId }: { organization: Organization; pr
                 loadedAt={board.dataUpdatedAt}
                 members={members.data}
                 membersFailed={queryProblem(members) !== null}
+                sessions={sessions}
               />
             </div>
           ) : (
@@ -126,6 +142,48 @@ function Workspace({ organization, projectId }: { organization: Organization; pr
         </Sheet>
       ) : null}
     </>
+  );
+}
+
+function useBoardSessions(query: UseQueryResult<AgentSession[]>): BoardSessions {
+  const lost = useConnectionLost(query);
+  const problem = queryProblem(query);
+  const list = problem === null || keepsData(problem) ? query.data : undefined;
+  const byTask = useMemo(
+    () =>
+      list &&
+      new Map(list.flatMap((session) => (session.task ? [[session.task.id, session]] : []))),
+    [list],
+  );
+  return {
+    byTask,
+    loadedAt: query.dataUpdatedAt,
+    failed: problem !== null,
+    lost: lost || problem !== null,
+  };
+}
+
+/** Without it, a board without agents would look like nobody is working. */
+function SessionsNotice({ query }: { query: UseQueryResult<unknown> }) {
+  const problem = queryProblem(query);
+  if (!problem) return null;
+  const kept = query.data !== undefined && keepsData(problem);
+  return (
+    <Notice
+      tone="warning"
+      title={text.agent.failedTitle}
+      actions={
+        <>
+          {isSignedOut(problem) ? <SignInElsewhere /> : null}
+          <RetryButton query={query} />
+        </>
+      }
+    >
+      <p>
+        {describeError(problem)}{' '}
+        {kept ? text.agent.failedStale(query.dataUpdatedAt) : text.agent.failedEmpty}
+      </p>
+    </Notice>
   );
 }
 

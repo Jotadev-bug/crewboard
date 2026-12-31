@@ -49,6 +49,22 @@ describe('the HTTP client', () => {
     await expect(api.moveTask(ORG, TASK, MOVE)).rejects.toThrow(NoResponseError);
   });
 
+  it('reads the sessions of a project, and links one without a body', async () => {
+    const fetched = answers({ schemaVersion: 1, sessions: [], truncated: false });
+    await api.listSessions(ORG, { projectId: TASK });
+    expect(fetched).toHaveBeenLastCalledWith(
+      `/api/v1/organizations/${ORG}/sessions?projectId=${TASK}`,
+      expect.objectContaining({ method: 'GET' }),
+    );
+    const changed = vi.fn(() => Promise.resolve(new Response(null, { status: 204 })));
+    vi.stubGlobal('fetch', changed);
+    await api.linkSession(ORG, TASK, ORG);
+    await api.unlinkSession(ORG, TASK, ORG);
+    const url = `/api/v1/organizations/${ORG}/tasks/${TASK}/sessions/${ORG}`;
+    expect(changed).toHaveBeenNthCalledWith(1, url, expect.objectContaining({ method: 'PUT' }));
+    expect(changed).toHaveBeenNthCalledWith(2, url, expect.objectContaining({ method: 'DELETE' }));
+  });
+
   it('never sends an id from the address that is not one', async () => {
     const fetched = answers({});
     await expect(api.getBoard(ORG, '../members')).rejects.toThrow(new ApiError('not_found'));

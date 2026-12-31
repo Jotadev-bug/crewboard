@@ -1,4 +1,12 @@
-import type { BoardColumn, Host, Member, Organization, Project, Task } from '@crewboard/protocol';
+import type {
+  AgentSession,
+  BoardColumn,
+  Host,
+  Member,
+  Organization,
+  Project,
+  Task,
+} from '@crewboard/protocol';
 
 // Invented people and work, only for development and tests.
 
@@ -14,6 +22,12 @@ export interface DemoProject {
   columns: BoardColumn[];
 }
 
+/** Its host and its task are looked up when it is read. */
+export interface DemoSession extends Omit<AgentSession, 'host' | 'adapter' | 'task'> {
+  hostId: string;
+  taskId: string | null;
+}
+
 export interface DemoData {
   organization: Organization;
   members: Member[];
@@ -21,6 +35,7 @@ export interface DemoData {
   /** In board order. */
   tasks: Task[];
   hosts: Host[];
+  sessions: DemoSession[];
 }
 
 const PEOPLE = ['Irene Salvatierra', 'Mateo Quiroga', 'Nadia Benali', 'Tomás Arrieta'];
@@ -161,8 +176,41 @@ export function createDemoData(now = Date.now()): DemoData {
       adapters: [],
     },
   ];
+  const session = (
+    n: number,
+    host: number,
+    agentType: string,
+    state: AgentSession['state'],
+    taskNumber: number | null,
+    rest: Partial<DemoSession> = {},
+  ): DemoSession => ({
+    id: id(7, n),
+    hostId: id(6, host),
+    taskId: taskNumber === null ? null : id(5, taskNumber),
+    kind: 'chat',
+    agentType,
+    state,
+    observedAt: ago(0),
+    listed: true,
+    repositoryRef: 'partes-marea',
+    ...rest,
+  });
   return {
     hosts,
+    sessions: [
+      session(1, 1, 'claude', 'working', 6, { branch: 'feat/lecturas-particionadas' }),
+      session(2, 1, 'codex', 'waiting_input', 8, { branch: 'feat/umbral-bocana' }),
+      session(3, 2, 'claude', 'working', 10, {
+        branch: 'fix/reintento-correo',
+        observedAt: ago(60 * 3),
+      }),
+      session(4, 1, 'codex', 'done', null, {
+        branch: 'feat/exportar-csv',
+        lastTurnOutcome: 'succeeded',
+      }),
+      session(5, 1, 'claude', 'idle', null, { kind: 'terminal', lastTurnOutcome: 'failed' }),
+      session(6, 2, 'codex', 'idle', null, { observedAt: ago(60 * 3) }),
+    ],
     organization: { id: id(1, 1), name: 'Faro Norte', slug: DEMO_ORG_SLUG, role: 'owner' },
     members,
     projects,

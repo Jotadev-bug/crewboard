@@ -9,7 +9,7 @@ import {
 } from '@crewboard/protocol';
 import { Button, Field, Notice, Select, Sheet, TextArea, TextInput } from '@crewboard/ui';
 import { useMutation } from '@tanstack/react-query';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { useApi } from '../../lib/api/context';
 import { ApiError, NoResponseError } from '../../lib/api/errors';
 import { queryProblem, useTask } from '../../lib/api/queries';
@@ -251,6 +251,8 @@ export interface EditTaskSheetProps extends PeopleProps {
   orgId: string;
   taskId: string;
   readOnly: boolean;
+  /** The agent linked to the task, which is not part of the form. */
+  agent: ReactNode;
   onReload: () => void;
   onClose: () => void;
   onSaved: (task: Task) => Promise<void>;
@@ -282,7 +284,8 @@ export function EditTaskSheet(props: EditTaskSheetProps) {
 }
 
 function EditTaskForm(props: EditTaskSheetProps & { initial: Task }) {
-  const { orgId, initial, readOnly, members, membersFailed, onReload, onClose, onSaved } = props;
+  const { orgId, initial, readOnly, agent, members, membersFailed } = props;
+  const { onReload, onClose, onSaved } = props;
   const api = useApi();
   const [base, setBase] = useState(initial);
   const [draft, setDraft] = useState(() => draftOf(initial));
@@ -329,6 +332,7 @@ function EditTaskForm(props: EditTaskSheetProps & { initial: Task }) {
             onChange={() => undefined}
           />
           <p className="text-xs text-muted">{text.form.updated(base.updatedAt)}</p>
+          {agent}
         </div>
       </Sheet>
     );
@@ -383,6 +387,7 @@ function EditTaskForm(props: EditTaskSheetProps & { initial: Task }) {
         onChange={(change) => setDraft((current) => ({ ...current, ...change }))}
       />
       <p className="text-xs text-muted">{text.form.updated(base.updatedAt)}</p>
+      {agent}
     </FormSheet>
   );
 }

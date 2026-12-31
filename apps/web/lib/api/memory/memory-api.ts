@@ -1,9 +1,11 @@
 import {
+  type AgentSession,
   type BoardColumn,
   BoardSnapshotSchema,
   canTransitionTask,
   CreatePairingCodeResponseSchema,
   CreateTaskRequestSchema,
+  type Host,
   HostListResponseSchema,
   InvitationListResponseSchema,
   LIMITS,
@@ -14,6 +16,8 @@ import {
   OrganizationListResponseSchema,
   PROTOCOL_VERSION,
   ProjectListResponseSchema,
+  SessionListQuerySchema,
+  SessionListResponseSchema,
   type Task,
   TaskCardSchema,
   TaskResponseSchema,
@@ -21,7 +25,7 @@ import {
 } from '@crewboard/protocol';
 import type { CrewboardApi } from '../client';
 import { ApiError, NoResponseError } from '../errors';
-import { createDemoData, type DemoData, type DemoProject } from './demo-data';
+import { createDemoData, type DemoData, type DemoProject, type DemoSession } from './demo-data';
 
 /** Situations that are hard to provoke by hand. `collision` and `lost` affect only one change. */
 export const SCENARIOS = [
@@ -55,6 +59,8 @@ export class MemoryApi implements CrewboardApi {
   #data: DemoData;
   #latencyMs: number;
   #cursor = 1;
+  /** Their sessions keep showing on the tasks they are linked to. */
+  readonly #revokedHosts: (Omit<Host, 'status'> & Pick<AgentSession['host'], 'status'>)[] = [];
 
   constructor({ data = createDemoData(), latencyMs = 120 } = {}) {
     this.#data = structuredClone(data);
@@ -100,7 +106,68 @@ export class MemoryApi implements CrewboardApi {
   revokeHost(orgId: string, hostId: string) {
     return this.#change(() => {
       this.#authorize(orgId, 'member');
+      const host = this.#data.hosts.find(({ id }) => id === hostId);
+      if (!host) return;
+      this.#revokedHosts.push({ ...host, status: 'revoked' });
       this.#data.hosts = this.#data.hosts.filter(({ id }) => id !== hostId);
+    });
+  }
+
+  listSessions(orgId: string, input: unknown, signal?: AbortSignal) {
+    return this.#read(signal, SessionListResponseSchema, () => {
+      this.#authorize(orgId, 'viewer');
+      const { projectId, hostId } = valid(SessionListQuerySchema, input);
+      if (projectId) this.#project(projectId);
+      if (hostId && !this.#data.hosts.some(({ id }) => id === hostId)) {
+        throw new ApiError('not_found');
+      }
+      const first = ({ state }: AgentSession) =>
+        state === 'waiting_input' || state === 'working' ? 0 : 1;
+      const now = new Date().toISOString();
+      const sessions = this.#data.sessions
+        .map((session) => this.#session(session, now))
+        .filter(({ host, listed, task }) =>
+          projectId
+            ? task?.projectId === projectId && !this.#task(task.id).archivedAt
+            : host.status !== 'revoked' &&
+              (listed || task !== null) &&
+              (!hostId || host.id === hostId),
+        )
+        .sort(
+          (a, b) =>
+            first(a) - first(b) ||
+            b.observedAt.localeCompare(a.observedAt) ||
+            a.id.localeCompare(b.id),
+        );
+      return { sessions, truncated: false };
+    });
+  }
+
+  linkSession(orgId: string, taskId: string, sessionId: string) {
+    return this.#change(() => {
+      this.#authorize(orgId, 'member');
+      const task = this.#task(taskId);
+      const session = this.#storedSession(sessionId);
+      const { host, listed } = this.#session(session);
+      if (host.ownerUserId !== this.#data.members[0]!.userId) throw new ApiError('forbidden');
+      if (session.taskId === taskId) return;
+      if (host.status === 'revoked' || !listed) throw new ApiError('not_found');
+      if (task.archivedAt || this.#project(task.projectId).project.archivedAt) {
+        throw new ApiError('resource_archived');
+      }
+      if (session.taskId || this.#data.sessions.some((other) => other.taskId === taskId)) {
+        throw new ApiError('already_linked');
+      }
+      session.taskId = taskId;
+    });
+  }
+
+  unlinkSession(orgId: string, taskId: string, sessionId: string) {
+    return this.#change(() => {
+      this.#authorize(orgId, 'member');
+      this.#task(taskId);
+      const session = this.#storedSession(sessionId);
+      if (session.taskId === taskId) session.taskId = null;
     });
   }
 
@@ -328,6 +395,40 @@ export class MemoryApi implements CrewboardApi {
     const task = this.#data.tasks.find(({ id }) => id === taskId);
     if (!task) throw new ApiError('not_found');
     return task;
+  }
+
+  #storedSession(sessionId: string): DemoSession {
+    const session = this.#data.sessions.find(({ id }) => id === sessionId);
+    if (!session) throw new ApiError('not_found');
+    return session;
+  }
+
+  /** As the API joins it with its host and its task. A host online has just been read. */
+  #session(
+    { hostId, taskId, ...session }: DemoSession,
+    now = new Date().toISOString(),
+  ): AgentSession {
+    const host = [...this.#data.hosts, ...this.#revokedHosts].find(({ id }) => id === hostId)!;
+    const [adapter] = host.adapters;
+    const online = host.status === 'online';
+    const task = taskId === null ? null : this.#task(taskId);
+    return {
+      ...session,
+      observedAt: online && session.listed ? now : session.observedAt,
+      host: {
+        id: host.id,
+        label: host.label,
+        ownerUserId: host.ownerUserId,
+        status: host.status,
+        lastSeenAt: online ? now : host.lastSeenAt,
+      },
+      adapter: {
+        type: adapter?.adapterType ?? 'mock',
+        simulated: true,
+        available: adapter?.availability.available ?? false,
+      },
+      task: task && { id: task.id, projectId: task.projectId, title: task.title },
+    };
   }
 
   #writable(taskId: string, expectedVersion: number): Task {

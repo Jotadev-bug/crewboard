@@ -25,6 +25,8 @@ import {
   parseFilters,
   writeFilters,
 } from './model';
+import { type BoardSessions, staleReason } from './sessions';
+import { TaskAgent } from './task-agent';
 import { CreateTaskSheet, EditTaskSheet } from './task-sheet';
 import { useBoardChanges } from './use-board-changes';
 import { useNow } from './use-now';
@@ -36,6 +38,7 @@ export interface BoardProps {
   loadedAt: number;
   members: readonly Member[] | undefined;
   membersFailed: boolean;
+  sessions: BoardSessions;
 }
 
 interface Drag {
@@ -56,11 +59,12 @@ interface Following {
 
 type OpenSheet = { taskId: string } | 'create' | null;
 
-export function Board({ organization, board, loadedAt, members, membersFailed }: BoardProps) {
+export function Board(props: BoardProps) {
+  const { organization, board, loadedAt, members, membersFailed, sessions } = props;
   const changes = useBoardChanges(organization.id, board, loadedAt);
   const params = useSearchParams();
   const [filters, setFilters] = useState(() => parseFilters(params));
-  const now = Math.max(useNow(30_000), loadedAt);
+  const now = Math.max(useNow(30_000), loadedAt, sessions.loadedAt);
   const [drag, setDrag] = useState<Drag | null>(null);
   const [sheet, setSheet] = useState<OpenSheet>(null);
   const [spoken, setSpoken] = useState({ text: '', id: 0 });
@@ -101,6 +105,16 @@ export function Board({ organization, board, loadedAt, members, membersFailed }:
     return {
       assigneeName: loading ? text.site.loading : text.card.unknownPerson,
       assigneeKnown: false,
+    };
+  };
+
+  const agentOf = (taskId: string) => {
+    const session = sessions.byTask?.get(taskId);
+    const reason = session ? staleReason(session, sessions.lost) : null;
+    return {
+      session,
+      staleReason: reason,
+      observedAgo: session && reason ? text.card.ago(session.observedAt, now) : null,
     };
   };
 
@@ -443,6 +457,7 @@ export function Board({ organization, board, loadedAt, members, membersFailed }:
                   <Card
                     task={task}
                     {...assigneeOf(task)}
+                    {...agentOf(task.id)}
                     saving={changes.saving.has(task.id)}
                     uncertain={changes.isUncertain(task.id)}
                     readOnly={readOnly}
@@ -496,6 +511,16 @@ export function Board({ organization, board, loadedAt, members, membersFailed }:
           orgId={organization.id}
           taskId={sheet.taskId}
           readOnly={readOnly}
+          agent={
+            <TaskAgent
+              organization={organization}
+              taskId={sheet.taskId}
+              project={board.project}
+              sessions={sessions}
+              members={members}
+              now={now}
+            />
+          }
           members={members}
           membersFailed={membersFailed}
           onReload={changes.reload}

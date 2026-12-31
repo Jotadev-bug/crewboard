@@ -25,6 +25,8 @@ import type {
   RenameColumnRequest,
   ReorderColumnsRequest,
   ResetPasswordRequest,
+  SessionListQuery,
+  SessionListResponse,
   SignInRequest,
   TaskResponse,
   UpdateMemberRequest,
@@ -63,6 +65,14 @@ export interface CrewboardApi {
   listHosts(orgId: string, signal?: AbortSignal): Promise<HostListResponse>;
   createPairingCode(orgId: string): Promise<CreatePairingCodeResponse>;
   revokeHost(orgId: string, hostId: string): Promise<void>;
+
+  listSessions(
+    orgId: string,
+    query: SessionListQuery,
+    signal?: AbortSignal,
+  ): Promise<SessionListResponse>;
+  linkSession(orgId: string, taskId: string, sessionId: string): Promise<void>;
+  unlinkSession(orgId: string, taskId: string, sessionId: string): Promise<void>;
 
   listProjects(orgId: string, signal?: AbortSignal): Promise<ProjectListResponse>;
   createProject(orgId: string, body: CreateProjectRequest): Promise<ProjectResponse>;

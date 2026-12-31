@@ -42,6 +42,13 @@ export const PlusIcon = () => (
   </Icon>
 );
 
+/** A prompt waiting for text: an agent. */
+export const AgentIcon = () => (
+  <Icon>
+    <path d="m3 4.5 3.5 3.5L3 11.5M8.5 11.5H13" />
+  </Icon>
+);
+
 export type FlagLevel = 'low' | 'medium' | 'high' | 'urgent';
 
 /** Signal flag: the more it is filled, the higher the priority. The urgent one also changes shape. */

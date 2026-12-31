@@ -114,6 +114,26 @@ it('loads only what an event makes old, once for a burst', async () => {
   expect(getBoard).toHaveBeenCalledTimes(2);
 });
 
+it('reads the sessions again when one changes, or its link or its host, and not the board', async () => {
+  const getSessions = vi.fn().mockResolvedValue({ sessions: [] });
+  watchBoard();
+  watch(queryKeys.projectSessions(ORG, PROJECT), getSessions);
+  await wait(0);
+  live.start(ORG, '10');
+  sources[0]!.onopen();
+  const events: [string, object][] = [
+    ['task.session.changed', { projectId: PROJECT, sessionId: ORG, linked: true }],
+    ['agent.session.updated', { hostId: ORG, state: 'idle', listed: true }],
+    ['host.status.changed', { status: 'online' }],
+  ];
+  for (const [index, [type, payload]] of events.entries()) {
+    sources[0]!.emit(type, payload);
+    await wait(1_000);
+    expect(getSessions).toHaveBeenCalledTimes(index + 2);
+  }
+  expect(getBoard).toHaveBeenCalledTimes(1);
+});
+
 it('reads again if something changes during a read, without interrupting it', async () => {
   watchBoard();
   await wait(0);

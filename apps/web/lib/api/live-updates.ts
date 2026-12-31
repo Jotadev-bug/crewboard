@@ -149,6 +149,7 @@ export class LiveUpdates {
           queryKeys.members(this.#orgId),
           queryKeys.invitations(this.#orgId),
           queryKeys.hosts(this.#orgId),
+          queryKeys.sessions(this.#orgId),
           queryKeys.organizations,
         );
         return this.#open(board.state.data.cursor);
@@ -235,7 +236,10 @@ function keysOf({ type, orgId, resourceId, payload }: EventEnvelope): QueryKey[]
         queryKeys.organizations,
       ];
     case 'host.status.changed':
-      return [queryKeys.hosts(orgId)];
+      return [queryKeys.hosts(orgId), queryKeys.sessions(orgId)];
+    case 'agent.session.updated':
+    case 'task.session.changed':
+      return [queryKeys.sessions(orgId)];
     case 'project.created':
       return [queryKeys.projects(orgId)];
     case 'project.updated':

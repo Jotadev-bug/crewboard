@@ -14,6 +14,7 @@ import {
   OrganizationResponseSchema,
   ProjectListResponseSchema,
   ProjectResponseSchema,
+  SessionListResponseSchema,
   TaskResponseSchema,
 } from '@crewboard/protocol';
 import type { CrewboardApi } from './client';
@@ -73,6 +74,21 @@ export class HttpApi implements CrewboardApi {
   revokeHost: CrewboardApi['revokeHost'] = async (orgId, hostId) =>
     post(path`/organizations/${orgId}/hosts/${hostId}/revoke`, null);
 
+  listSessions: CrewboardApi['listSessions'] = async (orgId, { projectId, hostId }, signal) => {
+    const filter =
+      projectId !== undefined
+        ? path`?projectId=${projectId}`
+        : hostId !== undefined
+          ? path`?hostId=${hostId}`
+          : '';
+    const url = `${path`/organizations/${orgId}/sessions`}${filter}`;
+    return get(url, SessionListResponseSchema, signal);
+  };
+  linkSession: CrewboardApi['linkSession'] = async (orgId, taskId, sessionId) =>
+    request('PUT', path`/organizations/${orgId}/tasks/${taskId}/sessions/${sessionId}`, null);
+  unlinkSession: CrewboardApi['unlinkSession'] = async (orgId, taskId, sessionId) =>
+    request('DELETE', path`/organizations/${orgId}/tasks/${taskId}/sessions/${sessionId}`, null);
+
   listProjects: CrewboardApi['listProjects'] = async (orgId, signal) =>
     get(path`/organizations/${orgId}/projects`, ProjectListResponseSchema, signal);
   createProject: CrewboardApi['createProject'] = async (orgId, body) =>
@@ -126,7 +142,7 @@ const patch = <T>(url: string, schema: Schema<T>, body: object) =>
 
 /** Without a schema, no body is expected. */
 async function request<T>(
-  method: 'GET' | 'POST' | 'PATCH',
+  method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE',
   url: string,
   schema: Schema<T> | null,
   body?: object,

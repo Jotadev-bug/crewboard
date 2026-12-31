@@ -81,6 +81,27 @@ describe('MemoryApi follows rest.md', () => {
     expect(await code(api.updateTask(org, data.tasks[0]!.id, change))).toBe('forbidden');
   });
 
+  it('links one session to one task, only to its owner', async () => {
+    const [working, , ofMateo, done] = data.sessions;
+    const [first] = data.tasks;
+    const link = (taskId: string, sessionId: string) =>
+      code(api.linkSession(org, taskId, sessionId));
+    expect(await link(first!.id, ofMateo!.id)).toBe('forbidden');
+    expect(await link(first!.id, working!.id)).toBe('already_linked');
+    expect(await link(working!.taskId!, done!.id)).toBe('already_linked');
+    expect(await link(data.tasks.at(-1)!.id, done!.id)).toBe('resource_archived');
+    expect(await link(first!.id, done!.id)).toBe('ok');
+    expect(await link(first!.id, done!.id)).toBe('ok');
+    const linked = async () =>
+      (await api.listSessions(org, { projectId: DEMO_PROJECT_ID })).sessions.map(({ id }) => id);
+    expect(await linked()).toContain(done!.id);
+    await api.revokeHost(org, done!.hostId);
+    expect(await linked()).toContain(done!.id);
+    await api.unlinkSession(org, first!.id, done!.id);
+    expect(await linked()).not.toContain(done!.id);
+    expect(await link(first!.id, done!.id)).toBe('not_found');
+  });
+
   it('applies the change even when the answer is lost', async () => {
     api.scenario = 'lost';
     const { id } = data.tasks[0]!;

@@ -1,8 +1,9 @@
 'use client';
 
 import { useDraggable } from '@dnd-kit/core';
-import type { TaskCard, TaskPriority } from '@crewboard/protocol';
+import type { AgentSession, TaskCard, TaskPriority } from '@crewboard/protocol';
 import {
+  AgentIcon,
   Avatar,
   cx,
   FlagIcon,
@@ -14,6 +15,8 @@ import {
 } from '@crewboard/ui';
 import { memo } from 'react';
 import { text } from '../../lib/text';
+import { needsAttention, type StaleReason } from './sessions';
+import { SimulatedTag } from './task-agent';
 
 function Priority({ level }: { level: TaskPriority }) {
   return (
@@ -41,6 +44,48 @@ function Assignee({ name, known }: { name: string | null; known: boolean }) {
   );
 }
 
+export interface CardAgent {
+  session: AgentSession;
+  /** Null: the state is the present one. */
+  staleReason: StaleReason | null;
+  /** How long ago the state was read, if it is not the present one. */
+  observedAgo: string | null;
+}
+
+/** Apart from the state of the task, which is the column. */
+function Agent({ session, staleReason, observedAgo }: CardAgent) {
+  const { agentType, host, adapter } = session;
+  return (
+    <div
+      role="group"
+      aria-label={text.agent.label}
+      data-agent=""
+      className="mt-1.5 flex gap-1.5 border-t border-line pt-1.5 text-xs"
+    >
+      <span className={cx('shrink-0', needsAttention(session) ? 'text-alarm' : 'text-muted')}>
+        <AgentIcon />
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="[overflow-wrap:anywhere]">
+          {staleReason ? <span className="text-muted">{text.agent.lastKnown} </span> : null}
+          <span className={cx('font-semibold', needsAttention(session) && 'text-alarm')}>
+            {text.agent.state(session)}
+          </span>{' '}
+          {adapter.simulated ? <SimulatedTag /> : null}
+        </p>
+        {staleReason ? (
+          <p className="text-muted">
+            {text.agent.lastKnownWhy(staleReason)}, {observedAgo}
+          </p>
+        ) : null}
+        <p className="truncate text-muted" title={text.agent.at(agentType, host.label)}>
+          {text.agent.at(agentType, host.label)}
+        </p>
+      </div>
+    </div>
+  );
+}
+
 // Relative: it holds the texts for screen readers, which would otherwise widen the page.
 const SURFACE = 'relative rounded-sm border bg-white px-2.5 pt-2 pb-1';
 
@@ -63,6 +108,10 @@ export interface CardProps {
   uncertain: boolean;
   readOnly: boolean;
   dragging: boolean;
+  /** Undefined: none is linked, or it is not known. The board says which. */
+  session: AgentSession | undefined;
+  staleReason: StaleReason | null;
+  observedAgo: string | null;
   handlers: CardHandlers;
 }
 
@@ -109,6 +158,9 @@ const CardContent = memo(function CardContent({
   saving,
   uncertain,
   readOnly,
+  session,
+  staleReason,
+  observedAgo,
   handlers,
   gripRef,
   gripHelpId,
@@ -140,6 +192,9 @@ const CardContent = memo(function CardContent({
           </time>
         )}
       </p>
+      {session ? (
+        <Agent session={session} staleReason={staleReason} observedAgo={observedAgo} />
+      ) : null}
       <div className="flex min-h-7 items-center">
         <Assignee name={assigneeName} known={assigneeKnown} />
         {readOnly ? null : (
