@@ -4,9 +4,11 @@ import type {
   CreateColumnRequest,
   CreateInvitationRequest,
   CreateInvitationResponse,
+  CreatePairingCodeResponse,
   CreateProjectRequest,
   CreateTaskRequest,
   DeleteColumnRequest,
+  HostListResponse,
   InvitationListResponse,
   InvitationPreviewResponse,
   InvitationTokenRequest,
@@ -57,6 +59,10 @@ export interface CrewboardApi {
   listInvitations(orgId: string, signal?: AbortSignal): Promise<InvitationListResponse>;
   createInvitation(orgId: string, body: CreateInvitationRequest): Promise<CreateInvitationResponse>;
   revokeInvitation(orgId: string, invitationId: string): Promise<void>;
+
+  listHosts(orgId: string, signal?: AbortSignal): Promise<HostListResponse>;
+  createPairingCode(orgId: string): Promise<CreatePairingCodeResponse>;
+  revokeHost(orgId: string, hostId: string): Promise<void>;
 
   listProjects(orgId: string, signal?: AbortSignal): Promise<ProjectListResponse>;
   createProject(orgId: string, body: CreateProjectRequest): Promise<ProjectResponse>;

@@ -2,7 +2,9 @@ import {
   type BoardColumn,
   BoardSnapshotSchema,
   canTransitionTask,
+  CreatePairingCodeResponseSchema,
   CreateTaskRequestSchema,
+  HostListResponseSchema,
   InvitationListResponseSchema,
   LIMITS,
   MemberListResponseSchema,
@@ -71,6 +73,34 @@ export class MemoryApi implements CrewboardApi {
     return this.#read(signal, InvitationListResponseSchema, () => {
       this.#authorize(orgId, 'member');
       return { invitations: [] };
+    });
+  }
+
+  listHosts(orgId: string, signal?: AbortSignal) {
+    return this.#read(signal, HostListResponseSchema, () => {
+      this.#authorize(orgId, 'viewer');
+      const now = new Date().toISOString();
+      return {
+        hosts: this.#data.hosts.map((host) =>
+          host.status === 'online' ? { ...host, lastSeenAt: now } : host,
+        ),
+      };
+    });
+  }
+
+  /** Nothing can use it. It is always the same, and it says so. */
+  async createPairingCode(orgId: string) {
+    const expiresAt = await this.#change(() => {
+      this.#authorize(orgId, 'member');
+      return new Date(Date.now() + 10 * 60_000).toISOString();
+    });
+    return answer(CreatePairingCodeResponseSchema, { code: 'DEM0-DEM0-DEM0', expiresAt });
+  }
+
+  revokeHost(orgId: string, hostId: string) {
+    return this.#change(() => {
+      this.#authorize(orgId, 'member');
+      this.#data.hosts = this.#data.hosts.filter(({ id }) => id !== hostId);
     });
   }
 
@@ -237,18 +267,25 @@ export class MemoryApi implements CrewboardApi {
   }
 
   async #write(taskId: string | null, change: () => Task) {
+    const task = await this.#change(() => {
+      if (this.scenario === 'collision' && taskId !== null) {
+        this.#spendScenario();
+        this.changeAsSomeoneElse(taskId);
+      }
+      return change();
+    });
+    return answer(TaskResponseSchema, { task });
+  }
+
+  async #change<T>(change: () => T): Promise<T> {
     await this.#travel();
-    if (this.scenario === 'collision' && taskId !== null) {
-      this.#spendScenario();
-      this.changeAsSomeoneElse(taskId);
-    }
-    const task = change();
+    const result = change();
     this.#cursor++;
     if (this.scenario === 'lost') {
       this.#spendScenario();
       throw new NoResponseError();
     }
-    return answer(TaskResponseSchema, { task });
+    return result;
   }
 
   async #travel() {

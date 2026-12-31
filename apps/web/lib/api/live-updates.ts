@@ -148,6 +148,7 @@ export class LiveUpdates {
           queryKeys.projects(this.#orgId),
           queryKeys.members(this.#orgId),
           queryKeys.invitations(this.#orgId),
+          queryKeys.hosts(this.#orgId),
           queryKeys.organizations,
         );
         return this.#open(board.state.data.cursor);
@@ -233,6 +234,8 @@ function keysOf({ type, orgId, resourceId, payload }: EventEnvelope): QueryKey[]
         // It may be the role of whoever is looking.
         queryKeys.organizations,
       ];
+    case 'host.status.changed':
+      return [queryKeys.hosts(orgId)];
     case 'project.created':
       return [queryKeys.projects(orgId)];
     case 'project.updated':

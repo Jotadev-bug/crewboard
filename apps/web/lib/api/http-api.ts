@@ -1,7 +1,9 @@
 import {
   BoardSnapshotSchema,
   CreateInvitationResponseSchema,
+  CreatePairingCodeResponseSchema,
   ErrorResponseSchema,
+  HostListResponseSchema,
   IdSchema,
   InvitationListResponseSchema,
   InvitationPreviewResponseSchema,
@@ -63,6 +65,13 @@ export class HttpApi implements CrewboardApi {
     post(path`/organizations/${orgId}/invitations`, CreateInvitationResponseSchema, body);
   revokeInvitation: CrewboardApi['revokeInvitation'] = async (orgId, invitationId) =>
     post(path`/organizations/${orgId}/invitations/${invitationId}/revoke`, null);
+
+  listHosts: CrewboardApi['listHosts'] = async (orgId, signal) =>
+    get(path`/organizations/${orgId}/hosts`, HostListResponseSchema, signal);
+  createPairingCode: CrewboardApi['createPairingCode'] = async (orgId) =>
+    post(path`/organizations/${orgId}/pairing-codes`, CreatePairingCodeResponseSchema);
+  revokeHost: CrewboardApi['revokeHost'] = async (orgId, hostId) =>
+    post(path`/organizations/${orgId}/hosts/${hostId}/revoke`, null);
 
   listProjects: CrewboardApi['listProjects'] = async (orgId, signal) =>
     get(path`/organizations/${orgId}/projects`, ProjectListResponseSchema, signal);

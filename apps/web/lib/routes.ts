@@ -5,6 +5,7 @@ export const paths = {
   account: '/account',
   organizations: '/organizations',
   projects: (slug: string) => `/org/${segment(slug)}/projects` as const,
+  hosts: (slug: string) => `/org/${segment(slug)}/hosts` as const,
   members: (slug: string) => `/org/${segment(slug)}/settings/members` as const,
   projectSettings: (slug: string, projectId: string) =>
     `/org/${segment(slug)}/project/${segment(projectId)}/settings` as const,

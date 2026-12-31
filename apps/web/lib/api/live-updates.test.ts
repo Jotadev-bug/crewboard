@@ -44,6 +44,7 @@ const getMe = vi.fn();
 const listOrganizations = vi.fn();
 const getBoard = vi.fn();
 const getMembers = vi.fn();
+const getHosts = vi.fn();
 const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 let client: ReturnType<typeof createQueryClient>;
 
@@ -60,6 +61,7 @@ beforeEach(() => {
   listOrganizations.mockResolvedValue({ organizations: [{ id: ORG }] });
   getBoard.mockImplementation(() => Promise.resolve({ cursor: String(cursor++) }));
   getMembers.mockResolvedValue([]);
+  getHosts.mockResolvedValue([]);
   client = createQueryClient();
   const api = {
     getMe,
@@ -94,6 +96,7 @@ it('without a board, loads the lists again once the stream is open', async () =>
 
 it('loads only what an event makes old, once for a burst', async () => {
   watchBoard();
+  watch(queryKeys.hosts(ORG), getHosts);
   watch(queryKeys.members(ORG), getMembers);
   await wait(0);
   live.start(ORG, '10');
@@ -104,6 +107,11 @@ it('loads only what an event makes old, once for a burst', async () => {
   await wait(1_000);
   expect(getBoard).toHaveBeenCalledTimes(2);
   expect(getMembers).toHaveBeenCalledTimes(1);
+  expect(getHosts).toHaveBeenCalledTimes(1);
+  sources[0]!.emit('host.status.changed', { status: 'revoked' });
+  await wait(1_000);
+  expect(getHosts).toHaveBeenCalledTimes(2);
+  expect(getBoard).toHaveBeenCalledTimes(2);
 });
 
 it('reads again if something changes during a read, without interrupting it', async () => {

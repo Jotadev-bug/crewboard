@@ -1,5 +1,10 @@
 import {
+  type AdapterStatus,
+  type AdapterUnavailableReason,
   type ErrorCode,
+  type Host,
+  type HostMode,
+  type HostOs,
   LIMITS,
   type MemberRole,
   type TaskPriority,
@@ -38,6 +43,28 @@ const ROLE_HINTS: Record<MemberRole, string> = {
   admin: 'Gestiona personas, proyectos y columnas.',
   member: 'Crea, cambia y comenta tareas.',
   viewer: 'Ve los tableros sin cambiar nada.',
+};
+
+const HOST_SYSTEMS: Record<HostOs, string> = { windows: 'Windows', macos: 'macOS', linux: 'Linux' };
+
+const HOST_MODES: Record<HostMode, string> = {
+  monitor: 'Solo observa: desde Crewboard no se puede actuar en él.',
+  control: 'Admite acciones desde Crewboard, dentro de los límites de su configuración local.',
+};
+
+const CAPABILITIES = {
+  listSessions: 'ver agentes',
+  launch: 'iniciarlos',
+  sendMessage: 'escribirles',
+  cancel: 'detenerlos',
+};
+
+const UNAVAILABLE: Record<AdapterUnavailableReason, string> = {
+  not_installed: 'no está instalado',
+  runtime_unreachable: 'no responde',
+  incompatible_version: 'versión incompatible',
+  permission_denied: 'sin permiso para leerlo',
+  unexpected_response: 'dio una respuesta que el conector no entiende',
 };
 
 type OwnCode = 'invalid_answer' | 'not_simulated';
@@ -272,6 +299,7 @@ export const text = {
 
   header: {
     label: 'Secciones',
+    hosts: 'Equipos',
     members: 'Personas',
     account: 'Cuenta',
     organizations: 'Organizaciones',
@@ -419,6 +447,68 @@ export const text = {
       `${ROLES[role]}. ${expired ? 'Caducó' : 'Caduca'} el ${dateTime.format(new Date(iso))}.`,
     revoke: 'Anular',
     revokeOf: (email: string) => `Anular la invitación de ${email}`,
+  },
+
+  hosts: {
+    title: 'Equipos conectados',
+    body: 'Ordenadores emparejados con esta organización. Su conector avisa de que sigue en marcha cada pocos segundos.',
+    empty: 'Todavía no hay ningún equipo emparejado.',
+    emptyPair: 'Genera un código y sigue los pasos en el ordenador donde trabajan tus agentes.',
+    viewer: 'Tu rol es de solo lectura: no permite emparejar ni revocar equipos.',
+    ownOnly:
+      'Puedes revocar tus equipos. Los de otras personas, solo quien tenga rol de administración.',
+    passwords:
+      'Cambiar o restablecer una contraseña no desconecta los equipos de esa persona. Si has perdido uno, revócalo aquí.',
+    online: 'En línea',
+    offline: 'Sin conexión',
+    lastSeen: (iso: string, now: number, online: boolean) =>
+      // An offline host has been silent for a while, although less than a minute.
+      `Última señal: ${online || now - Date.parse(iso) >= 60_000 ? ago(iso, now) : 'hace menos de 1 min'}`,
+    neverSeen: 'Aún no ha enviado ninguna señal',
+    offlineHint: 'No significa que sus agentes se hayan detenido. Esto es lo último que se supo:',
+    detail: ({ os, connectorVersion, pairedAt }: Host) =>
+      `${HOST_SYSTEMS[os]}, conector ${connectorVersion}. Emparejado el ${day.format(new Date(pairedAt))}.`,
+    owner: (name: string) => `De ${name}.`,
+    mode: (mode: HostMode) => HOST_MODES[mode],
+    noAdapters: 'No ha informado de ninguna herramienta de agentes.',
+    adapter: ({ adapterType, availability }: AdapterStatus) => {
+      const name = `${adapterType}${availability.version ? ` ${availability.version}` : ''}`;
+      if (!availability.available) return `${name}: ${UNAVAILABLE[availability.reason]}.`;
+      const { capabilities, versionTested } = availability;
+      const can = (Object.keys(CAPABILITIES) as (keyof typeof CAPABILITIES)[])
+        .filter((key) => capabilities[key])
+        .map((key) => CAPABILITIES[key]);
+      return `${name}: ${can.length > 0 ? `permite ${can.join(', ')}` : 'disponible, sin acciones permitidas'}${versionTested ? '' : ' (versión no probada)'}.`;
+    },
+    simulated: 'Simulado',
+    pairTitle: 'Emparejar un equipo',
+    pairBody:
+      'Se genera un código de un solo uso. Generar otro anula el anterior que tengas en esta organización.',
+    generate: 'Generar código',
+    generating: 'Generando…',
+    generateAgain: 'Generar otro código',
+    code: 'Código de emparejamiento',
+    codeBody:
+      'No se volverá a mostrar. No lo compartas: quien lo use añade su ordenador a tu nombre.',
+    expires: (iso: string, now: number) =>
+      Date.parse(iso) <= now
+        ? `Caducó a las ${time.format(new Date(iso))}: genera otro.`
+        : `Caduca a las ${time.format(new Date(iso))}.`,
+    stepsTitle: 'En el ordenador que quieres emparejar, desde la carpeta de Crewboard:',
+    stepBuild: 'Compila el conector (hace falta haber ejecutado antes «pnpm install»):',
+    stepPair: 'Empareja. Te pedirá el código:',
+    stepStart: 'Conéctalo. Funciona mientras la terminal siga abierta:',
+    stepsEnd: 'El equipo aparece en la lista al emparejarlo, y en línea al conectarlo.',
+    generateUncertain:
+      'No llegó la respuesta. Si el código se creó, se ha perdido: genera otro, que anula el anterior.',
+    revoke: 'Revocar',
+    revokeOf: (label: string) => `Revocar «${label}»`,
+    revoking: 'Revocando…',
+    revokeConfirm: (label: string) => `¿Revocar «${label}»?`,
+    revokeBody:
+      'Deja de conectarse con esta organización y se anulan sus comandos pendientes. No detiene los agentes: los que estén en marcha en ese equipo siguen trabajando. Para volver a conectarlo hay que emparejarlo de nuevo.',
+    revokeUncertain:
+      'No sabemos si se revocó: no llegó la respuesta. Hemos vuelto a cargar la lista: si sigue aquí, puedes repetirlo sin riesgo.',
   },
 
   settings: {

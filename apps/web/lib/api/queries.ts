@@ -1,5 +1,6 @@
 'use client';
 
+import { HEARTBEAT_INTERVAL_SECONDS } from '@crewboard/protocol';
 import { onlineManager, useQuery, type UseQueryResult } from '@tanstack/react-query';
 import { useState, useSyncExternalStore } from 'react';
 import { useApi } from './context';
@@ -66,6 +67,17 @@ export function useInvitations(orgId: string, enabled: boolean) {
     queryFn: ({ signal }) => api.listInvitations(orgId, signal),
     select: ({ invitations }) => invitations,
     enabled,
+  });
+}
+
+/** Going offline has no event (ADR-010): asked again as often as hosts report, if the page is visible. */
+export function useHosts(orgId: string) {
+  const api = useApi();
+  return useQuery({
+    queryKey: queryKeys.hosts(orgId),
+    queryFn: ({ signal }) => api.listHosts(orgId, signal),
+    select: ({ hosts }) => hosts,
+    refetchInterval: HEARTBEAT_INTERVAL_SECONDS * 1_000,
   });
 }
 

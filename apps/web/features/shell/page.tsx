@@ -52,9 +52,14 @@ export function SiteHeader({
       <div className="flex items-center gap-4 text-sm">
         <nav aria-label={text.header.label} className="flex items-center gap-4">
           {organization ? (
-            <Link href={paths.members(organization.slug)} className="py-2 hover:underline">
-              {text.header.members}
-            </Link>
+            <>
+              <Link href={paths.hosts(organization.slug)} className="py-2 hover:underline">
+                {text.header.hosts}
+              </Link>
+              <Link href={paths.members(organization.slug)} className="py-2 hover:underline">
+                {text.header.members}
+              </Link>
+            </>
           ) : null}
           <Link href={paths.account} className="py-2 hover:underline">
             {text.header.account}

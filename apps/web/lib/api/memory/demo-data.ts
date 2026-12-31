@@ -1,4 +1,4 @@
-import type { BoardColumn, Member, Organization, Project, Task } from '@crewboard/protocol';
+import type { BoardColumn, Host, Member, Organization, Project, Task } from '@crewboard/protocol';
 
 // Invented people and work, only for development and tests.
 
@@ -20,6 +20,7 @@ export interface DemoData {
   projects: DemoProject[];
   /** In board order. */
   tasks: Task[];
+  hosts: Host[];
 }
 
 const PEOPLE = ['Irene Salvatierra', 'Mateo Quiroga', 'Nadia Benali', 'Tomás Arrieta'];
@@ -105,7 +106,63 @@ export function createDemoData(now = Date.now()): DemoData {
     archivedAt: null,
     ...rest,
   });
+  const hosts: Host[] = [
+    {
+      id: id(6, 1),
+      label: 'portatil-irene',
+      os: 'windows',
+      ownerUserId: id(4, 1),
+      status: 'online',
+      lastSeenAt: ago(0),
+      mode: 'monitor',
+      connectorVersion: '0.0.0',
+      pairedAt: ago(60 * 24 * 6),
+      adapters: [
+        {
+          adapterType: 'mock',
+          simulated: true,
+          availability: {
+            available: true,
+            version: '0.0.0',
+            versionTested: true,
+            capabilities: { listSessions: true, launch: false, sendMessage: false, cancel: false },
+          },
+        },
+      ],
+    },
+    {
+      id: id(6, 2),
+      label: 'servidor-pruebas',
+      os: 'linux',
+      ownerUserId: id(4, 2),
+      status: 'offline',
+      lastSeenAt: ago(60 * 3),
+      mode: 'monitor',
+      connectorVersion: '0.0.0',
+      pairedAt: ago(60 * 24 * 12),
+      adapters: [
+        {
+          adapterType: 'mock',
+          simulated: true,
+          availability: { available: false, reason: 'runtime_unreachable' },
+        },
+      ],
+    },
+    {
+      id: id(6, 3),
+      label: 'sobremesa-nadia',
+      os: 'macos',
+      ownerUserId: id(4, 3),
+      status: 'offline',
+      lastSeenAt: null,
+      mode: null,
+      connectorVersion: '0.0.0',
+      pairedAt: ago(60 * 24),
+      adapters: [],
+    },
+  ];
   return {
+    hosts,
     organization: { id: id(1, 1), name: 'Faro Norte', slug: DEMO_ORG_SLUG, role: 'owner' },
     members,
     projects,
