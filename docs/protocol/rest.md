@@ -1,6 +1,6 @@
 # API de la web: rutas, permisos y DTO
 
-Contrato para DEV-005, DEV-006, DEV-008 y DEV-009. Los esquemas están en `packages/protocol/src/accounts.ts`, `board.ts` y `hosts.ts` y mandan sobre este documento. Los motivos, en [ADR-002](../adr/ADR-002-auth-sessions-memberships.md). Los conflictos y eventos siguen a [ADR-003](../adr/ADR-003-postgresql-source-of-truth-event-log.md).
+Contrato para DEV-005, DEV-006, DEV-008, DEV-009 y DEV-011. Los esquemas están en `packages/protocol/src/accounts.ts`, `board.ts`, `hosts.ts` y `sessions.ts` y mandan sobre este documento. Los motivos, en [ADR-002](../adr/ADR-002-auth-sessions-memberships.md). Los conflictos y eventos siguen a [ADR-003](../adr/ADR-003-postgresql-source-of-truth-event-log.md).
 
 ## Reglas comunes
 
@@ -29,7 +29,7 @@ PostgreSQL no disponible: 503 `unavailable`. Cualquier otro fallo: 500 `internal
 
 **Roles:** `viewer` < `member` < `admin` < `owner`. La columna "Rol" indica el mínimo.
 
-**Lecturas.** Los `GET` de organizaciones, miembros, invitaciones, proyectos, tareas y comentarios comparten un límite de 600 por minuto y persona. `GET /me` no cuenta. Además, una persona solo puede tener 3 tableros leyéndose a la vez, sumando todas sus organizaciones: el siguiente da 429 `rate_limited` con `Retry-After: 1` (ADR-002, punto 8).
+**Lecturas.** Los `GET` de organizaciones, miembros, invitaciones, proyectos, tareas, comentarios, hosts y sesiones comparten un límite de 600 por minuto y persona. `GET /me` no cuenta. Además, una persona solo puede tener 3 tableros leyéndose a la vez, sumando todas sus organizaciones: el siguiente da 429 `rate_limited` con `Retry-After: 1` (ADR-002, punto 8).
 
 **Reintentos.** Las mutaciones con `expectedVersion` se pueden repetir: la segunda da 409. Las que crean algo **no** se reintentan solas; si se pierde la respuesta, el cliente recarga antes de volver a enviar.
 
@@ -200,6 +200,55 @@ Motivos y pasos de cada transacción: [ADR-010](../adr/ADR-010-device-pairing.md
 - Antes de revocar, la web avisa de que los agentes de esa máquina siguen en marcha y de que para volver hay que emparejarla de nuevo.
 - La página recuerda que cambiar o restablecer la contraseña no revoca los hosts.
 
+## Sesiones y vínculo con tareas (DEV-011)
+
+Motivos: [ADR-011](../adr/ADR-011-session-task-link.md). Una tarea tiene como máximo una sesión vinculada, y una sesión, una tarea.
+
+| Ruta (`/organizations/:orgId`) | Rol | Petición | Respuesta |
+|---|---|---|---|
+| `GET /sessions` | viewer | query `SessionListQuery` | 200 `SessionListResponse` |
+| `PUT /tasks/:taskId/sessions/:sessionId` | member y dueño del host | — | 204. También si ya estaban vinculadas entre sí |
+| `DELETE /tasks/:taskId/sessions/:sessionId` | member | — | 204. También si no estaban vinculadas entre sí |
+
+Qué devuelve `GET /sessions`:
+
+| Query | Sesiones |
+|---|---|
+| Sin filtro | De hosts sin revocar, las listadas y las vinculadas |
+| `hostId` | Lo mismo, de ese host |
+| `projectId` | Las vinculadas a tareas sin archivar del proyecto, estén o no listadas y **aunque el host esté revocado**. También con el proyecto archivado |
+
+Orden: primero `waiting_input` y `working`; después, `observedAt` más reciente e `id`. Si hay más de `LIMITS.sessionsPerList`, envía las primeras con `truncated: true`.
+
+| Caso | Código |
+|---|---|
+| Los dos filtros a la vez, o uno que no es un UUID | 400 `validation_failed` |
+| `projectId` o `hostId` inexistente o de otra organización; `hostId` revocado | 404 `not_found` |
+| Un `viewer` vincula o desvincula | 403 `forbidden` |
+| Tarea o sesión inexistente o de otra organización | 404 `not_found` |
+| Vincular una sesión no listada o de un host revocado | 404 `not_found` |
+| Vincular una sesión de un host ajeno, también siendo admin u owner | 403 `forbidden` |
+| Vincular con la tarea o su proyecto archivados | 409 `resource_archived` |
+| La tarea tiene otra sesión, o la sesión otra tarea | 409 `already_linked`. No sustituye nada |
+
+- Si ya están vinculadas entre sí, el `PUT` del dueño da 204 aunque la sesión ya no esté listada, el host esté revocado o la tarea, archivada.
+- Se puede vincular con el host offline. Desvincular siempre se puede: también con la tarea archivada, la sesión sin listar o el host revocado.
+- Vincular o desvincular no cambia la columna, la versión ni `updatedAt` de la tarea, no crea ni cambia runs y no envía nada al conector. Archivar la tarea o revocar el host conserva el vínculo.
+- `host.status` se calcula al leer, como en `GET /hosts`. `state` es siempre el último observado: el servidor no lo sustituye porque el host esté offline.
+
+**Transacción** de `PUT` y `DELETE`, en el orden de bloqueo de `organizations/locks.ts`: membresía, proyecto (`FOR SHARE`), tarea (`FOR NO KEY UPDATE`), host (`FOR SHARE`, solo en `PUT`), sesión (`FOR NO KEY UPDATE`) y cursor. Las sesiones pasan a ese orden justo después de los hosts. Las comprobaciones se repiten con todo bloqueado. Si nada cambia, no hay evento.
+
+**La web:**
+
+- El tablero lee `GET /sessions?projectId=…` **después** del tablero y une por `task.id`. La tarjeta y el detalle usan esa misma lista. Si falla, el tablero sigue y avisa: un error no significa "sin agente".
+- Muestra por separado el estado de la tarea, el del agente y el del host. Con `isSessionCurrent` en `false`, el estado del agente aparece como "último conocido", con `observedAt` y el motivo: host offline o revocado, runtime no disponible o sesión no listada. Nunca como detenido.
+- `failed`, `waiting_input` y `lastTurnOutcome: "failed"` piden atención. `done` sugiere revisar; no dice que la tarea esté hecha.
+- Lo simulado va etiquetado.
+- Recarga las sesiones con `agent.session.updated`, `task.session.changed` y `host.status.changed`, y cada 15 s con la página visible: pasar a offline, un runtime caído y un `observedAt` nuevo no emiten evento.
+- Para vincular ofrece los hosts de los que esa persona es dueña y sus sesiones listadas (`?hostId=…`). Eso solo es comodidad: decide la API.
+- Ante `already_linked` recarga las sesiones y muestra qué vínculo lo impide. No desvincula sola.
+- Con `truncated`, lo dice y ofrece filtrar por host.
+
 ## Flujo de eventos (DEV-008)
 
 | Ruta | Rol | Petición | Respuesta |
@@ -245,6 +294,8 @@ En la misma transacción que el cambio (ADR-003):
 | Editar, asignar, archivar o reasignar por una expulsión | `task.updated`, uno por tarea | Tarea |
 | Mover | `task.moved` | Tarea |
 | Comentar | `task.comment.created` | Comentario |
+| Vincular o desvincular una sesión | `task.session.changed` | Tarea |
+| Un inventario cambia algo visible de una sesión | `agent.session.updated` | Sesión |
 | Emparejar un host | `host.status.changed` (`offline`, `lastSeenAt: null`) | Host |
 | Primer heartbeat, o el que lo devuelve de offline | `host.status.changed` (`online`) | Host |
 | Revocar un host, también con `unpair` | `host.status.changed` (`revoked`), y `command.state.changed` y `run.state.changed` por cada comando y run que cambie | Host, comando o run |
@@ -280,4 +331,8 @@ Lo que no pertenece a una organización, como entrar o cambiar la contraseña, v
 | DEV-006 | Un tablero con `LIMITS.tasksPerBoard` tareas valida con `BoardSnapshotSchema` |
 | DEV-008 | Cada fila de la tabla del flujo de eventos y los dos órdenes de carga |
 | DEV-009 | Las pruebas de ADR-010 y cada fila de sus tablas de errores, con un viewer y con un usuario de otra organización en cada ruta |
+| DEV-011 | Cada fila de sus tablas, con un viewer y con un usuario de otra organización en cada ruta, y `orgId` de A con `projectId`, `hostId`, `taskId` y `sessionId` de B por alguien que pertenece a ambas |
+| DEV-011 | Dos `PUT` simultáneos, a la misma tarea o con la misma sesión: uno da 204 y el otro 409, con un solo evento. Un `PUT` a la vez que se revoca el host no deja un vínculo hecho después de revocarlo |
+| DEV-011 | Un inventario nuevo conserva el vínculo. Al pasar el host a offline, `state` y `observedAt` no cambian y `host.status` sí |
+| DEV-011 | Dos navegadores: uno vincula y el otro ve agente, máquina y estado en la tarjeta sin recargar; con el host offline, ambos ven "último conocido" |
 | DEV-007 | Ante `version_conflict` o `stale_neighbors`, recarga el tablero y permite repetir; nunca reintenta sola |

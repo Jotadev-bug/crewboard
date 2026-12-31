@@ -43,6 +43,11 @@ export const DomainEventSchema = z.discriminatedUnion('type', [
   event('task.updated', taskPayload),
   event('task.moved', taskPayload.extend({ columnId: IdSchema })),
   event('task.comment.created', z.object({ taskId: IdSchema })),
+  /** `linked: false` means that this session was unlinked from the task. */
+  event(
+    'task.session.changed',
+    z.object({ projectId: IdSchema, sessionId: IdSchema, linked: z.boolean() }),
+  ),
   event(
     'host.status.changed',
     z.object({ status: HostStatusSchema, lastSeenAt: TimestampSchema.nullable() }),

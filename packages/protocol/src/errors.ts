@@ -20,6 +20,8 @@ export const ERROR_STATUS = {
   pairing_code_invalid: 404,
   version_conflict: 409,
   active_run_exists: 409,
+  /** The task has another session, or the session another task. Unlink first. */
+  already_linked: 409,
   idempotency_key_reused: 409,
   /** The lease ended or belongs to someone else. */
   lease_lost: 409,

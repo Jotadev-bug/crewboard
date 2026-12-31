@@ -28,6 +28,8 @@ export const LIMITS = {
   columnsPerProject: 20,
   /** Not archived. The board is always sent whole. */
   tasksPerBoard: 1_000,
+  /** In one answer. At least `tasksPerBoard`: a board needs the session of every card. */
+  sessionsPerList: 1_000,
   /** Archived ones too: removing a member writes all of theirs in one transaction. */
   tasksPerOrganization: 50_000,
   commentsPerPage: 100,

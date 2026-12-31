@@ -202,7 +202,7 @@ data: {}
 - Un bloque solo con `id:` es el latido: el navegador guarda el cursor sin avisar a la página.
 - El cliente lee con `EventEnvelopeSchema`. Si el tipo es conocido, valida con `DomainEventSchema` e invalida consultas. Si no, lo ignora.
 
-Los eventos `member.changed`, `project.created` y `project.updated` se añadieron con ADR-002. Un cliente anterior los ignora. Qué ruta emite cada uno está en [rest.md](rest.md).
+Los eventos `member.changed`, `project.created` y `project.updated` se añadieron con ADR-002, y `task.session.changed`, con ADR-011. Un cliente anterior los ignora. Qué ruta emite cada uno está en [rest.md](rest.md).
 
 ## Errores
 
@@ -213,7 +213,7 @@ Los eventos `member.changed`, `project.created` y `project.updated` se añadiero
 Además de las tablas de §6.1:
 
 - **Por host y adaptador:** `simulated`, disponibilidad o motivo, versión, capabilities, `epoch`, última `sequence`, `observedAt` y omisiones. Sin esto no se puede aplicar el inventario ni mostrar un runtime caído.
-- **En `agent_sessions`:** si sigue listada. `lastTurnOutcome`, `kind`, `agentType`, `repositoryRef`, `workspaceRef` y `branch` caben en `metadata`.
+- **En `agent_sessions`:** si sigue listada. `lastTurnOutcome`, `kind`, `agentType`, `repositoryRef`, `workspaceRef` y `branch` caben en `metadata`. La tarea vinculada, en `task_id` ([ADR-011](../adr/ADR-011-session-task-link.md)).
 - **En `commands`:** `lease_id` se conserva tras terminar, y se vacía al volver a `queued`.
 
 ## Aceptación para quien lo implemente
@@ -224,8 +224,8 @@ Además de las tablas de §6.1:
 | DEV-008 | Los tres bloques SSE anteriores, y que un tipo desconocido no rompe el cliente |
 | DEV-009 | Las pruebas de ADR-010 |
 | DEV-010 | `adapter-orca` supera la batería; un inventario antes del primer heartbeat da 409 `adapter_not_registered`, no deja filas y se acepta al reenviarlo tras el heartbeat; un error de lectura no envía inventario; perder el SQLite se recupera con otro `epoch` |
-| DEV-011 | Cada fila de las tablas de inventario; lo simulado se ve etiquetado |
+| DEV-011 | Cada fila de las tablas de inventario; lo simulado se ve etiquetado; lo indicado en [rest.md](rest.md#aceptación) |
 | DEV-012 | Host desconectado y sesión no listada conservan el último estado y su fecha |
 | DEV-014 | Cada fila de las tablas de recibos y leases; ningún efecto sin `executing` aceptado |
 
-Todavía sin contrato: DTO de repositorios, sesiones, runs y revisiones. Cada uno se define en `packages/protocol` antes de empezar su issue. Ya existen `CanonicalRemoteSchema` y `ReviewUrlSchema`, de uso obligatorio en ellos. Siguen la misma regla que los CHECK de la base de datos: sin puerto ni subgrupos en el repositorio.
+Todavía sin contrato: DTO de repositorios, runs y revisiones. Cada uno se define en `packages/protocol` antes de empezar su issue. Ya existen `CanonicalRemoteSchema` y `ReviewUrlSchema`, de uso obligatorio en ellos. Siguen la misma regla que los CHECK de la base de datos: sin puerto ni subgrupos en el repositorio.
