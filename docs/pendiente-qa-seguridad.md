@@ -45,6 +45,8 @@ El 2026-12-31 se decidió dejar las revisiones de seguridad y las pasadas de QA 
 - Tras la revisión de seguridad: renovar el secreto del webhook obliga a quitar y volver a registrar el repositorio; una IP que agote el límite de tokens inválidos frena también a sus conectores legítimos; no se repitió la prueba de carga; ADR-002 y ADR-010 no recogen los límites nuevos; las correcciones no se han vuelto a revisar.
 - Conector tras la revisión de seguridad: en Linux y macOS un `config.json` con permisos 0644 ahora impide arrancar; tras `control --off` la web sigue mostrando el control hasta reiniciar `start`; los fines de lanzamientos se guardan solo en memoria; ADR-010 §8 no menciona la comprobación del propietario ni de `config.json`; las correcciones no se han vuelto a revisar.
 - La prueba «without connection keeps only the last one» agotó 60 s una vez en un `pnpm check`; tres ejecuciones completas después pasaron y sola tarda 1,4 s.
+- Herdr: texto a medio escribir en el panel de un agente se envía junto con el mensaje remoto (si empieza por `!`, se ejecuta); los rechazos de subcarpeta, tope y `claude` en el repositorio solo se probaron con un Herdr falso; sin probar en Linux ni macOS.
+- La prueba de navegador «projects: another one, empty, archived and missing» falló una vez al abrir el menú; tres pasadas completas después pasaron.
 - Apagado del servidor con SIGTERM en Linux.
 - La web solo se ha probado en Chromium: faltan Firefox, Safari, un móvil real y un lector de pantalla.
 
